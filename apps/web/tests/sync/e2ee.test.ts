@@ -290,7 +290,7 @@ class Server {
       .sort((a, b) => a.seq - b.seq);
     const top = Math.max(cursor, ...accepted.map((row) => row.seq), ...pull.map((row) => row.seq));
     const shares = [...this.records.values()].flatMap(({ kind, id, data }) =>
-      kind === "projects" && isShared(data)
+      kind === "projects" && this.sharePeople.length > 0 && isShared(data)
         ? [
             {
               id,
@@ -388,10 +388,17 @@ async function restart(phone: Device, server: Server, keys?: KeyStore): Promise<
   return { store: phone.store, workspace, sync, id: phone.id };
 }
 
-/** The key ids the server's records are encrypted with; `plain` for plaintext. */
+/** The key IDs of account-encrypted fields; `plain` means an unsealed record. */
 function forms(server: Server): string[] {
   const kid = (data: unknown) => (isEnvelope(data) ? data.kid : "plain");
-  return [...new Set(contents(server).map((row) => kid(row.data)))];
+  return [
+    ...new Set(
+      contents(server).flatMap(({ data }) => {
+        if (!isShared(data)) return [kid(data)];
+        return data.own ? [data.own.kid] : [];
+      })
+    ),
+  ];
 }
 
 async function replace(phone: Device, passphrase: string): Promise<string> {
@@ -1548,7 +1555,12 @@ describe("a server that lies", () => {
     const server = new Server();
     const laptop = await device(live(server));
     const list = await laptop.workspace.addProject({ name: "Private", account: laptop.id });
-    const task = await laptop.workspace.addTask({ title: "Keep this task", projectId: list.id });
+    const label = await laptop.workspace.addLabel("Owner Only");
+    const task = await laptop.workspace.addTask({
+      title: "Keep this task",
+      projectId: list.id,
+      labels: [label.id],
+    });
     await enable(laptop);
     const original = sharedTask(server, task.id);
 
@@ -1807,7 +1819,12 @@ describe("a server that lies", () => {
 
   async function rotateSharedList() {
     const { server, laptop } = await sharedList();
-    const task = await laptop.workspace.addTask({ title: "Original title", projectId: "shared" });
+    const label = await laptop.workspace.addLabel("Owner Only");
+    const task = await laptop.workspace.addTask({
+      title: "Original title",
+      projectId: "shared",
+      labels: [label.id],
+    });
     await laptop.sync.run(laptop.id);
     const group = sharedTask(server, task.id).data.group;
     const oldKid = server.sharing.kid(group);
@@ -2013,7 +2030,10 @@ describe("a server that lies", () => {
     await phone.sync.run(phone.id);
     expect(forms(server)).toEqual([server.vault?.kid]);
     const row = server.record("tasks", task.id);
-    expect(row?.data).toMatchObject({ kid: server.vault?.kid });
+    expect(row?.data).toMatchObject({
+      group: listGroup(server.sharing.user, project.id),
+      list: project.id,
+    });
     expect(titles(phone)).toEqual(["Mine on the phone"]);
   }, 20_000);
 });

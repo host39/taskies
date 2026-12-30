@@ -627,8 +627,12 @@ class Run {
       }
       const expected = this.groupOf(data.list);
       const claims =
-        kind === "projects" && !this.joined(id) && group === expected && id === data.list;
-      if (expected !== data.group || (kind === "projects" && !this.joined(id) && !claims)) {
+        kind === "projects" &&
+        id === data.list &&
+        this.groups !== undefined &&
+        group === data.group &&
+        data.group === listGroup(this.groups.user, id);
+      if (!claims && (expected !== data.group || (kind === "projects" && !this.joined(id)))) {
         this.misplaced = true;
         return undefined;
       }

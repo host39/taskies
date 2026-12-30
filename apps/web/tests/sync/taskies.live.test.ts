@@ -10,7 +10,7 @@ import { beforeAll, describe, expect, test } from "@rstest/core";
 import { apiRoutes, type SyncRequest, syncResponseSchema } from "@taskies/contracts";
 import type { Account, Task } from "@taskies/wasm";
 import { exportBackup, openBackup, planImport } from "@taskies/wasm/backup";
-import { isEnvelope, sealPart } from "@taskies/wasm/crypto";
+import { isShared, sealPart } from "@taskies/wasm/crypto";
 import { loadTestBackup, loadTestCaldav, loadTestCrypto, loadTestDomain } from "@test/domain";
 import { Reminders } from "@web/reminders/reminders";
 import { MemoryStore } from "@web/store/memory";
@@ -1128,7 +1128,9 @@ async function serverTasks(token: string) {
         one.network.offline = false;
         await one.synced();
         expect(writes.map(({ id }) => id).sort()).toEqual([task.id, queued.id].sort());
-        expect(writes.every(({ data }) => isEnvelope(data))).toBe(true);
+        expect(writes.every(({ data }) => isShared(data) && data.list === taskiesList.id)).toBe(
+          true
+        );
         expect(JSON.stringify(writes)).not.toContain(JSON.stringify(notes));
         expect(JSON.stringify(writes)).not.toContain(queued.title);
 
