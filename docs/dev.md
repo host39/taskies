@@ -55,7 +55,8 @@ make dev-web        # web only on :4000
 | `make test-caldav` / `make test-etesync` | Live sync tests against a CalDAV or Etebase server |
 | `make audit` | Dependency advisories, licenses, and sources |
 | `bash scripts/test-bruno.sh` | Bruno API tests (starts the API if needed) |
-| `bash scripts/with-env.sh apps/api/.env.local cargo test --workspace -- --ignored --skip write_fixture` | Tests that need Postgres |
+| `bash scripts/with-env.sh apps/api/.env.local bash packages/storage/tests/run-s3.sh cargo test --workspace -- --ignored --skip write_fixture` | PostgreSQL and S3 integration tests on Linux x86-64 |
+| `bash packages/storage/tests/run-s3.sh` | S3 storage round trip on Linux x86-64 |
 | `make build` | Release binaries + production web bundle |
 | `make clean` | Wipe build output, dependencies, and the database volume |
 | `make desktop` / `make apk` | Build the desktop packages or the Android debug APK (`native.mk`) |

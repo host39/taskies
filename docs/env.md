@@ -75,7 +75,7 @@ With `s3`, the adapter (cargo feature `s3` of `taskies-storage`, which the API t
 - HTTPS endpoints must have a certificate that chains to Mozilla's roots (bundled). The secret key and the signed URLs (they carry the signature and the access key id) are never logged; errors name the HTTP status and S3's error code only.
 - Static access keys only: session tokens (the temporary credentials of an IAM role) are not read yet, so use an IAM user's keys for the bucket.
 
-For a local MinIO: `ATTACHMENTS_STORAGE=s3`, `S3_ENDPOINT=http://localhost:9000`, `S3_PATH_STYLE=true`, `S3_BUCKET=taskies`, and its access keys. `cargo test -p taskies-storage --features s3 -- --ignored` runs a round trip against it (the `S3_TEST_*` variables point the test elsewhere) and passes without checking anything when no server answers.
+For a local MinIO, set `ATTACHMENTS_STORAGE=s3`, `S3_ENDPOINT=http://localhost:9000`, `S3_PATH_STYLE=true`, `S3_BUCKET=taskies`, and its access keys. On Linux x86-64, `bash packages/storage/tests/run-s3.sh` runs the storage round trip with a disposable local S3 gateway and bucket.
 
 ## Backups
 
