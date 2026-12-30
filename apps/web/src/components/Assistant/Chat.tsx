@@ -331,7 +331,7 @@ function AccountChat({
       </ConfirmDialog>
       <ConfirmDialog
         open={pending !== null}
-        title="Apply this change?"
+        title="Apply This Change?"
         confirm="Apply"
         onConfirm={() => answer(true)}
         onCancel={() => answer(false)}

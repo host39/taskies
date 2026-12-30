@@ -133,7 +133,7 @@ export function SectionHeader({
       </div>
       <ConfirmDialog
         open={deleting}
-        title="Delete section?"
+        title="Delete Section?"
         confirm="Delete"
         onConfirm={() => {
           setDeleting(false);

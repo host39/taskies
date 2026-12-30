@@ -102,7 +102,7 @@ export function FilterItem({ filter, count }: FilterItemProps) {
       </div>
       <ConfirmDialog
         open={deleting}
-        title="Delete filter?"
+        title="Delete Filter?"
         confirm="Delete"
         onConfirm={remove}
         onCancel={() => setDeleting(false)}

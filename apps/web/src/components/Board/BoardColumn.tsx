@@ -275,7 +275,7 @@ function SectionMenu({ section, sections }: { section: Section; sections: Sectio
       <Menu label={`Options for section ${section.name}`} items={items} />
       <ConfirmDialog
         open={deleting}
-        title="Delete section?"
+        title="Delete Section?"
         confirm="Delete"
         onConfirm={() => {
           setDeleting(false);

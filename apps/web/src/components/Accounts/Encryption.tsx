@@ -59,10 +59,10 @@ function useStepped(account: Account) {
 /** What each kind of key vault slot is called. */
 const KIND: Record<VaultSlotKind, string> = {
   passphrase: "Passphrase",
-  recovery_key: "Recovery key",
-  security_key: "Security key",
-  password: "Sign-in password",
-  server: "This server",
+  recovery_key: "Recovery Key",
+  security_key: "Security Key",
+  password: "Sign-In Password",
+  server: "This Server",
 };
 
 /** Whether the server offers password sign-in, which the password unlock needs (as `Password`). */
@@ -265,7 +265,7 @@ export function Encryption({ account }: { account: Account }) {
       />
       <ConfirmDialog
         open={mode === "open"}
-        title="Let the server open your data?"
+        title="Let the Server Open Your Data?"
         confirm="Let It Open"
         onCancel={close}
         onConfirm={() => {
@@ -278,7 +278,7 @@ export function Encryption({ account }: { account: Account }) {
       </ConfirmDialog>
       <ConfirmDialog
         open={mode === "restart"}
-        title="Delete everything on the server and start over?"
+        title="Delete Everything on the Server and Start Over?"
         confirm="Delete and Start Over"
         onCancel={close}
         onConfirm={() => {
@@ -508,7 +508,7 @@ function Unproven({ account, databaseRestored }: { account: Account; databaseRes
         title={
           databaseRestored
             ? "Was This Server Restored?"
-            : "Did you change this account on another device?"
+            : "Did You Change This Account on Another Device?"
         }
         confirm={databaseRestored ? "Confirm Restore" : "Yes, I did"}
         onConfirm={confirm}
@@ -778,13 +778,14 @@ export function Slots({
   return (
     <>
       {header.slots.map((slot) => {
-        const name = slot.label || KIND[slot.kind];
+        const kind = KIND[slot.kind];
+        const name = slot.label || kind;
         return (
           <PrefItem
             key={slot.id}
             icon={<SlotIcon kind={slot.kind} />}
             title={<span className="block truncate">{name}</span>}
-            summary={`${KIND[slot.kind]}${hostHint(slot, account)} · ${
+            summary={`${kind[0]}${kind.slice(1).toLowerCase()}${hostHint(slot, account)} · ${
               slot.kind === "password" && stale ? "Out of date: replace it" : lastUse(slot)
             }`}
             end={
@@ -852,7 +853,7 @@ export function Slots({
       />
       <ConfirmDialog
         open={removing !== null}
-        title={`Remove ${KIND[removing?.kind ?? "recovery_key"].toLowerCase()}?`}
+        title={`Remove ${KIND[removing?.kind ?? "recovery_key"]}?`}
         confirm="Remove"
         onConfirm={() => void remove()}
         onCancel={() => setRemoving(null)}

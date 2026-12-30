@@ -289,7 +289,7 @@ export function AppBackups() {
       </Dialog>
       <ConfirmDialog
         open={picked !== undefined}
-        title="Restore this backup?"
+        title="Restore This Backup?"
         confirm="Restore"
         onCancel={() => setPicked(undefined)}
         onConfirm={() => {

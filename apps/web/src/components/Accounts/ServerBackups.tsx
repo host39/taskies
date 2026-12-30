@@ -177,7 +177,7 @@ export function ServerBackups({ account }: { account: Account }) {
       ))}
       <ConfirmDialog
         open={picked !== undefined}
-        title="Restore this backup?"
+        title="Restore This Backup?"
         confirm="Restore"
         onCancel={() => setPicked(undefined)}
         onConfirm={() => {
