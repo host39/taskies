@@ -20,6 +20,7 @@ pub(crate) fn friday() -> Clock {
 
 pub(crate) fn project(id: &str, name: &str, parent: Option<&str>, order: f64) -> Project {
     Project {
+        source_id: None,
         links: Vec::new(),
         id: id.to_owned(),
         name: name.to_owned(),
@@ -36,6 +37,7 @@ pub(crate) fn project(id: &str, name: &str, parent: Option<&str>, order: f64) ->
 
 pub(crate) fn section(id: &str, project_id: &str, name: &str, order: f64) -> Section {
     Section {
+        source_id: None,
         id: id.to_owned(),
         project_id: project_id.to_owned(),
         name: name.to_owned(),
@@ -59,6 +61,7 @@ pub(crate) fn label(id: &str, name: &str, order: f64) -> Label {
 
 pub(crate) fn task(id: &str, project_id: &str) -> Task {
     Task {
+        source_id: None,
         links: Vec::new(),
         id: id.to_owned(),
         project_id: project_id.to_owned(),

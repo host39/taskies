@@ -61,6 +61,7 @@ pub fn read(ics: &str, mapping: &Mapping, local: Option<&Task>) -> Result<Remote
     };
     let (labels, made) = labels(todo, mapping);
     let task = Task {
+        source_id: local.and_then(|task| task.source_id.clone()),
         links: local.map(|task| task.links.clone()).unwrap_or_default(),
         id,
         project_id: mapping.project_id.clone(),

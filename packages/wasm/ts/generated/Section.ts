@@ -3,4 +3,4 @@
 /**
  * A named group of tasks inside a project (also the columns of a board).
  */
-export type Section = { id: string, projectId: string, name: string, order: number, createdAt: number, updatedAt: number, };
+export type Section = { id: string, projectId: string, name: string, order: number, createdAt: number, updatedAt: number, sourceId?: string, };

@@ -65,6 +65,7 @@ impl NewProject {
             ));
         }
         Ok(Project {
+            source_id: None,
             links: Vec::new(),
             id,
             name: clean_title("name", &self.name)?,
@@ -84,6 +85,7 @@ impl Project {
     /// The Inbox every store starts with.
     pub fn inbox(id: String, now: Timestamp) -> Self {
         Self {
+            source_id: None,
             links: Vec::new(),
             id,
             name: "Inbox".to_owned(),
@@ -112,6 +114,9 @@ impl Project {
     /// other than itself (the Inbox has none), and clean task defaults. Cycles across several
     /// projects (`crate::tree::check_project`) stay with the apps.
     pub fn check(&self) -> Result<(), DomainError> {
+        if let Some(id) = &self.source_id {
+            crate::commands::check_source_id(id)?;
+        }
         Link::check(&self.links)?;
         clean_title("name", &self.name)?;
         clean_color(&self.color)?;

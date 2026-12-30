@@ -53,4 +53,4 @@ completedAt: number | null,
 /**
  * Position within its project, ascending.
  */
-order: number, createdAt: number, updatedAt: number, links?: Array<Link>, };
+order: number, createdAt: number, updatedAt: number, sourceId?: string, links?: Array<Link>, };

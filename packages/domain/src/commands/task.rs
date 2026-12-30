@@ -221,6 +221,7 @@ impl NewTask {
             None => None,
         };
         Ok(Task {
+            source_id: None,
             links: Vec::new(),
             id,
             project_id: check_project(&self.project_id)?,
@@ -250,6 +251,9 @@ impl Task {
     /// that parses, has a due date, and has a due time when it repeats by the clock. Rules
     /// across tasks (subtasks with their parent, `crate::tree::blockers`) stay with the apps.
     pub fn check(&self) -> Result<(), DomainError> {
+        if let Some(id) = &self.source_id {
+            crate::commands::check_source_id(id)?;
+        }
         Link::check(&self.links)?;
         check_project(&self.project_id)?;
         if self.parent_id.as_deref() == Some(self.id.as_str()) {

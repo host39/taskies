@@ -11,6 +11,16 @@ pub use crate::commands::task::{MAX_ESTIMATE, MAX_NOTES, NewTask, TaskPatch};
 pub(crate) use crate::commands::task::{check_project, clean_reminders};
 pub use crate::commands::view::FilterInput;
 
+pub(crate) fn check_source_id(id: &str) -> Result<(), crate::DomainError> {
+    if id.trim().is_empty() || id.chars().count() > 200 || id.chars().any(char::is_control) {
+        return Err(crate::DomainError::invalid(
+            "sourceId",
+            "invalid original identity",
+        ));
+    }
+    Ok(())
+}
+
 /// Longest title, in characters, for tasks and projects.
 pub const MAX_TITLE: usize = 500;
 

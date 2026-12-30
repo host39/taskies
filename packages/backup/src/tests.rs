@@ -21,6 +21,7 @@ const LATER: Timestamp = NOW + 60_000;
 
 fn project(id: &str, name: &str, parent: Option<&str>) -> Project {
     Project {
+        source_id: None,
         links: Vec::new(),
         id: id.to_owned(),
         name: name.to_owned(),
@@ -37,6 +38,7 @@ fn project(id: &str, name: &str, parent: Option<&str>) -> Project {
 
 fn task(id: &str, project: &str, title: &str) -> Task {
     Task {
+        source_id: None,
         links: Vec::new(),
         id: id.to_owned(),
         project_id: project.to_owned(),
@@ -87,6 +89,7 @@ fn sample() -> Data {
     let mut data = Data {
         projects: vec![inbox, home, garden, work],
         sections: vec![Section {
+            source_id: None,
             id: "spring".to_owned(),
             project_id: "garden".to_owned(),
             name: "Spring".to_owned(),

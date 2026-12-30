@@ -40,9 +40,10 @@ pub fn member_view(kind: Kind, data: &Value) -> Option<Value> {
 
 // Exhaustive patterns force each new field to be classified before it can be shared.
 // Returning the existing structs preserves their wire names and defaults.
-fn shared_task(row: Task) -> Task {
+pub(crate) fn shared_task(row: Task) -> Task {
     let Task {
         id,
+        source_id,
         project_id,
         section_id,
         parent_id,
@@ -64,6 +65,7 @@ fn shared_task(row: Task) -> Task {
     } = row;
     Task {
         id,
+        source_id,
         project_id,
         section_id,
         parent_id,
@@ -85,9 +87,10 @@ fn shared_task(row: Task) -> Task {
     }
 }
 
-fn shared_project(row: Project) -> Project {
+pub(crate) fn shared_project(row: Project) -> Project {
     let Project {
         id,
+        source_id,
         name,
         color,
         order,
@@ -101,6 +104,7 @@ fn shared_project(row: Project) -> Project {
     } = row;
     Project {
         id,
+        source_id,
         name,
         color,
         order,
@@ -117,6 +121,7 @@ fn shared_project(row: Project) -> Project {
 fn shared_section(row: Section) -> Section {
     let Section {
         id,
+        source_id,
         project_id,
         name,
         order,
@@ -125,6 +130,7 @@ fn shared_section(row: Section) -> Section {
     } = row;
     Section {
         id,
+        source_id,
         project_id,
         name,
         order,

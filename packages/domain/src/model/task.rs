@@ -58,6 +58,9 @@ pub struct Task {
     pub created_at: Timestamp,
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub updated_at: Timestamp,
+    #[cfg_attr(feature = "ts", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_id: Option<String>,
     // Optional references. Connections and sessions stay on the device.
     #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<Link>>"))]
     #[serde(

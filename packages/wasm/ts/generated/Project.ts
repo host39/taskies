@@ -31,4 +31,4 @@ account?: string | null,
 /**
  * Position in the sidebar, ascending.
  */
-order: number, createdAt: number, updatedAt: number, links?: Array<Link>, };
+order: number, createdAt: number, updatedAt: number, sourceId?: string, links?: Array<Link>, };

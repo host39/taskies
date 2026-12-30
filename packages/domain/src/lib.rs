@@ -14,6 +14,7 @@ pub mod defaults;
 pub mod error;
 pub mod filter;
 pub mod habits;
+pub mod list_import;
 pub mod model;
 pub mod quickadd;
 pub mod recurrence;

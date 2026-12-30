@@ -6,7 +6,7 @@
 //! which, so the web app's outbox and sync engine never decide it themselves.
 
 mod revive;
-mod shared;
+pub(crate) mod shared;
 
 use std::collections::{HashMap, HashSet};
 
