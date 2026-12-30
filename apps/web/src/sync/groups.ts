@@ -340,7 +340,14 @@ export class Groups {
       try {
         const plan = this.lists.plan(operations);
         if (!plan || "request" in plan) return plan;
-        this.lists.know(plan.people, await this.routes.people(this.input, plan.people));
+        const people = await this.routes.people(this.input, plan.people);
+        if (giving) {
+          const changed = people.find(
+            ({ account, publicKey }) => this.lists.familiarity(account, publicKey) === "changed"
+          );
+          if (changed) throw new GroupError("Check this person's key first.", changed.account);
+        }
+        this.lists.know(plan.people, people);
       } catch (error) {
         const person = stranger(error);
         if (!person) throw error;
