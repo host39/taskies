@@ -1,11 +1,13 @@
 import { beforeAll, beforeEach, describe, expect, test } from "@rstest/core";
 import type { Collection } from "@taskies/wasm/caldav";
+import { memoryPlace } from "@taskies/wasm/crypto";
 import { loadTestCaldav, loadTestCrypto, loadTestDomain } from "@test/domain";
 import { MemoryStore } from "@web/store/memory";
 import { syncKey } from "@web/store/types";
 import { readState as readCalendars } from "@web/sync/caldav";
 import { Sync } from "@web/sync/engine";
 import { type Adapter, type RunInput, type RunOutput, SyncError } from "@web/sync/types";
+import { TaskiesVault } from "@web/sync/vault";
 import { Workspace } from "@web/workspace/workspace";
 
 beforeAll(async () => {
@@ -477,6 +479,29 @@ describe("sync engine", () => {
     await sync.run(id);
     expect(sync.encryption(id).access).toBe("server");
     expect(sync.plainBlocked("caldav")).toBeUndefined();
+  });
+
+  test("reads the previous access name from saved vault memory without losing the last key", async () => {
+    const id = await account();
+    const saved = {
+      kid: "last-key",
+      epoch: 7,
+      verifier: "last-verifier",
+      access: "only_my_devices",
+    };
+    const row = `vault-memory:${memoryPlace("https://tasks.example.com", "")}`;
+    await store.write({}, { secrets: { put: [{ id: row, secret: JSON.stringify(saved) }] } });
+    const vault = new TaskiesVault(async () => {
+      throw new Error("This test only reads the local memory");
+    });
+    const restarted = await Sync.open(workspace, store, {
+      taskies: Object.assign(adapter, { vault }),
+    });
+
+    await restarted.run(id);
+
+    expect(adapter.calls.at(-1)?.memory).toEqual({ ...saved, access: "end_to_end" });
+    expect(restarted.encryption(id).access).toBe("end_to_end");
   });
 
   describe("CalDAV task lists", () => {

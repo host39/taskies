@@ -1731,8 +1731,15 @@ export class Sync {
   }
 
   private async memory(account: Account): Promise<Memory> {
+    type SavedMemory =
+      | Memory
+      | (Omit<NonNullable<Memory>, "access"> & {
+          access: "only_my_devices";
+        });
     const stored = this.secrets.get(await this.memoryRow(account));
-    const memory = stored ? (JSON.parse(stored) as Memory) : null;
+    const saved = stored ? (JSON.parse(stored) as SavedMemory) : null;
+    const memory: Memory =
+      saved?.access === "only_my_devices" ? { ...saved, access: "end_to_end" } : saved;
     this.memories.set(account.id, memory);
     return memory;
   }

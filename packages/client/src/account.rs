@@ -1,7 +1,8 @@
 //! The signed-in account on this device, and its records.
 
 use rsauth::vault::{Access, Keys, Memory};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
 use taskies_tools::rpc::{Call, Outcome};
 use zeroize::Zeroize;
 
@@ -25,11 +26,21 @@ pub struct Profile {
     pub keys: Option<String>,
     /// The last vault this device checked (rsauth's `Memory`), kept after `lock`. Once it says
     /// that only the person's devices can open the account, the server is not believed again.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "read_memory")]
     pub memory: Memory,
     /// The highest revision of the account's sharing key this device opened.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sharing: Option<Seen>,
+}
+
+fn read_memory<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Memory, D::Error> {
+    let mut memory = Value::deserialize(deserializer)?;
+    if let Some(access) = memory.get_mut("access")
+        && access.as_str() == Some("only_my_devices")
+    {
+        *access = Value::String("end_to_end".to_owned());
+    }
+    serde_json::from_value(memory).map_err(serde::de::Error::custom)
 }
 
 impl Profile {
