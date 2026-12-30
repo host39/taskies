@@ -485,7 +485,7 @@ impl BackupService {
         }
         // Read RSAuth outside the records transaction so a pool with one connection works.
         self.check_vault(user, &restore.vault).await?;
-        let mut transaction = self.records.begin(user).await?;
+        let mut transaction = self.records.begin_restore(user).await?;
         if !transaction.lock_backup(restore.source).await? {
             return Err(account_changed());
         }

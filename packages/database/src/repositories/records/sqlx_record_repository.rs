@@ -17,6 +17,7 @@ use taskies_core::{
 use uuid::Uuid;
 
 use crate::repositories::groups::GroupKeys;
+use crate::repositories::query_error;
 use crate::types::DbPool;
 
 /// The first key of the two-key advisory locks that serialize one user's sync requests
@@ -66,11 +67,7 @@ impl SqlxRecordRepository {
         users: &[Uuid],
         key: &'static str,
     ) -> DomainResult<(Transaction<'static, Postgres>, HashMap<String, VaultStatus>)> {
-        let mut transaction = self
-            .pool
-            .begin()
-            .await
-            .map_err(|error| DomainError::internal(key, error))?;
+        let mut transaction = self.pool.begin().await.map_err(query_error(key))?;
         // Group changes and record writes must take these locks in the same order.
         let held = match &self.group_keys {
             Some(port) if !groups.is_empty() => port.hold(&mut transaction, user, groups).await?,
@@ -86,7 +83,7 @@ impl SqlxRecordRepository {
         user: Uuid,
         groups: &[String],
     ) -> DomainResult<(Transaction<'static, Postgres>, HashMap<String, VaultStatus>)> {
-        let failed = |error| DomainError::internal("database.records.begin.failed", error);
+        let failed = query_error("database.records.begin.failed");
         // Joining a list takes the user's lock, so the owners read under it are final. They are
         // needed before it, though, to take every lock in one order.
         let mut connection = self.pool.acquire().await.map_err(failed)?;
@@ -119,7 +116,7 @@ pub(crate) fn lock_error(key: &'static str, error: sqlx::Error) -> DomainError {
             "ACCOUNT_BUSY",
         );
     }
-    DomainError::internal(key, error)
+    query_error(key)(error)
 }
 
 /// Takes the sync locks of these users until the transaction ends, always in the same order, so
@@ -217,6 +214,20 @@ impl RecordRepository for SqlxRecordRepository {
         Ok(transaction)
     }
 
+    async fn begin_restore(&self, user: Uuid) -> DomainResult<Box<dyn RecordTransaction>> {
+        let key = "database.records.restore.failed";
+        let (mut transaction, _) = self.start(user, &[], &[user], key).await?;
+        sqlx::query("SET LOCAL statement_timeout = '2min'")
+            .execute(&mut *transaction)
+            .await
+            .map_err(query_error(key))?;
+        Ok(Box::new(SqlxRecordTransaction {
+            transaction,
+            user,
+            quota: self.quota,
+        }))
+    }
+
     async fn begin_job(&self, user: Uuid, groups: &[String]) -> DomainResult<SharedTransaction> {
         let (transaction, held) = self
             .start(user, groups, &[user], "database.records.begin.failed")
@@ -289,7 +300,7 @@ impl RecordRepository for SqlxRecordRepository {
         .bind(user)
         .fetch_all(&self.pool)
         .await
-        .map_err(|error| DomainError::internal("database.records.status.failed", error))?;
+        .map_err(query_error("database.records.status.failed"))?;
 
         let mut status = Status::default();
         for (kind, count, seq) in rows {
@@ -311,12 +322,9 @@ impl RecordRepository for SqlxRecordRepository {
             .bind(user)
             .execute(&mut *transaction)
             .await
-            .map_err(|error| DomainError::internal(key, error))?
+            .map_err(query_error(key))?
             .rows_affected();
-        transaction
-            .commit()
-            .await
-            .map_err(|error| DomainError::internal(key, error))?;
+        transaction.commit().await.map_err(query_error(key))?;
         Ok(deleted)
     }
 
@@ -329,7 +337,7 @@ impl RecordRepository for SqlxRecordRepository {
         .bind(user)
         .fetch_all(&self.pool)
         .await
-        .map_err(|error| DomainError::internal("database.records.snapshot.failed", error))?;
+        .map_err(query_error("database.records.snapshot.failed"))?;
         to_records(rows)
     }
 
@@ -344,7 +352,7 @@ impl RecordRepository for SqlxRecordRepository {
         .bind(id)
         .fetch_optional(&self.pool)
         .await
-        .map_err(|error| DomainError::internal(key, error))?;
+        .map_err(query_error(key))?;
         row.map(Record::try_from).transpose()
     }
 
@@ -366,7 +374,7 @@ impl RecordRepository for SqlxRecordRepository {
         .bind(ids)
         .fetch_all(&self.pool)
         .await
-        .map_err(|error| DomainError::internal("database.records.groups.failed", error))
+        .map_err(query_error("database.records.groups.failed"))
     }
 
     async fn ids(&self, user: Uuid, kind: Kind) -> DomainResult<Vec<String>> {
@@ -377,7 +385,7 @@ impl RecordRepository for SqlxRecordRepository {
         .bind(kind.as_str())
         .fetch_all(&self.pool)
         .await
-        .map_err(|error| DomainError::internal("database.records.ids.failed", error))
+        .map_err(query_error("database.records.ids.failed"))
     }
 }
 
@@ -395,7 +403,7 @@ async fn usage(connection: &mut PgConnection, owner: Uuid) -> DomainResult<i64> 
         .fetch_optional(connection)
         .await
         .map(Option::unwrap_or_default)
-        .map_err(|error| DomainError::internal("database.records.usage.failed", error))
+        .map_err(query_error("database.records.usage.failed"))
 }
 
 impl SqlxRecordTransaction {
@@ -410,7 +418,7 @@ impl SqlxRecordTransaction {
         }
         // The transaction holds the owner's advisory lock, including shared edits.
         // Roll back just these writes even if a caller catches the error and commits.
-        let failed = |error| DomainError::internal("database.records.write.failed", error);
+        let failed = query_error("database.records.write.failed");
         let before = usage(&mut self.transaction, owner).await?;
         let mut batch = self.transaction.begin().await.map_err(failed)?;
         let kinds: Vec<&str> = writes.iter().map(|write| write.kind.as_str()).collect();
@@ -453,7 +461,7 @@ impl SqlxRecordTransaction {
         .bind(metadata)
         .fetch_all(&mut *batch)
         .await
-        .map_err(|error| DomainError::internal("database.records.write.failed", error))?;
+        .map_err(query_error("database.records.write.failed"))?;
 
         let after = usage(&mut batch, owner).await?;
         if after > self.quota && after > before {
@@ -519,7 +527,7 @@ impl RecordTransaction for SqlxRecordTransaction {
         .bind(ids)
         .fetch_all(&mut *self.transaction)
         .await
-        .map_err(|error| DomainError::internal("database.records.lock.failed", error))?;
+        .map_err(query_error("database.records.lock.failed"))?;
         to_records(rows)
     }
 
@@ -528,7 +536,7 @@ impl RecordTransaction for SqlxRecordTransaction {
             .bind(self.user)
             .fetch_one(&mut *self.transaction)
             .await
-            .map_err(|error| DomainError::internal("database.records.generation.failed", error))
+            .map_err(query_error("database.records.generation.failed"))
     }
 
     async fn owned_page(
@@ -563,7 +571,7 @@ impl RecordTransaction for SqlxRecordTransaction {
         let rows = query
             .fetch_all(&mut *self.transaction)
             .await
-            .map_err(|error| DomainError::internal("database.records.page.failed", error))?;
+            .map_err(query_error("database.records.page.failed"))?;
         to_records(rows)
     }
 
@@ -571,7 +579,7 @@ impl RecordTransaction for SqlxRecordTransaction {
         sqlx::query_scalar("SELECT paired_deletion FROM records
             WHERE user_id = $1 AND kind = 'tasks' AND id = $2 AND data IS NULL AND paired_deletion IS NOT NULL")
             .bind(self.user).bind(id).fetch_optional(&mut *self.transaction).await
-            .map_err(|error| DomainError::internal("database.paired_deletion.find.failed", error))
+            .map_err(query_error("database.paired_deletion.find.failed"))
     }
 
     async fn paired_receipts(&mut self, ids: &[String]) -> DomainResult<BTreeMap<String, Value>> {
@@ -586,7 +594,7 @@ impl RecordTransaction for SqlxRecordTransaction {
         .bind(ids)
         .fetch_all(&mut *self.transaction)
         .await
-        .map_err(|error| DomainError::internal("database.paired_receipts.failed", error))?;
+        .map_err(query_error("database.paired_receipts.failed"))?;
         Ok(rows.into_iter().collect())
     }
 
@@ -619,7 +627,7 @@ impl RecordTransaction for SqlxRecordTransaction {
         .bind(limit)
         .fetch_all(&mut *self.transaction)
         .await
-        .map_err(|error| DomainError::internal("database.records.pull.failed", error))?;
+        .map_err(query_error("database.records.pull.failed"))?;
         to_records(rows)
     }
 
@@ -647,7 +655,7 @@ impl RecordTransaction for SqlxRecordTransaction {
         .bind(self.user)
         .fetch_all(&mut *self.transaction)
         .await
-        .map_err(|error| DomainError::internal("database.shares.list.failed", error))?;
+        .map_err(query_error("database.shares.list.failed"))?;
         rows.into_iter()
             .map(|(owner, list, role, group, people)| {
                 Ok(Share {
@@ -685,7 +693,7 @@ impl RecordTransaction for SqlxRecordTransaction {
         .bind(ids)
         .fetch_all(&mut *self.transaction)
         .await
-        .map_err(|error| DomainError::internal("database.shares.records.failed", error))?;
+        .map_err(query_error("database.shares.records.failed"))?;
         let mut found = HashSet::new();
         rows.into_iter()
             .filter(|row| found.insert((row.record.kind.clone(), row.record.id.clone())))
@@ -705,7 +713,7 @@ impl RecordTransaction for SqlxRecordTransaction {
         .bind(lists)
         .fetch_all(&mut *self.transaction)
         .await
-        .map_err(|error| DomainError::internal("database.shares.departed.failed", error))
+        .map_err(query_error("database.shares.departed.failed"))
     }
 
     async fn pull_shared(
@@ -771,7 +779,7 @@ impl RecordTransaction for SqlxRecordTransaction {
         .bind(PULL_BYTES as i64)
         .fetch_all(&mut *self.transaction)
         .await
-        .map_err(|error| DomainError::internal("database.records.pull.failed", error))?;
+        .map_err(query_error("database.records.pull.failed"))?;
         rows.into_iter()
             .map(|row| {
                 let kind = row
@@ -803,7 +811,7 @@ impl RecordTransaction for SqlxRecordTransaction {
         self.transaction
             .commit()
             .await
-            .map_err(|error| DomainError::internal("database.records.commit.failed", error))
+            .map_err(query_error("database.records.commit.failed"))
     }
 }
 

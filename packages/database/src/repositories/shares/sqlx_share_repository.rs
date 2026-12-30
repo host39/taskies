@@ -12,6 +12,7 @@ use taskies_core::{
 use uuid::Uuid;
 
 use crate::repositories::groups::GroupStep;
+use crate::repositories::query_error;
 use crate::repositories::records::{lock_error, lock_users, role_of};
 use crate::types::DbPool;
 
@@ -197,7 +198,7 @@ impl ShareRepository for SqlxShareRepository {
         .bind(list)
         .fetch_optional(&self.pool)
         .await
-        .map_err(|error| DomainError::internal("database.shares.access.failed", error))?;
+        .map_err(query_error("database.shares.access.failed"))?;
         row.map(|(owner, role, inbox, group)| {
             Ok(Access {
                 owner,
@@ -218,7 +219,7 @@ impl ShareRepository for SqlxShareRepository {
         .bind(list)
         .fetch_all(&self.pool)
         .await
-        .map_err(|error| DomainError::internal("database.shares.members.failed", error))?;
+        .map_err(query_error("database.shares.members.failed"))?;
         rows.into_iter()
             .map(|(user, role, invited_as)| {
                 let role = role_of(&role)?;
@@ -330,7 +331,7 @@ impl ShareRepository for SqlxShareRepository {
         .bind(user)
         .fetch_all(&self.pool)
         .await
-        .map_err(|error| DomainError::internal("database.shares.invitations.failed", error))?;
+        .map_err(query_error("database.shares.invitations.failed"))?;
         rows.into_iter()
             .map(|(id, owner, list, project, role)| {
                 let project = member_view(Kind::Projects, &project).ok_or_else(|| {
@@ -359,7 +360,7 @@ impl ShareRepository for SqlxShareRepository {
         .bind(user)
         .execute(&self.pool)
         .await
-        .map_err(|error| DomainError::internal("database.shares.decline.failed", error))?
+        .map_err(query_error("database.shares.decline.failed"))?
         .rows_affected();
         Ok(declined > 0)
     }

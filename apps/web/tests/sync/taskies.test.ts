@@ -543,6 +543,17 @@ describe("Taskies adapter", () => {
     expect(error).toMatchObject({ status: "error", retryAfter: 12_000 });
   });
 
+  test.each([
+    ["DATABASE_BUSY", 2_000],
+    ["BACKUPS_OFF", undefined],
+  ])("uses Retry-After on 503 only for the database wait code %s", async (code, delay) => {
+    const { adapter } = server(json({ code, error: "Unavailable" }, 503, { "retry-after": "2" }));
+    await expect(adapter.run(input([]))).rejects.toMatchObject({
+      status: "error",
+      retryAfter: delay,
+    });
+  });
+
   test("an unreachable server is offline; without a token the account is signed out", async () => {
     const { adapter } = server(new TypeError("Failed to fetch"));
     await expect(adapter.run(input([]))).rejects.toMatchObject({ status: "offline" });

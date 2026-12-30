@@ -18,7 +18,7 @@
 use std::error::Error as _;
 
 use axum::Json;
-use axum::http::StatusCode;
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use taskies_contracts::ErrorResponse;
 use taskies_core::{
@@ -70,7 +70,14 @@ impl IntoResponse for HttpError {
         };
         body.request_id = request_id::current();
         log(&self, status, &body);
-        (status, Json(body)).into_response()
+        let database_busy = body.code.as_deref() == Some("DATABASE_BUSY");
+        let mut response = (status, Json(body)).into_response();
+        if database_busy {
+            response
+                .headers_mut()
+                .insert(header::RETRY_AFTER, HeaderValue::from_static("2"));
+        }
+        response
     }
 }
 
@@ -98,7 +105,7 @@ fn status_code(error: &DomainError) -> StatusCode {
             TOO_LARGE => StatusCode::PAYLOAD_TOO_LARGE,
             QUOTA_EXCEEDED => StatusCode::INSUFFICIENT_STORAGE,
             RATE_LIMITED | INVITE_LIMITED | "ACCOUNT_BUSY" => StatusCode::TOO_MANY_REQUESTS,
-            BACKUPS_OFF => StatusCode::SERVICE_UNAVAILABLE,
+            BACKUPS_OFF | "DATABASE_BUSY" => StatusCode::SERVICE_UNAVAILABLE,
             "SHARING_CONFLICT" | "LIST_MEMBERS_CHANGED" => StatusCode::CONFLICT,
             _ => StatusCode::UNPROCESSABLE_ENTITY,
         },

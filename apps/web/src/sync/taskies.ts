@@ -206,7 +206,7 @@ function retryAfter(response: Response, details: unknown): number {
   return seconds * 1000;
 }
 
-/** A failed answer as a `SyncError`: signed out on 401, held back on 429. */
+/** A failed answer as a `SyncError`, with a retry delay for rate limits and database waits. */
 async function failure(response: Response): Promise<SyncError> {
   const json: unknown = await response.json().catch(() => undefined);
   const body = errorResponseSchema.safeParse(json).data;
@@ -216,6 +216,10 @@ async function failure(response: Response): Promise<SyncError> {
   }
   if (response.status === 429) {
     return new SyncError(text, "error", retryAfter(response, body?.details));
+  }
+  if (response.status === 503 && body?.code === "DATABASE_BUSY") {
+    const delay = Math.min(60_000, Math.max(1000, retryAfter(response, body.details)));
+    return new SyncError(text, "error", delay);
   }
   return new SyncError(text, "error");
 }

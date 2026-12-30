@@ -6,10 +6,20 @@ pub mod seed;
 use sqlx::migrate::Migrator;
 use taskies_core::BoxError;
 
+use crate::config::{connect_options, pool_options};
 pub use crate::operations::migrate::command::execute;
-use crate::types::DbPool;
+use crate::types::{DbConfig, DbPool};
 
 static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
+
+pub async fn prepare_startup(config: &DbConfig, auto_migrate: bool) -> Result<(), BoxError> {
+    let pool = pool_options(config)
+        .max_connections(1)
+        .connect_lazy_with(connect_options(config));
+    let result = prepare(&pool, auto_migrate).await;
+    pool.close().await;
+    result
+}
 
 /// RSAuth owns the `auth` schema and its history; in manual mode it checks them when it is built.
 pub async fn prepare(pool: &DbPool, auto_migrate: bool) -> Result<(), BoxError> {

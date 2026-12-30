@@ -35,6 +35,10 @@ pub trait RecordRepository: Send + Sync {
     /// time, so `seq` grows in commit order for every user and no pull misses a record.
     async fn begin(&self, user: Uuid) -> DomainResult<Box<dyn RecordTransaction>>;
 
+    async fn begin_restore(&self, user: Uuid) -> DomainResult<Box<dyn RecordTransaction>> {
+        self.begin(user).await
+    }
+
     /// Like [`RecordRepository::begin`], for a sync request that also reaches the lists others
     /// share with the user. It holds the locks of their owners as well, so `seq` grows in commit
     /// order over everything the user can see. The returned keys belong to the named groups the
