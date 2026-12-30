@@ -298,10 +298,17 @@ export class Groups {
   private async keepTrust(): Promise<void> {
     const update = this.lists.unsaved();
     if (!update) return;
+    const saved = await this.routes.save(this.input, update);
+    if (saved.revision !== update.revision + 1 || saved.trust !== update.trust) {
+      throw new GroupError(FORGED);
+    }
+    this.lists.saved(saved.revision);
+    this.sharing = saved;
+  }
+
+  private async keepDecision(): Promise<void> {
     try {
-      const saved = await this.routes.save(this.input, update);
-      this.lists.saved(saved.revision);
-      this.sharing = saved;
+      await this.keepTrust();
     } catch (error) {
       this.lists.load(this.sharing);
       throw error;
@@ -372,16 +379,18 @@ export class Groups {
         const person = stranger(error);
         if (!person) throw error;
         if (giving) {
-          if (isVaultError(error, "KeyChanged")) {
-            const found = await this.person(person);
-            if (found) this.lists.take(person, found.key);
-            await this.keepTrust();
-          }
+          if (isVaultError(error, "KeyChanged")) await this.recordChange(person);
           throw new GroupError("Check this person's key first.", person);
         }
         this.lists.leaveOut(person);
       }
     }
+  }
+
+  private async recordChange(id: string): Promise<void> {
+    const found = await this.person(id);
+    if (found) this.lists.take(id, found.key);
+    await this.keepTrust();
   }
 
   group(id: string): ListGroup | undefined {
@@ -541,7 +550,7 @@ export class Groups {
       if (this.access === "server") throw new GroupError("Enable end-to-end encryption first.");
       await this.readNow();
       this.lists.stopOnChange(on);
-      await this.keepTrust();
+      await this.keepDecision();
       if (!on) await this.readNow();
     });
   }
@@ -553,7 +562,7 @@ export class Groups {
       if (!current || current.code !== notice.code || current.change !== notice.change) return;
       if (current.held) throw new GroupError("Compare the new code first.", notice.account);
       this.lists.dismissNotice(notice.account);
-      await this.keepTrust();
+      await this.keepDecision();
     });
   }
 
@@ -567,13 +576,13 @@ export class Groups {
           throw new GroupError("The code changed. Compare the new code first.", id);
         }
         this.lists.accept(id, current.key, true);
-      } else if (familiarity === "new") {
+      } else if (familiarity === "new" || (familiarity === "changed" && this.access === "server")) {
         this.lists.accept(id, key, false);
       } else if (familiarity === "changed" && !this.lists.take(id, key)) {
         await this.keepTrust();
         throw new GroupError("Compare the new code first.", id);
       }
-      await this.keepTrust();
+      await this.keepDecision();
       if ([...this.problems.values()].some((problem) => problem.account === id)) {
         await this.readNow();
       }

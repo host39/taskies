@@ -103,7 +103,10 @@ export class FakeSharing {
     this.people.set(account, { publicKey, open });
     const position = ++this.position;
     for (const group of this.batched.values()) {
-      if (group.grants.has(account)) group.position = position;
+      const header = group.headers.at(-1)?.value;
+      if (header && parsed(header).members.some((member) => member.account === account)) {
+        group.position = position;
+      }
     }
   }
 

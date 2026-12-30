@@ -143,6 +143,12 @@ describe("the shared-list ring", () => {
       "cannot be read"
     );
     expect(await reader.invited(invitation)).toBe("Groceries");
+    await reader.stopOnChange(true);
+    addPerson(peer, server.user);
+    await reader.read();
+    expect(() => reader.writing(group)).toThrow();
+    await verify(reader, server.user);
+    expect(reader.writing(group).kid).toBe(groups.writing(group).kid);
   });
 
   test("a stored ring needs one small request", async () => {
@@ -397,7 +403,7 @@ describe("the shared-list ring", () => {
   });
 
   test("a changed key renews the list and keeps an unverified notice across devices", async () => {
-    const { load, replace, server } = await account();
+    const { load, replace, server, rejectNextSave } = await account();
     const key = await replace();
     const owner = await load(key, "end_to_end");
     const group = await owner.create();
@@ -406,6 +412,9 @@ describe("the shared-list ring", () => {
     await verify(owner, peer);
     const old = owner.writing(group).kid;
     addPerson(server, peer);
+    rejectNextSave();
+    await expect(owner.read()).rejects.toThrow();
+    expect(owner.status.notices).toHaveLength(1);
     await owner.read();
     const changed = await owner.person(peer);
     expect(changed?.familiarity).toBe("accepted");
