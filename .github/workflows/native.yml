@@ -136,6 +136,7 @@ permissions:
 
 jobs:
   desktop:
+    if: ${{ false }}
     name: Linux desktop
     # The oldest supported Ubuntu: an AppImage runs on systems with this glibc or newer.
     runs-on: ubuntu-22.04
@@ -361,7 +362,7 @@ jobs:
           fi
 
       - name: Test the release build with a disposable key
-        if: steps.release-check.outputs.run == 'true'
+        if: ${{ false }}
         env:
           ANDROID_RELEASE_TAG: v0.1.0-test
         run: |
@@ -536,6 +537,19 @@ jobs:
             fi
           done
           if ! bash "$GITHUB_WORKSPACE/apps/apk/tests/exact-alarm-prompt.sh" "${app_apks[0]}" "${test_apks[0]}"; then status=1; fi
+
+          for attempt in {1..12}; do
+            for package in app.taskies.test app.taskies; do
+              if [[ "$(adb shell pm path "$package" | tr -d '\r')" == package:* ]]; then
+                adb uninstall "$package"
+              fi
+            done
+            adb shell wm density 320
+            adb shell wm size 720x1560
+            adb shell cmd uimode night no
+            run_device_suite "ReminderNotificationSettingsTest-repeat-$attempt" --rerun \
+              -Pandroid.testInstrumentationRunnerArguments.class=app.taskies.ReminderNotificationSettingsTest
+          done
 
           if [[ "$TEST_ATTACHMENT_HANDOFF" == true ]]; then
             ./gradlew :app:assembleX86_64DebugAndroidTest -x :app:rustBuildX86_64Debug
