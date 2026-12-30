@@ -24,7 +24,7 @@ function moveDue(workspace: Workspace, task: Task, due: Due | null): Promise<unk
  */
 export function useTaskKeys(task: Task, complete: () => void) {
   const workspace = useWorkspace();
-  const { run } = useUi();
+  const { run, deleteRecords } = useUi();
   const [picker, setPicker] = useState<Picker | null>(null);
   const close = () => setPicker(null);
 
@@ -49,7 +49,7 @@ export function useTaskKeys(task: Task, complete: () => void) {
         const entry = runningEntry(workspace.getState().timeEntries, task.id);
         run(() => (entry ? workspace.stopTimer(entry.id) : workspace.startTimer(task.id)));
       },
-      delete: () => run(() => workspace.deleteTask(task.id)),
+      delete: () => deleteRecords({ kind: "task", id: task.id }),
     };
     actions[key]();
   };

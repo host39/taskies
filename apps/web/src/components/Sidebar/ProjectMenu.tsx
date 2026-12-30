@@ -1,6 +1,5 @@
 import type { Project } from "@taskies/wasm";
 import { ProjectDefaultsDialog } from "@web/components/Defaults/ProjectDefaultsDialog";
-import { ConfirmDialog } from "@web/components/Dialog/ConfirmDialog";
 import { Menu, type MenuItem } from "@web/components/Menu/Menu";
 import { ColorDialog } from "@web/components/Pickers/ColorDialog";
 import { ShareDialog } from "@web/components/Sharing/ShareDialog";
@@ -10,7 +9,7 @@ import { MoveDialog } from "@web/components/Sidebar/MoveDialog";
 import path, { projectPath, settingsPath } from "@web/routes/path";
 import { useSyncState } from "@web/sync/hooks";
 import { isJoined, roleOf } from "@web/sync/shares";
-import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
+import { useWorkspace } from "@web/workspace/hooks";
 import { useState } from "react";
 import {
   LuCloud,
@@ -34,13 +33,12 @@ type ProjectMenuProps = {
   onAddSubproject?: () => void;
 };
 
-type Dialog = "delete" | "color" | "move" | "account" | "defaults" | "share" | null;
+type Dialog = "color" | "move" | "account" | "defaults" | "share" | null;
 
 /** A project's "..." menu and the dialogs it opens, in the sidebar and on the project's page. */
 export function ProjectMenu({ project, className, onRename, onAddSubproject }: ProjectMenuProps) {
   const workspace = useWorkspace();
-  const { projects } = useWorkspaceState();
-  const { run } = useUi();
+  const { run, deleteRecords } = useUi();
   const navigate = useNavigate();
   const { accounts } = useSyncState();
   const here = useMatch(projectPath(project.id)) !== null;
@@ -49,14 +47,7 @@ export function ProjectMenu({ project, className, onRename, onAddSubproject }: P
   // The phone's own task lists stay where their app keeps them.
   const nativeList = account?.kind === "davx";
   const joined = isJoined(roleOf(accounts, project));
-  const parents = projects.some((item) => item.parentId === project.id);
   const close = () => setDialog(null);
-
-  const remove = async () => {
-    close();
-    if (here) navigate(path.inbox);
-    await run(() => workspace.deleteProject(project.id));
-  };
 
   const people = account?.kind === "taskies" && {
     label: joined ? "People" : "Share",
@@ -88,7 +79,10 @@ export function ProjectMenu({ project, className, onRename, onAddSubproject }: P
       label: "Delete",
       icon: LuTrash2,
       danger: true,
-      onSelect: () => setDialog("delete"),
+      onSelect: () =>
+        deleteRecords({ kind: "project", id: project.id }, () => {
+          if (here) navigate(path.inbox);
+        }),
     },
   ];
 
@@ -121,20 +115,6 @@ export function ProjectMenu({ project, className, onRename, onAddSubproject }: P
         />
       )}
       <ProjectDefaultsDialog open={dialog === "defaults"} project={project} onClose={close} />
-      <ConfirmDialog
-        open={dialog === "delete"}
-        title="Delete Project?"
-        confirm="Delete"
-        onConfirm={remove}
-        onCancel={close}
-      >
-        <p>
-          <strong className="text-fg">{project.name}</strong>
-          {parents
-            ? ", its sub-projects, and all of their tasks will be deleted."
-            : " and all of its tasks will be deleted."}
-        </p>
-      </ConfirmDialog>
     </>
   );
 }

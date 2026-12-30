@@ -5,6 +5,7 @@ import { assistantView, type ViewDetails } from "@web/assistant/view";
 import { startBack } from "@web/back";
 import type { ChatState } from "@web/components/Assistant/Chat";
 import { Banner } from "@web/components/Banner/Banner";
+import { useDeletion } from "@web/components/Dialog/DeleteRecords";
 import { DragProvider } from "@web/components/Drag/DragProvider";
 import { FilterEditor } from "@web/components/Filters/FilterEditor";
 import { QuickAddDialog } from "@web/components/QuickAdd/QuickAddDialog";
@@ -191,18 +192,20 @@ export function Shell({ notices }: { notices: Notices }) {
     [phone, helper, navigate]
   );
 
+  const { request: deleteRecords, dialog: deletionDialog } = useDeletion(run);
   const ui = useMemo<Ui>(
     () => ({
       today,
       openTask: setTaskId,
       quickAdd,
       run,
+      deleteRecords,
       notify: setError,
       editFilter: (draft?: FilterDraft) => setFilterDraft(draft ?? {}),
       showHelp: () => setHelp(true),
       openSearch,
     }),
-    [today, quickAdd, run, openSearch]
+    [today, quickAdd, run, deleteRecords, openSearch]
   );
 
   useShortcuts((action: Action) => {
@@ -384,6 +387,7 @@ export function Shell({ notices }: { notices: Notices }) {
             )
           }
         />
+        {deletionDialog}
         <NotificationSnoozeOptions />
         <Toasts error={error} onDismissError={() => setError(null)} />
       </OpenTaskContext.Provider>

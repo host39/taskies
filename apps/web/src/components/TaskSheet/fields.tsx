@@ -276,10 +276,7 @@ export function taskActions({
     label: "Delete Task",
     icon: LuTrash2,
     danger: true,
-    onSelect: () => {
-      onClose();
-      void edits.remove();
-    },
+    onSelect: () => edits.remove(onClose),
   });
   return items;
 }

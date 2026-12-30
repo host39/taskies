@@ -421,6 +421,7 @@ describe("task defaults", () => {
 
   test("the editor starts from the defaults and the view", () => {
     const ui: Ui = {
+      deleteRecords: () => undefined,
       today: "2026-12-04",
       openTask: () => undefined,
       quickAdd: () => undefined,
@@ -455,6 +456,7 @@ describe("attachments", () => {
     const ship = workspace.getState().tasks.find((task) => task.title === "Ship widgets");
     if (!ship) throw new Error("missing task");
     const ui: Ui = {
+      deleteRecords: () => undefined,
       today: "2026-12-04",
       openTask: () => undefined,
       quickAdd: () => undefined,

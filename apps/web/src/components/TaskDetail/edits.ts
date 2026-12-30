@@ -10,7 +10,7 @@ import { useState } from "react";
 /** The title and notes as typed (saved on blur), and the writes of every other field. */
 export function useEdits(task: Task) {
   const workspace = useWorkspace();
-  const { run } = useUi();
+  const { run, deleteRecords } = useUi();
   const [title, setTitle] = useState(task.title);
   const [notes, setNotes] = useState(task.notes);
 
@@ -39,7 +39,7 @@ export function useEdits(task: Task) {
     repeat: (recurrence: Recurrence | null) =>
       run(() => workspace.setRecurrence(task.id, recurrence)),
     completeForever: () => run(() => workspace.completeForever(task.id)),
-    remove: () => run(() => workspace.deleteTask(task.id)),
+    remove: (onDeleted?: () => void) => deleteRecords({ kind: "task", id: task.id }, onDeleted),
   };
 }
 

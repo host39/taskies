@@ -176,7 +176,7 @@ function Row({
   drag,
 }: TaskRowProps & { drag?: Drag }) {
   const workspace = useWorkspace();
-  const { openTask, run, today } = useUi();
+  const { openTask, run, today, deleteRecords } = useUi();
   const compact = useCompact();
   const [ticking, setTicking] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -261,7 +261,7 @@ function Row({
       label: "Delete",
       icon: LuTrash2,
       danger: true,
-      onSelect: () => run(() => workspace.deleteTask(task.id)),
+      onSelect: () => deleteRecords({ kind: "task", id: task.id }),
     });
   }
   const indentStyle = indentation(depth);

@@ -1,7 +1,6 @@
 import { beforeAll, beforeEach, describe, expect, test } from "@rstest/core";
 import { loadTestDomain } from "@test/domain";
 import { MemoryStore } from "@web/store/memory";
-import type { Change } from "@web/store/types";
 import { addDays, localDate } from "@web/views/dates";
 import { INBOX, listData, Workspace } from "@web/workspace/workspace";
 
@@ -9,11 +8,11 @@ beforeAll(loadTestDomain);
 
 class FlakyStore extends MemoryStore {
   fail = false;
-  override async write(change: Change) {
+  override async write(...args: Parameters<MemoryStore["write"]>) {
     if (this.fail) {
       throw new Error("disk full");
     }
-    return super.write(change);
+    return super.write(...args);
   }
 }
 
@@ -33,6 +32,59 @@ beforeEach(async () => {
 });
 
 describe("Workspace", () => {
+  test.each(["task", "section", "project"] as const)(
+    "reviews the exact attachments and tracked time removed with a %s",
+    async (kind) => {
+      const project = await workspace.addProject("Trip");
+      const section = await workspace.addSection(project.id, "Travel");
+      const parent = await workspace.addTask({
+        title: "Parent",
+        projectId: project.id,
+        sectionId: section.id,
+      });
+      const child = await workspace.addTask({ title: "Child", parentId: parent.id });
+      const unrelated = await workspace.addTask({ title: "Keep me" });
+      clock = 600_000;
+      const timer = await workspace.addEntry({ taskId: child.id, startedAt: 0, minutes: 5 });
+      const file = (name: string) => ({
+        name,
+        type: "text/plain",
+        bytes: new TextEncoder().encode(name).buffer,
+      });
+      const original = await workspace.addAttachment(child.id, file("original.txt"));
+      const target = {
+        kind,
+        id: { task: parent.id, section: section.id, project: project.id }[kind],
+      };
+      const reviewed = workspace.planDeletion(target);
+      expect(reviewed.change).toMatchObject({
+        tasks: { delete: [parent.id, child.id] },
+        timeEntries: { delete: [timer.id] },
+        attachments: { delete: [original.id] },
+      });
+
+      await workspace.deleteAttachment(original.id);
+      const replacement = await workspace.addAttachment(child.id, file("replacement.txt"));
+      const before = await store.load();
+      const revised = await workspace.deletePlan(reviewed);
+      expect(revised?.change.attachments?.delete).toEqual([replacement.id]);
+      expect(await store.load()).toEqual(before);
+      if (!revised) throw new Error("Expected a revised deletion plan");
+
+      await workspace.deletePlan(revised);
+      expect((await store.load()).tasks).toEqual([unrelated]);
+      expect((await store.load()).attachments).toEqual([]);
+      expect((await store.load()).timeEntries).toEqual([]);
+      await workspace.undo();
+      const restored = await store.load();
+      expect(restored.tasks).toHaveLength(before.tasks.length);
+      expect(restored.tasks).toEqual(expect.arrayContaining(before.tasks));
+      expect(restored.attachments).toEqual(before.attachments);
+      expect(restored.timeEntries).toEqual(before.timeEntries);
+      expect(await (await workspace.blob(replacement.id))?.text()).toBe("replacement.txt");
+    }
+  );
+
   test("creates the Inbox once", async () => {
     expect(workspace.inbox().id).toBe(INBOX);
     const again = await Workspace.open(store);

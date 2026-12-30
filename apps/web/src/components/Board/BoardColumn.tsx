@@ -2,7 +2,6 @@ import { useDroppable } from "@dnd-kit/core";
 import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import type { Column, Section, Task } from "@taskies/wasm";
 import { BoardCard } from "@web/components/Board/BoardCard";
-import { ConfirmDialog } from "@web/components/Dialog/ConfirmDialog";
 import { ErrorBoundary } from "@web/components/Error/ErrorBoundary";
 import { Menu, type MenuItem } from "@web/components/Menu/Menu";
 import { AddTask } from "@web/components/QuickAdd/AddTask";
@@ -10,8 +9,8 @@ import { useRename } from "@web/components/Rename/useRename";
 import { type Defaults, useUi } from "@web/components/Shell/ui";
 import { useRole } from "@web/sync/hooks";
 import { shiftSection } from "@web/views/board";
-import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
-import { useId, useState } from "react";
+import { useWorkspace } from "@web/workspace/hooks";
+import { useId } from "react";
 import {
   LuArrowLeft,
   LuArrowRight,
@@ -220,10 +219,7 @@ function RenameButton({ name, onRename }: { name: string; onRename: () => void }
 /** Move left, move right and delete, for a section column. */
 function SectionMenu({ section, sections }: { section: Section; sections: Section[] }) {
   const workspace = useWorkspace();
-  const { tasks } = useWorkspaceState();
-  const total = tasks.filter((task) => task.sectionId === section.id).length;
-  const { run } = useUi();
-  const [deleting, setDeleting] = useState(false);
+  const { run, deleteRecords } = useUi();
   const left = shiftSection(sections, section.id, -1);
   const right = shiftSection(sections, section.id, 1);
   const items: MenuItem[] = [
@@ -243,28 +239,12 @@ function SectionMenu({ section, sections }: { section: Section; sections: Sectio
         if (right !== null) run(() => workspace.reorderSection(section.id, right));
       },
     },
-    { label: "Delete", icon: LuTrash2, danger: true, onSelect: () => setDeleting(true) },
+    {
+      label: "Delete",
+      icon: LuTrash2,
+      danger: true,
+      onSelect: () => deleteRecords({ kind: "section", id: section.id }),
+    },
   ];
-  return (
-    <>
-      <Menu label={`Options for section ${section.name}`} items={items} />
-      <ConfirmDialog
-        open={deleting}
-        title="Delete Section?"
-        confirm="Delete"
-        onConfirm={() => {
-          setDeleting(false);
-          run(() => workspace.deleteSection(section.id));
-        }}
-        onCancel={() => setDeleting(false)}
-      >
-        <p>
-          <strong className="text-fg">{section.name}</strong>
-          {total === 0
-            ? " will be deleted."
-            : ` and its ${total === 1 ? "task" : `${total} tasks`} will be deleted.`}
-        </p>
-      </ConfirmDialog>
-    </>
-  );
+  return <Menu label={`Options for section ${section.name}`} items={items} />;
 }
