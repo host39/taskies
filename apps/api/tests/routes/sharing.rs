@@ -241,8 +241,9 @@ async fn encrypted_list(
     };
 
     let data = json!({ "id": "home", "name": "Home", "createdAt": 1, "updatedAt": 1 });
-    let mut project = sealed(&group, "projects", "home", &data);
-    project["own"] = json!(
+    let project = sealed(&group, "projects", "home", &data);
+    let mut owner_project = project.clone();
+    owner_project["own"] = json!(
         seal_part(
             &keys,
             &mut OsRandom,
@@ -254,7 +255,7 @@ async fn encrypted_list(
         .expect("seal owner proof")
     );
     let home = json!([{
-        "kind": "projects", "id": "home", "updatedAt": 1, "data": project,
+        "kind": "projects", "id": "home", "updatedAt": 1, "data": owner_project,
     }]);
     let saved = sync(&app, &owner, home).await;
     assert_eq!(saved["accepted"][0]["id"], "home", "{saved}");
