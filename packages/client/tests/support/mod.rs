@@ -1,4 +1,5 @@
 //! An in-memory API for key rounds, shared by the client tests.
+use std::collections::BTreeSet;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -127,11 +128,13 @@ impl Server {
                 .sealed
                 .clone(),
         );
+        let public = owner.public();
         group.members.push(Person {
             account: OWNER.into(),
             accepted: true,
             open: false,
-            signing: owner.public().signing,
+            fingerprint: public.fingerprint(OWNER).expect("fingerprint"),
+            signing: public.signing,
             vouch: None,
         });
         self.page.groups.push(group);
@@ -213,11 +216,13 @@ fn state(
     let members = if headers.is_empty() {
         vec![]
     } else {
+        let public = identity.public();
         vec![Person {
             account: ACCOUNT.into(),
             accepted: true,
             open: false,
-            signing: identity.public().signing,
+            fingerprint: public.fingerprint(ACCOUNT).expect("fingerprint"),
+            signing: public.signing,
             vouch: None,
         }]
     };
@@ -260,10 +265,22 @@ impl Api for Server {
                 data["revision"] = json!(revision);
                 json!({"data":data})
             }
-            "api/auth/sharing/changes" => {
+            "api/v1/lists/keys" => {
                 assert_eq!(method, Method::POST);
-                let body = request.expect("change");
+                let request = request.expect("change");
+                let lists = request["lists"].as_array().expect("new lists");
+                let body = &request["keys"];
                 let groups = body["groups"].as_array().expect("groups");
+                assert_eq!(
+                    lists
+                        .iter()
+                        .map(|list| taskies_crypto::list_group(ACCOUNT, list.as_str().expect("id")))
+                        .collect::<BTreeSet<_>>(),
+                    groups
+                        .iter()
+                        .map(|group| group["id"].as_str().expect("group id").to_owned())
+                        .collect::<BTreeSet<_>>()
+                );
                 assert!(
                     groups
                         .iter()

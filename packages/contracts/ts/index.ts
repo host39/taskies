@@ -198,6 +198,7 @@ export const apiRoutes = {
   records: "/api/v1/records",
   /** People in shared lists (`docs/sync.md`, "Shared Lists"): `{lists}/{listId}/members`. */
   lists: "/api/v1/lists",
+  listKeys: "/api/v1/lists/keys",
   cleanListKeys: "/api/v1/lists/cleanup-keys",
   invitations: "/api/v1/invitations",
   attachments: "/api/v1/attachments",

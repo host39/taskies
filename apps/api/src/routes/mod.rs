@@ -37,10 +37,13 @@ pub mod sync;
 #[path = "../../tests/routes/vault.rs"]
 mod vault;
 
-use axum::extract::DefaultBodyLimit;
+use axum::extract::{DefaultBodyLimit, Request};
+use axum::http::Method;
+use axum::middleware::Next;
+use axum::response::Response;
 use rsauth::{Guard, RsAuth};
 use taskies_contracts::ErrorResponse;
-use taskies_middleware::method_not_allowed;
+use taskies_middleware::{method_not_allowed, not_found};
 use utoipa::OpenApi;
 use utoipa_axum::router::OpenApiRouter;
 
@@ -82,10 +85,18 @@ pub fn router(auth: &RsAuth) -> OpenApiRouter<AppState> {
     // The guard reads the body, so a larger limit goes outside it.
     let large =
         behind(&limits, auth.guard(), sync::large()).layer(DefaultBodyLimit::max(sync::BODY_LIMIT));
-    let api = auth
-        .router()
+    let sharing_keys = behind(&limits, auth.guard(), sharing::key_routes())
+        .layer(DefaultBodyLimit::max(sharing::KEY_BODY_LIMIT));
+    let (auth_routes, mut auth_docs) = auth.router().split_for_parts();
+    auth_docs.paths.paths.remove("/auth/sharing/changes");
+    auth_docs.paths.paths.remove("/auth/sharing/invitations");
+    let api = OpenApiRouter::with_openapi(auth_docs)
+        .merge(OpenApiRouter::from(
+            auth_routes.layer(axum::middleware::from_fn(require_list_transaction)),
+        ))
         .merge(behind(&limits, auth.guard(), usual))
         .merge(large)
+        .merge(sharing_keys)
         .merge(behind(
             &limits,
             auth.guard().stream(),
@@ -97,6 +108,16 @@ pub fn router(auth: &RsAuth) -> OpenApiRouter<AppState> {
         .merge(oidc::router())
         .merge(assetlinks::router())
         .nest("/api", api)
+}
+
+async fn require_list_transaction(request: Request, next: Next) -> Response {
+    let path = request.uri().path();
+    let path = path.strip_prefix("/api").unwrap_or(path);
+    match (request.method(), path) {
+        (&Method::POST, "/auth/sharing/changes")
+        | (&Method::DELETE, "/auth/sharing/invitations") => not_found().await,
+        _ => next.run(request).await,
+    }
 }
 
 /// `routes` behind `guard`. The fallback goes in before the guard, so a wrong method needs a

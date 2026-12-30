@@ -263,10 +263,11 @@ fn visitor(peer: Peer, headers: &HeaderMap, trusted: &[IpRange]) -> Option<IpAdd
     let forwarded = headers
         .get_all("x-forwarded-for")
         .iter()
-        .filter_map(|header| header.to_str().ok());
+        .map(|header| String::from_utf8_lossy(header.as_bytes()))
+        .collect::<Vec<_>>();
     rsauth::client_ip(
         peer.map(|Extension(ConnectInfo(addr))| addr.ip()),
-        forwarded,
+        forwarded.iter().map(AsRef::as_ref),
         trusted,
     )
 }

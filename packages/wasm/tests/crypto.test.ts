@@ -78,6 +78,18 @@ describe("standing", () => {
     });
   });
 
+  test("rebuilding a missing vault keeps a key that the device still holds", () => {
+    const { keys } = automatic();
+    const pair = deviceKey();
+    try {
+      const { vault, keys: reused } = createVault(ACCOUNT, pair.publicKey, 2, keys);
+      expect(reused).toEqual(keys);
+      expect(vault).toMatchObject({ kid: keys.kid, epoch: 2 });
+    } finally {
+      pair.free();
+    }
+  });
+
   test("a replaced key still opens through the new one", () => {
     const { header, keys, sharing } = vault();
     const { replacement, recovery } = newKeys("another long passphrase");

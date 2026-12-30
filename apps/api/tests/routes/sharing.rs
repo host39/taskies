@@ -24,12 +24,25 @@ use crate::helpers::testing::{
     read_groups, sign_up,
 };
 use crate::helpers::vaults::AuthVaults;
+use crate::routes::sharing::{ListKeyChanges, MAX_LIST_SEEDS};
 use crate::{AppDependencies, backup_service, create_app};
 
-const CHANGES: &str = "/api/auth/sharing/changes";
+const CHANGES: &str = "/api/v1/lists/keys";
 const PEOPLE: &str = "/api/v1/lists/home/people";
 const MEMBERS: &str = "/api/v1/lists/home/members";
 const INVITATIONS: &str = "/api/v1/invitations";
+
+#[test]
+fn list_key_changes_bound_the_number_of_lists() {
+    let request = |count| {
+        json!({
+            "keys": { "proof": "test proof" },
+            "lists": vec!["home"; count],
+        })
+    };
+    assert!(serde_json::from_value::<ListKeyChanges>(request(MAX_LIST_SEEDS)).is_ok());
+    assert!(serde_json::from_value::<ListKeyChanges>(request(MAX_LIST_SEEDS + 1)).is_err());
+}
 
 async fn invite(app: &Router, token: &str, account: &str, role: &str) -> TestResponse {
     let person = find(app, token, account).await;
@@ -201,12 +214,36 @@ async fn encrypted_list(
     let Planned::Ready(plan) = planned else {
         panic!("expected a group change");
     };
+    let direct = call(
+        &app,
+        "POST",
+        "/api/auth/sharing/changes",
+        Some(&owner),
+        Some(json!(plan.request())),
+    )
+    .await;
+    assert_eq!(direct.status, StatusCode::NOT_FOUND, "{}", direct.body);
+    let mismatched = call(
+        &app,
+        "POST",
+        CHANGES,
+        Some(&owner),
+        Some(json!({ "keys": plan.request(), "lists": ["another-list"] })),
+    )
+    .await;
+    assert_eq!(
+        mismatched.status,
+        StatusCode::BAD_REQUEST,
+        "{}",
+        mismatched.body
+    );
+    assert_eq!(mismatched.body["field"], "lists");
     let created = call(
         &app,
         "POST",
         CHANGES,
         Some(&owner),
-        Some(json!(plan.request())),
+        Some(json!({ "keys": plan.request(), "lists": ["home"] })),
     )
     .await;
     assert_eq!(created.status, StatusCode::OK, "{}", created.body);
@@ -492,6 +529,77 @@ async fn an_owner_cannot_try_out_many_accounts() {
     let refused = find(&app, &owner, "mara").await;
     assert_eq!(refused.status, StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(refused.body["code"], "INVITE_RATE_LIMITED");
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn declining_all_closes_the_list_and_key_invitations(pool: PgPool) {
+    let app = postgres_app(pool).await;
+    let users = [
+        opaque_sign_up(&app, "olive", PASSWORD).await,
+        opaque_sign_up(&app, "mara", PASSWORD).await,
+        opaque_sign_up(&app, "zoe", PASSWORD).await,
+    ];
+    let (app, [owner, member, _], list) = encrypted_list(app, users).await;
+    let caller = Caller {
+        identity: &list.owner,
+        keys: &list.owner_keys,
+        access: Access::EndToEnd,
+    };
+    let mut trust = Trust::new();
+    trust
+        .accept(list.member.account(), &list.member.public(), true)
+        .expect("trusted member");
+    let (ring, revision) = read_groups(&app, &owner, caller, &mut trust).await;
+    let Planned::Ready(plan) = ring
+        .plan(
+            &mut OsRandom,
+            caller,
+            (&trust, revision),
+            &[Operation::Share {
+                group: list.group.id.clone(),
+                people: vec![list.member.account().to_owned()],
+                inside: vec![],
+            }],
+            &People::from([(list.member.account().to_owned(), Some(list.member.public()))]),
+        )
+        .expect("key invitation")
+    else {
+        panic!("expected invitation plan");
+    };
+    let invited = invite_with_keys(
+        &app,
+        &owner,
+        "mara",
+        "editor",
+        &json!(list.member.account()),
+        json!(plan.request()),
+    )
+    .await;
+    assert_eq!(invited.status, StatusCode::CREATED, "{}", invited.body);
+    let group = format!("/api/auth/sharing/groups/{}", list.group.id);
+    assert_eq!(
+        get(&app, &member, group.as_str()).await.status,
+        StatusCode::OK
+    );
+    let direct = call(
+        &app,
+        "DELETE",
+        "/api/auth/sharing/invitations",
+        Some(&member),
+        None,
+    )
+    .await;
+    assert_eq!(direct.status, StatusCode::NOT_FOUND);
+    assert_eq!(get(&app, &member, INVITATIONS).await.body["total"], 1);
+    let declined = call(&app, "DELETE", INVITATIONS, Some(&member), None).await;
+    assert_eq!(declined.status, StatusCode::NO_CONTENT, "{}", declined.body);
+    assert_eq!(get(&app, &member, INVITATIONS).await.body["total"], 0);
+    assert_eq!(
+        get(&app, &member, group.as_str()).await.status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(get(&app, &owner, MEMBERS).await.body["total"], 1);
 }
 
 #[tokio::test]

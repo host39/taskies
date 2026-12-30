@@ -6,6 +6,7 @@ import {
   type VaultSlot,
   type VaultSlotKind,
 } from "@taskies/wasm/crypto";
+import { TaskiesSignIn } from "@web/components/Accounts/TaskiesSignIn";
 import { useProof } from "@web/components/Accounts/useProof";
 import { useReauth } from "@web/components/Accounts/useReauth";
 import { ApproveVault, ReceiveVault } from "@web/components/Accounts/VaultTransfer";
@@ -17,9 +18,10 @@ import { useSharing } from "@web/components/Sharing/useSharing";
 import { useUi } from "@web/components/Shell/ui";
 import { StatusNotice } from "@web/components/Status/StatusNotice";
 import { isWindows } from "@web/native";
-import { confirmed, latest, passwordKey, setupStatus, stepped } from "@web/sync/auth";
+import { confirmed, latest, passwordKey, setupStatus, stepped, wipe } from "@web/sync/auth";
 import { type PreparedKey, STALE_PASSWORD } from "@web/sync/engine";
 import { useSync, useSyncState } from "@web/sync/hooks";
+import { autoUnlock } from "@web/sync/signin";
 import { type RestoreReview, readState } from "@web/sync/taskies";
 import type { Progress } from "@web/sync/types";
 import { keyPath, keySupport, knownSupport, rpId } from "@web/sync/webauthn";
@@ -50,10 +52,49 @@ function message(error: unknown): string {
 
 /** Asks for the second step that the server wants for an action, and the `dialog` to render. */
 function useStepped(account: Account) {
-  const token = useSync()?.secret(account.id) ?? "";
+  const sync = useSync();
+  const token = sync?.secret(account.id) ?? "";
   const { ask, dialog } = useProof(account.url, token);
-  const step = <T,>(action: () => Promise<T>) => stepped(account.url, token, ask, action);
+  const step = <T,>(action: () => Promise<T>) => {
+    const session = sync?.secret(account.id) ?? "";
+    return stepped(account.url, session, (again) => ask(again, session), action);
+  };
   return { step, dialog };
+}
+
+function useVaultAuthorization(account: Account, explanation: string) {
+  const sync = useSync();
+  const { step, dialog } = useStepped(account);
+  const reauth = useReauth(account.url, sync?.secret(account.id) ?? "", false, {
+    explanation,
+    signInAgain: (onDone, onCancel) => (
+      <TaskiesSignIn
+        again
+        url={account.url}
+        intent={{ kind: "again", account: account.id }}
+        onCancel={onCancel}
+        onToken={async (token, keys) => {
+          if (!sync) return;
+          try {
+            await sync.setSecret(account.id, token, account.url);
+            if (keys) await autoUnlock(sync, account.id, keys);
+            onDone();
+          } finally {
+            if (keys) wipe(keys);
+          }
+        }}
+      />
+    ),
+  });
+  return {
+    authorize: <T,>(action: () => Promise<T>) => confirmed(reauth.confirm, () => step(action)),
+    dialog: (
+      <>
+        {dialog}
+        {reauth.dialog}
+      </>
+    ),
+  };
 }
 
 /** What each kind of key vault slot is called. */
@@ -156,7 +197,9 @@ export function Encryption({ account }: { account: Account }) {
   const { status } = useSyncState();
   const [mode, setMode] = useState<Mode | null>(null);
   const [savingPolicy, setSavingPolicy] = useState(false);
+  const [restartKey, setRestartKey] = useState<string>();
   const { run } = useUi();
+  const restart = useVaultAuthorization(account, "Confirm your sign-in before starting over.");
   const close = () => setMode(null);
   if (!sync) return null;
   const { access, unlocked, pending } = sync.encryption(account.id);
@@ -237,7 +280,11 @@ export function Encryption({ account }: { account: Account }) {
           tone="danger"
           title="Start Over"
           summary="If nothing unlocks this account: delete what the server stores for it."
-          onClick={() => setMode("restart")}
+          disabled={!header}
+          onClick={() => {
+            setRestartKey(header?.kid);
+            setMode("restart");
+          }}
         />
       )}
       {open && (
@@ -283,13 +330,15 @@ export function Encryption({ account }: { account: Account }) {
         onCancel={close}
         onConfirm={() => {
           close();
-          void run(() => sync.startOver(account.id));
+          if (restartKey)
+            void run(() => restart.authorize(() => sync.startOver(account.id, restartKey)));
         }}
       >
         This permanently deletes the lists and tasks stored by this account. People you shared an
         owned list with will lose access to that list. Other devices stop syncing until you confirm
         the reset there.
       </ConfirmDialog>
+      {restart.dialog}
       <ChangeDialog
         open={mode === "passphrase"}
         account={account}
@@ -1144,7 +1193,10 @@ function ReplaceDialog({
   const sync = useSync();
   const [value, setValue] = useState("");
   const [again, setAgain] = useState("");
-  const { step, dialog } = useStepped(account);
+  const { authorize, dialog } = useVaultAuthorization(
+    account,
+    "Confirm your sign-in before replacing this account’s encryption key."
+  );
   const [made, setMade] = useState<PreparedKey | null>(null);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -1177,7 +1229,7 @@ function ReplaceDialog({
     if (made) {
       if (!saved) return;
       return attempt(async () => {
-        await step(() => sync.replaceKey(account.id, made));
+        await authorize(() => sync.replaceKey(account.id, made));
         reset();
       });
     }

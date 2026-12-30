@@ -8,7 +8,7 @@
 use http::Method;
 use rsauth::RETIRED_KEYS_PAGE;
 use rsauth::vault::{
-    Access, DeviceKey, Header, Identity, Keys, Memory, RetiredKey, Standing, VaultError,
+    Access, DeviceKey, Header, Identity, Keys, Memory, RetiredKey, Standing, standing,
 };
 use serde_json::{Value, json};
 use taskies_tools::rpc::{Call, Outcome};
@@ -128,26 +128,6 @@ pub async fn retired(server: &impl Api, token: &str) -> BridgeResult<Vec<Retired
     }
 }
 
-/// What the account's vault means to a device that holds `held` and remembers `memory`
-/// (rsauth's `standing`).
-pub async fn standing(
-    server: &impl Api,
-    token: &str,
-    held: Option<&Keys>,
-    memory: &Memory,
-    header: Option<&Header>,
-) -> BridgeResult<Standing> {
-    let current = |keys: &Keys| header.is_some_and(|header| header.kid == keys.kid().to_string());
-    if held.is_none_or(current) {
-        let checked = rsauth::vault::standing(held, memory, header, &[]);
-        if !matches!(checked, Err(VaultError::Unproven)) {
-            return Ok(checked?);
-        }
-    }
-    let retired = retired(server, token).await?;
-    Ok(rsauth::vault::standing(held, memory, header, &retired)?)
-}
-
 /// The account's key as far as a device can have it without asking the person: the one it holds,
 /// or, while the account lets the server open it, the server's copy. Returns the key and what to
 /// remember of the vault. [`BridgeError::Locked`] when the person has to unlock,
@@ -160,13 +140,14 @@ pub async fn follow(
     memory: &Memory,
 ) -> BridgeResult<(Keys, Memory)> {
     let header = vault(server, token).await?;
-    match standing(server, token, held.as_ref(), memory, header.as_ref()).await? {
+    let retired = retired(server, token).await?;
+    match standing(held.as_ref(), memory, header.as_ref(), &retired)? {
         Standing::Create => Err(BridgeError::NotSetUp),
         Standing::Ready(memory) => Ok((held.ok_or(BridgeError::Locked)?, memory)),
         Standing::AskServer => {
             let header = header.ok_or(BridgeError::Tampered)?;
             let keys = from_server(server, token, memory, &header).await?;
-            match standing(server, token, Some(&keys), memory, Some(&header)).await? {
+            match standing(Some(&keys), memory, Some(&header), &retired)? {
                 Standing::Ready(memory) => Ok((keys, memory)),
                 _ => Err(BridgeError::Tampered),
             }

@@ -408,7 +408,6 @@ class Run {
   /** Confirmed sealed attachments, including any changes from this run. */
   private readonly attachments = new Map<string, Envelope>();
   private readonly deletedAttachments = new Set<string>();
-  private retiredAttachments?: Promise<RetiredKey[]>;
   private readonly unchangedAttachments = new Set<string>();
   readonly restoredAttachments = new Set<string>();
   /** A record could not be written back: the next run looks again. */
@@ -437,8 +436,7 @@ class Run {
     readonly state: TaskiesState,
     public key: DataKey | undefined,
     private readonly snapshot: RunInput["snapshot"],
-    private readonly attachmentRecords: RunInput["attachmentRecords"],
-    private readonly readRetired: () => Promise<RetiredKey[]>
+    private readonly attachmentRecords: RunInput["attachmentRecords"]
   ) {
     const accounts = projectAccounts(snapshot.projects);
     const own = snapshot.projects.filter(({ id }) => accounts.get(id) === account);
@@ -979,12 +977,7 @@ class Run {
    * What to send for a record's data: an envelope. `undefined` when it must not go out: the key
    * of its list cannot be used now.
    */
-  async outgoing(
-    kind: Kind,
-    id: string,
-    data: unknown,
-    isNew = false
-  ): Promise<PushChange["data"] | undefined> {
+  outgoing(kind: Kind, id: string, data: unknown, isNew = false): PushChange["data"] | undefined {
     if (this.locked) throw new SyncError(LOCKED, "locked");
     const key = this.target;
     if (data === null) return null;
@@ -993,7 +986,7 @@ class Run {
     if (!key) throw new SyncError(LOCKED, "locked");
     if (kind === "attachments") {
       const { key: _, ...metadata } = data as Attachment & { key?: unknown };
-      data = await this.withFileKey(id, metadata, key, isNew);
+      data = this.withFileKey(id, metadata, key, isNew);
     }
     if (!list || list === INBOX) return sealRecord(key, kind, id, data) as PushChange["data"];
     if (!group) return undefined;
@@ -1023,12 +1016,12 @@ class Run {
   }
 
   /** Reuses the confirmed file key across record changes and account-key replacements. */
-  private async withFileKey(
+  private withFileKey(
     id: string,
     data: Attachment,
     key: DataKey,
     isNew: boolean
-  ): Promise<Attachment & { key: string }> {
+  ): Attachment & { key: string } {
     const record = syncKey(this.account, "attachments", id);
     const sealed = this.knownAttachment(record);
     if (!sealed) {
@@ -1038,8 +1031,7 @@ class Run {
     let holder = this.keys.find(({ kid }) => kid === sealed.kid);
     if (!holder) {
       // Tombstones can outlive a completed rotation. Use retired keys only for this local copy.
-      this.retiredAttachments ??= this.readRetired();
-      holder = olderKeys(key, await this.retiredAttachments).find(({ kid }) => kid === sealed.kid);
+      holder = olderKeys(key, this.retired).find(({ kid }) => kid === sealed.kid);
     }
     if (!holder) throw new SyncError(UNREADABLE, "error");
     const saved = openRecord(holder, "attachments", id, sealed) as Attachment & { key?: string };
@@ -1051,10 +1043,10 @@ class Run {
   }
 
   /** The changes that write the noted records back in the current form. */
-  async rewrites(): Promise<PushChange[]> {
+  rewrites(): PushChange[] {
     const push: PushChange[] = [];
     for (const [key, { kind, id, data, updatedAt, base }] of this.repairs) {
-      const sent = await this.outgoing(kind, id, data);
+      const sent = this.outgoing(kind, id, data);
       if (sent === undefined) {
         this.incomplete = true;
         continue;
@@ -1129,8 +1121,7 @@ export class TaskiesAdapter implements Adapter {
       readState(account.state),
       key,
       input.snapshot,
-      input.attachmentRecords,
-      () => this.vault.retired(input)
+      input.attachmentRecords
     );
     await this.readVault(input, run);
     // Never push plaintext, never store what cannot be read: wait for the person.
@@ -1148,7 +1139,7 @@ export class TaskiesAdapter implements Adapter {
     run.groups?.beforeRecords([...owned.values()]);
     if (state.databaseRestore || state.restored || (state.vault && state.form !== state.vault))
       this.reread(run);
-    await this.exchange(input, run, await this.changes(input, run));
+    await this.exchange(input, run, this.changes(input, run));
     if (!run.locked && run.rereadOwnedList) {
       this.reread(run);
       await this.exchange(input, run, []);
@@ -1329,7 +1320,7 @@ export class TaskiesAdapter implements Adapter {
         run.groups = await opened();
       } catch (error) {
         if (!isVaultError(error, "OtherKey")) throw error;
-        await this.readVault(input, run, true);
+        await this.readVault(input, run);
         run.groups = await opened();
       }
     } catch (error) {
@@ -1344,7 +1335,7 @@ export class TaskiesAdapter implements Adapter {
         delete state.ring;
         delete state.sharing;
         this.reread(run);
-        if (restored) await this.readVault(input, run, true);
+        if (restored) await this.readVault(input, run);
         run.groups = await opened();
       } else if (isVaultError(error, "OtherKey")) {
         throw new GroupError(OTHER_SHARING_KEY);
@@ -1484,7 +1475,7 @@ export class TaskiesAdapter implements Adapter {
         return;
       }
     }
-    const data = await run.outgoing(kind, row.id, row, true);
+    const data = run.outgoing(kind, row.id, row, true);
     if (!data) {
       run.incomplete = true;
       return;
@@ -1537,26 +1528,16 @@ export class TaskiesAdapter implements Adapter {
    * Throws when the server cannot be trusted with anything: it went back in time, changed the
    * vault, or cannot prove that the held key ended.
    */
-  private async readVault(
-    { account, secret, memory = null }: RunInput,
-    run: Run,
-    again = false
-  ): Promise<void> {
+  private async readVault({ account, secret, memory = null }: RunInput, run: Run): Promise<void> {
     const { state } = run;
     const input = { account, secret };
     await loadCrypto();
-    let header = await this.vault.get(input);
-    // The key may have been replaced since this device saw every record under it.
-    const rememberedKeyChanged = memory?.access === "end_to_end" && header?.kid !== memory.kid;
-    const needsRetired =
-      rememberedKeyChanged ||
-      (header &&
-        run.key &&
-        (header.kid !== run.key.kid ||
-          state.form !== header.kid ||
-          state.databaseRestore ||
-          again));
-    let retired = needsRetired ? await this.vault.retired(input) : [];
+    const [current, retired] = await Promise.all([
+      this.vault.get(input),
+      this.vault.retired(input),
+    ]);
+    let header = current;
+    let created = false;
     let key = run.key;
     const stand = () => {
       try {
@@ -1572,7 +1553,7 @@ export class TaskiesAdapter implements Adapter {
       const made = await this.createVault(input, memory, key);
       header = made.header;
       key = made.key;
-      retired = [];
+      created = made.created;
       stood = stand();
     }
     if (stood.standing === "ask_server" && header) {
@@ -1590,7 +1571,7 @@ export class TaskiesAdapter implements Adapter {
     run.memory = stood.memory;
     const replaced = retired.some((ended) => ended.kid === state.vault && ended.nextKid);
     // Only a holder of the key can replace it, so what it said about the lists still holds.
-    if (header.kid !== state.vault && !replaced) {
+    if (created || (header.kid !== state.vault && !replaced)) {
       delete state.sharing;
       delete state.ring;
     }
@@ -1602,25 +1583,25 @@ export class TaskiesAdapter implements Adapter {
   }
 
   /**
-   * The vault of a first sign-in, made without asking: a new key the server can open. Another
-   * device may make it first, which is what this device then reads.
+   * Makes a server-readable vault with the key this device still holds, if any. Another device
+   * may make it first, which is what this device then reads.
    */
   private async createVault(
     input: VaultInput,
     memory: Memory,
     held: DataKey | undefined
-  ): Promise<{ header: VaultHeader | undefined; key: DataKey | undefined }> {
+  ): Promise<{ header: VaultHeader | undefined; key: DataKey | undefined; created: boolean }> {
     const start = await this.vault.next(input);
     if (start === 1 && (await this.vault.endToEndByDefault(input))) {
       throw new EncryptionSetupRequired();
     }
     const [server, user] = await Promise.all([this.vault.serverKey(input), this.sharing.me(input)]);
-    const made = createVault(user, server, Math.max(start, (memory?.epoch ?? 0) + 1));
+    const made = createVault(user, server, Math.max(start, (memory?.epoch ?? 0) + 1), held);
     try {
-      return { header: await this.vault.create(input, made.vault), key: made.keys };
+      return { header: await this.vault.create(input, made.vault), key: made.keys, created: true };
     } catch (error) {
       if (!refused(error, "VAULT_EXISTS")) throw error;
-      return { header: await this.vault.get(input), key: held };
+      return { header: await this.vault.get(input), key: held, created: false };
     }
   }
 
@@ -1658,7 +1639,7 @@ export class TaskiesAdapter implements Adapter {
       await run.absorb(response, batch);
       more = response.more;
       if (run.stopped) {
-        await this.readVault(input, run, true);
+        await this.readVault(input, run);
         if (run.locked) return;
         run.stopped = false;
         run.skipUnknown = true;
@@ -1668,11 +1649,11 @@ export class TaskiesAdapter implements Adapter {
   }
 
   /** The outbox changes, encrypted while encryption is on. */
-  private async changes({ changes, meta }: RunInput, run: Run): Promise<PushChange[]> {
+  private changes({ changes, meta }: RunInput, run: Run): PushChange[] {
     const push: PushChange[] = [];
     for (const { entry, data } of changes) {
       const base = meta.get(entry.id) ?? null;
-      const sent = await run.outgoing(entry.kind, entry.record, data, base === null);
+      const sent = run.outgoing(entry.kind, entry.record, data, base === null);
       if (sent === undefined) {
         // Without encryption the account leaves the list, and this device loses it with this run.
         if (!run.target) run.done.push(entry.id);
@@ -1705,7 +1686,7 @@ export class TaskiesAdapter implements Adapter {
         run.incomplete = true;
         return;
       }
-      for (const batch of chunks(await run.rewrites(), MAX_PUSH)) {
+      for (const batch of chunks(run.rewrites(), MAX_PUSH)) {
         await this.exchange(input, run, batch);
         if (run.locked) return;
         step(batch.length);

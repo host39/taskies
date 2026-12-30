@@ -74,6 +74,8 @@ import {
   identityKey,
   OriginalAccountRequired,
   readIdentity,
+  type VaultSignIn,
+  vaultAccountName,
 } from "@web/sync/account-identity";
 import { baseUrl, signOut } from "@web/sync/auth";
 import { BrowserKeys } from "@web/sync/browser-keys";
@@ -171,7 +173,11 @@ export type PendingVaultTransfer = {
   close(): void;
 };
 
-export type PreparedKey = { replacement: Replacement; recovery: string };
+export type PreparedKey = {
+  replacement: Replacement;
+  recovery: string;
+  previous: Pick<VaultHeader, "kid" | "epoch">;
+};
 
 /**
  * What a sign-in's export key did with the vault's password slot (`docs/e2ee.md`, "Password
@@ -1500,9 +1506,14 @@ export class Sync {
   }
 
   /** Connects a Taskies account with the user verified by its server. */
-  async connectTaskies(input: Omit<NewAccount, "kind">, token: string): Promise<Account> {
+  async connectTaskies(
+    input: Omit<NewAccount, "kind">,
+    token: string,
+    signIn?: VaultSignIn
+  ): Promise<Account> {
     const account = this.prepareAccount({ ...input, kind: "taskies" }, null);
-    const identity = await accountIdentity(account.url, token);
+    const vaultName = vaultAccountName(account.name, signIn);
+    const identity = { ...(await accountIdentity(account.url, token)), vaultName };
     return this.storeAccount(account, token, {}, identity);
   }
 
@@ -1530,13 +1541,33 @@ export class Sync {
     const put: Secret[] = secret ? [{ id: account.id, secret }] : [];
     if (identity) put.push({ id: identityKey(account.id), secret: JSON.stringify(identity) });
     const bound = this.bind(projects, account.id);
-    await this.workspace.applyRemote(bound, { accounts: { put: [account] }, secrets: { put } });
+    const change = { accounts: { put: [account] }, secrets: { put } };
+    if (identity) await this.storeConnection(identity, change);
+    else await this.workspace.applyRemote(bound, change);
     for (const entry of put) this.secrets.set(entry.id, entry.secret);
     this.replaceAccount(account);
     if (identity) await this.openBrowser(account);
     this.setStatus(account.id, { status: "syncing" });
     await this.run(account.id, true);
     return account;
+  }
+
+  private async storeConnection(identity: Identity, change: DeviceChange): Promise<void> {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const { device, revision } = await this.store.readSync();
+      const identities = new Map(device.secrets.map(({ id, secret }) => [id, secret]));
+      const duplicate = device.accounts.find(({ id }) => {
+        const saved = readIdentity(identities.get(identityKey(id)));
+        return saved?.server === identity.server && saved.vaultName === identity.vaultName;
+      });
+      if (duplicate) {
+        throw new Error(
+          `“${duplicate.name}” already uses this sign-in name or account label. Sign in from its settings or choose a different label for a new account.`
+        );
+      }
+      if ((await this.workspace.applySync({}, change, revision)) !== null) return;
+    }
+    throw new Error("Another tab is saving account changes. Try again.");
   }
 
   /** Projects made for a new account (CalDAV calendars) join it. */
@@ -1616,7 +1647,7 @@ export class Sync {
     ) {
       throw signInChanged();
     }
-    return proposed;
+    return { ...proposed, vaultName: known.vaultName };
   }
 
   private async savedSignIn(account: Account, token: string | undefined) {
@@ -2027,7 +2058,14 @@ export class Sync {
    */
   private async memoryRow(account: Account): Promise<string> {
     await loadCrypto();
-    const name = this.identityName(account.id) ?? account.username ?? "";
+    const identity = this.secrets.get(identityKey(account.id));
+    const known = readIdentity(identity);
+    if (identity && !known?.vaultName) {
+      throw new Error(
+        "This connection was set up before this encryption upgrade. Set up a fresh development account to sync."
+      );
+    }
+    const name = known?.vaultName ?? account.username ?? account.id;
     return `vault-memory:${memoryPlace(baseUrl(account.url), name)}`;
   }
 
@@ -2379,7 +2417,6 @@ export class Sync {
       await this.readVault(account).catch(() => undefined);
       return new Error(CONFLICT);
     }
-    if (refused(error, "REAUTH_REQUIRED")) return new Error(REAUTH);
     if (refused(error, "LAST_SLOT")) return new Error(LAST_SLOT);
     if (refused(error, "PROOF_INVALID")) {
       return new Error(
@@ -2439,9 +2476,12 @@ export class Sync {
    * Changes nothing, so the user can still cancel after seeing the recovery key.
    */
   async prepareKey(id: string, passphrase: string): Promise<PreparedKey> {
-    this.unlocked(id);
+    const { account, key } = this.unlocked(id);
     if (this.memories.get(id)?.access === "server") this.requireNoPlaintext();
-    return newKeys(passphrase);
+    const { kid, epoch } = await this.ownVault(account);
+    if (kid !== key.kid) throw new Error(MOVED);
+    const { replacement, recovery } = await newKeys(passphrase);
+    return { replacement, recovery, previous: { kid, epoch } };
   }
 
   /**
@@ -2455,11 +2495,12 @@ export class Sync {
    * For an account that only the person's devices can open. It is also how an account becomes
    * one (`closeToServer`): the server had the old key, so it must not open anything newer.
    */
-  async replaceKey(id: string, { replacement }: PreparedKey): Promise<void> {
+  async replaceKey(id: string, { replacement, previous }: PreparedKey): Promise<void> {
     await this.idle(id);
     const { account, state, key } = this.unlocked(id);
     await loadCrypto();
     const header = await this.ownVault(account);
+    if (header.kid !== previous.kid || header.epoch !== previous.epoch) throw new Error(CONFLICT);
     const { client, input } = this.vaultClient(account);
     const closing = header.slots.some((slot) => slot.kind === "server");
     const access = this.memories.get(id)?.access ?? "end_to_end";
@@ -2516,10 +2557,11 @@ export class Sync {
    * For somebody who has no way left to unlock: deletes what the server stored under the lost key
    * and starts over with a new one. The server asks for a recent sign-in.
    */
-  async startOver(id: string): Promise<void> {
+  async startOver(id: string, reviewedKid?: string): Promise<void> {
     await this.idle(id);
     const account = this.taskies(id);
     const header = await this.ownVault(account);
+    if (reviewedKid !== undefined && reviewedKid !== header.kid) throw new Error(CONFLICT);
     const { client, input } = this.vaultClient(account);
     try {
       await client.startOver(input, header.kid);

@@ -119,7 +119,11 @@ function authAnswer(vault: FakeVault, url: URL, init: RequestInit): Response {
   }
   if (url.pathname === "/api/auth/me") return json({ data: { id: USER } });
   if (!vault.sharing) return denied();
-  if (url.pathname !== apiRoutes.cleanListKeys && !url.pathname.startsWith("/api/auth/sharing"))
+  if (
+    url.pathname !== apiRoutes.listKeys &&
+    url.pathname !== apiRoutes.cleanListKeys &&
+    !url.pathname.startsWith("/api/auth/sharing")
+  )
     return denied();
   const body: unknown = init.body ? JSON.parse(String(init.body)) : undefined;
   return vault.sharing.answer(url, init.method ?? "GET", body, vault.header);
@@ -182,7 +186,9 @@ function withVault(keys: FakeVault, ...responses: (Response | Error)[]) {
   const raw: Call["body"][] = [];
   const fetcher = async (url: string, init: RequestInit = {}) => {
     const target = new URL(url);
-    if (target.pathname.startsWith("/api/auth/")) return authAnswer(keys, target, init);
+    if (target.pathname === apiRoutes.listKeys || target.pathname.startsWith("/api/auth/")) {
+      return authAnswer(keys, target, init);
+    }
     const body: Call["body"] = JSON.parse(String(init.body));
     raw.push(body);
     calls.push({ url, init, body: sent(body) });

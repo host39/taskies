@@ -58,7 +58,10 @@ test("the sealed ring keeps a committed list available between rounds", () => {
   expect(() => reopened.add(page)).toThrow(expect.objectContaining({ name: "Restored" }));
   reopened.free();
 
-  const fresh = ListKeys.open(keys, account, "server", sharing, 1, "damaged");
+  expect(() => ListKeys.open(keys, account, "server", sharing, 1, "damaged")).toThrow(
+    expect.objectContaining({ name: "Damaged" })
+  );
+  const fresh = ListKeys.open(keys, account, "server", sharing, 1);
   expect(fresh.group(group)).toBeUndefined();
   expect(fresh.begin()).toBe("since=0");
   fresh.free();

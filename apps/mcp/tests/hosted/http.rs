@@ -24,6 +24,23 @@ fn the_visitor_budget_is_independent_for_each_address() {
     assert!(budget.check(direct).is_ok());
 }
 
+#[test]
+fn visitor_uses_the_address_appended_to_a_non_ascii_forwarding_line() {
+    let proxy = SocketAddr::from(([192, 0, 2, 1], 4400));
+    let peer = Some(Extension(ConnectInfo(proxy)));
+    let trusted = ["192.0.2.1/32".parse().expect("range")];
+    let mut headers = HeaderMap::new();
+    headers.append("x-forwarded-for", "198.51.100.4".parse().expect("address"));
+    headers.append(
+        "x-forwarded-for",
+        HeaderValue::from_bytes(b"\xe9, 192.0.2.7").expect("header"),
+    );
+    assert_eq!(
+        visitor(peer, &headers, &trusted),
+        Some(IpAddr::from([192, 0, 2, 7]))
+    );
+}
+
 #[tokio::test]
 async fn only_the_taskies_client_receives_the_visitor_address_and_pages_share_a_budget() {
     let server = Router::new().route(

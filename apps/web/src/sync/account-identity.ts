@@ -9,9 +9,19 @@ const identitySchema = z.object({
   server: z.string().min(1),
   subject: z.string().min(1),
   name: z.string().min(1),
+  vaultName: z.string().min(1).optional(),
 });
 
 export type Identity = z.infer<typeof identitySchema>;
+
+export type VaultSignIn =
+  { method: "password" | "email"; username: string } | { method: "oidc" | "passkey" | "forward" };
+
+export function vaultAccountName(name: string, signIn?: VaultSignIn): string {
+  const place =
+    signIn && "username" in signIn ? signIn.username : `${signIn?.method ?? "account"}:${name}`;
+  return place.trim().toLowerCase();
+}
 
 export function readIdentity(stored: string | undefined): Identity | undefined {
   if (!stored) return undefined;

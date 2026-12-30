@@ -1,22 +1,28 @@
 //! Who is in a shared list (`docs/sync.md`, "Shared Lists"), mounted under `/api` behind rsauth's
 //! guard. The records of a shared list travel with sync; these routes only change its people.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::fmt;
 
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
+use rsauth::contracts::{DetailsResponse, SharingChanged, SharingChangesRequest};
 use rsauth::{AuthUser, GroupId, MAX_MEMBERS, UserId};
+use serde::de::{Error as _, IgnoredAny, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 use taskies_contracts::{
     CleanListKeysRequest, ErrorResponse, FindPersonRequest, FoundPerson, InviteMemberRequest,
     InvitedMember, ListInvitation, ListMember, ListResponse, MemberRoleRequest,
     RemoveMemberRequest, RemovedMember, SavedKeys,
 };
-use taskies_core::domains::sharing::group_of;
+use taskies_core::domains::sharing::{group_of, list_group};
 use taskies_core::{DomainError, NewMember, Role, encrypted};
 use taskies_database::repositories::SqlxShareRepository;
+use taskies_domain::sync::INBOX_ID;
 use taskies_middleware::{Caller, HttpError, JsonBody, PathParams};
+use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
@@ -26,6 +32,8 @@ use crate::helpers::groups::{self, Change};
 
 /// Shown for an account that was deleted while the request ran.
 const UNKNOWN: &str = "Unknown";
+pub(super) const KEY_BODY_LIMIT: usize = 12 * 1024 * 1024;
+const MAX_LIST_SEEDS: usize = 2_000;
 
 pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
@@ -34,9 +42,125 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(set_role))
         .routes(routes!(remove))
         .routes(routes!(clean_list_keys))
-        .routes(routes!(invitations))
+        .routes(routes!(invitations, decline_all))
         .routes(routes!(accept))
         .routes(routes!(decline))
+}
+
+pub(super) fn key_routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new().routes(routes!(change_list_keys))
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+struct ListKeyChanges {
+    keys: SharingChangesRequest,
+    #[serde(default, deserialize_with = "list_seeds")]
+    #[schema(max_items = 2000)]
+    lists: Vec<String>,
+}
+
+fn list_seeds<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
+    struct ListSeeds;
+
+    impl<'de> Visitor<'de> for ListSeeds {
+        type Value = Vec<String>;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            write!(formatter, "a list of at most {MAX_LIST_SEEDS} list IDs")
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(self, mut values: A) -> Result<Self::Value, A::Error> {
+            let mut lists = Vec::new();
+            while lists.len() < MAX_LIST_SEEDS {
+                let Some(list) = values.next_element()? else {
+                    return Ok(lists);
+                };
+                lists.push(list);
+            }
+            if values.next_element::<IgnoredAny>()?.is_some() {
+                return Err(A::Error::custom(format_args!(
+                    "a list has at most {MAX_LIST_SEEDS} list IDs"
+                )));
+            }
+            Ok(lists)
+        }
+    }
+
+    deserializer.deserialize_seq(ListSeeds)
+}
+
+#[utoipa::path(
+    post,
+    path = "/v1/lists/keys",
+    tag = "sharing",
+    operation_id = "changeListKeys",
+    security(("bearerAuth" = [])),
+    request_body = ListKeyChanges,
+    responses(
+        (status = OK, description = "The key changes and list identifiers committed", body = DetailsResponse<SharingChanged>),
+        (status = BAD_REQUEST, description = "Invalid list key change", body = ErrorResponse),
+        (status = UNAUTHORIZED, description = "Sign in required", body = ErrorResponse),
+        (status = CONFLICT, description = "The key changes conflict with saved state", body = ErrorResponse),
+    )
+)]
+async fn change_list_keys(
+    State(state): State<AppState>,
+    caller: Caller,
+    user: AuthUser,
+    JsonBody(body): JsonBody<ListKeyChanges>,
+) -> Result<Json<DetailsResponse<SharingChanged>>, HttpError> {
+    let reservations = list_reservations(caller.user_id, body.lists, &body.keys)?;
+    let saved = state
+        .list_writes
+        .save(&user.into_principal(), &body.keys.into(), &reservations)
+        .await?;
+    Ok(Json(DetailsResponse {
+        data: SharingChanged {
+            history: saved.history.to_string(),
+            position: saved.position,
+            revision: saved.revision,
+        },
+    }))
+}
+
+fn list_reservations(
+    owner: Uuid,
+    lists: Vec<String>,
+    keys: &SharingChangesRequest,
+) -> Result<Vec<(Uuid, String)>, DomainError> {
+    let invalid =
+        || DomainError::validation("Name the list for each new list key.").with_field("lists");
+    if !keys.delete.is_empty() {
+        return Err(
+            DomainError::validation("List keys are retained after deleting a list.")
+                .with_field("keys"),
+        );
+    }
+    let new = keys.groups.iter().filter(|group| group.new);
+    if lists.len() != new.clone().count() {
+        return Err(invalid());
+    }
+    let owner = owner.to_string();
+    let mut groups = BTreeMap::new();
+    for list in lists {
+        if list == INBOX_ID || !(1..=200).contains(&list.chars().count()) {
+            return Err(invalid());
+        }
+        let group = Uuid::parse_str(&list_group(&owner, &list)).map_err(|_| invalid())?;
+        if groups.insert(group, list).is_some() {
+            return Err(invalid());
+        }
+    }
+    new.map(|group| {
+        if group.own.as_ref().is_some_and(|own| own.parent.is_some()) {
+            return Err(invalid());
+        }
+        let id = Uuid::parse_str(&group.id).map_err(|_| invalid())?;
+        let list = groups.remove(&id).ok_or_else(invalid)?;
+        Ok((id, list))
+    })
+    .collect()
 }
 
 #[utoipa::path(
@@ -413,6 +537,28 @@ async fn decline(
     PathParams(id): PathParams<Uuid>,
 ) -> Result<StatusCode, HttpError> {
     state.sharing.decline(caller.user_id, id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(
+    delete,
+    path = "/v1/invitations",
+    tag = "sharing",
+    operation_id = "declineAllInvitations",
+    security(("bearerAuth" = [])),
+    responses(
+        (status = NO_CONTENT, description = "All open invitations declined"),
+        (status = UNAUTHORIZED, description = "Sign in required", body = ErrorResponse),
+    )
+)]
+async fn decline_all(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> Result<StatusCode, HttpError> {
+    state
+        .list_writes
+        .decline_all(&user.into_principal())
+        .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

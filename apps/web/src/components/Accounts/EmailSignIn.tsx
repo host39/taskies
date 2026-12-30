@@ -26,7 +26,7 @@ type EmailSignInProps = {
   intent: Intent;
   emailCaptcha: boolean;
   setupToken?: string;
-  onSession: (session: SignIn, claimed: boolean) => Promise<void>;
+  onSession: (session: SignIn, claimed: boolean, email: string) => Promise<void>;
   onStep: (step: MfaStep, done: (session: SignIn) => Promise<void>) => void;
   onCancel: () => void;
   initial?: { email: string; delivery: MailDelivery };
@@ -102,7 +102,7 @@ export function EmailSignIn({
       const done = async (session: SignIn) => {
         const claimed = setupToken !== undefined;
         if (claimed) await claimSetup(url, "email", session.token, setupToken);
-        await onSession(session, claimed);
+        await onSession(session, claimed, email);
       };
       if (isStep(outcome)) onStep(outcome, done);
       else await done(outcome);

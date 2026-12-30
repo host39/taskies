@@ -342,6 +342,8 @@ impl PartialEq for StoredJson {
     }
 }
 
+impl Eq for StoredJson {}
+
 /// A pulled record (`data: null` for a deletion).
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize, ToSchema)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]

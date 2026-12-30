@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use taskies_client::{Answer, Api, BridgeError, BridgeResult, Memory, sync};
 
 struct Server {
+    header: Header,
     first_page: Vec<Value>,
     following_page: Vec<Value>,
 }
@@ -23,6 +24,12 @@ impl Api for Server {
     ) -> BridgeResult<Answer> {
         assert_eq!(method, Method::GET);
         assert_eq!(token, Some("session"));
+        if path == "api/auth/vault" {
+            return Ok(Answer {
+                status: 200,
+                body: json!({"data":self.header}),
+            });
+        }
         let page = if path == "api/auth/vault/retired" {
             &self.first_page
         } else {
@@ -112,6 +119,7 @@ fn newly_unlocked_device_checks_rotation_proof_beyond_first_page() {
         )
         .expect("rotation");
     let mut server = Server {
+        header: next.clone(),
         first_page: (1..=RETIRED_KEYS_PAGE)
             .map(|epoch| json!({"kid": Keys::generate(&mut random).kid().to_string(), "epoch": epoch}))
             .collect(),
@@ -123,14 +131,24 @@ fn newly_unlocked_device_checks_rotation_proof_beyond_first_page() {
             "wrap": rotation.retired_wrap,
         })],
     };
-    let check = |server: &Server| {
-        sync::standing(server, "session", Some(&fresh), &memory, Some(&next))
+    let check = |server: &Server, memory: &Memory| {
+        sync::follow(server, "session", Some(fresh.clone()), memory)
             .now_or_never()
             .expect("ready")
     };
-    assert!(matches!(check(&server), Ok(Standing::Ready(_))));
+    let (_, current_memory) = check(&server, &memory).expect("current key proved");
     server.following_page.clear();
-    assert!(matches!(check(&server), Err(BridgeError::KeyChanged)));
+    assert!(matches!(
+        check(&server, &memory),
+        Err(BridgeError::KeyChanged)
+    ));
     server.following_page.clone_from(&server.first_page);
-    assert!(matches!(check(&server), Err(BridgeError::Tampered)));
+    assert!(matches!(
+        check(&server, &memory),
+        Err(BridgeError::Tampered)
+    ));
+    assert!(matches!(
+        check(&server, &current_memory),
+        Err(BridgeError::Tampered)
+    ));
 }

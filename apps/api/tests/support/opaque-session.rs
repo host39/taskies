@@ -121,9 +121,9 @@ async fn group(
     let created = server
         .send(
             Method::POST,
-            "api/auth/sharing/changes",
+            "api/v1/lists/keys",
             Some(token),
-            Some(&json!(plan.request())),
+            Some(&json!({ "keys": plan.request(), "lists": ["home"] })),
         )
         .await?;
     if !created.ok() {

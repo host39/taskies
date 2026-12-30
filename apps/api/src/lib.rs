@@ -23,6 +23,7 @@ use taskies_middleware::{
     request_id, request_logger, security_headers,
 };
 
+use crate::helpers::groups::{ListWrites, PostgresListWrites};
 use crate::helpers::vaults::AuthVaults;
 
 pub use crate::config::{
@@ -74,6 +75,18 @@ pub fn create_app(dependencies: AppDependencies) -> Router {
 }
 
 fn configured_app(dependencies: AppDependencies, web: Option<helpers::web::Web>) -> Router {
+    let list_writes = Arc::new(PostgresListWrites {
+        auth: dependencies.auth.clone(),
+        db: dependencies.db.clone(),
+    });
+    app_with_list_writes(dependencies, web, list_writes)
+}
+
+fn app_with_list_writes(
+    dependencies: AppDependencies,
+    web: Option<helpers::web::Web>,
+    list_writes: Arc<dyn ListWrites>,
+) -> Router {
     let AppDependencies {
         config,
         db,
@@ -104,6 +117,7 @@ fn configured_app(dependencies: AppDependencies, web: Option<helpers::web::Web>)
         auth: auth.clone(),
         sync,
         sharing,
+        list_writes,
     };
 
     let (router, openapi) = routes::router(&auth).split_for_parts();

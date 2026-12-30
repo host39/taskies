@@ -26,6 +26,34 @@ impl SqlxShareRepository {
         Self { pool }
     }
 
+    pub async fn begin_invitations(
+        &self,
+        user: Uuid,
+    ) -> DomainResult<Transaction<'static, Postgres>> {
+        let failed = transaction_errors("database.shares.invitations.lock.failed", true);
+        let mut transaction = self.pool.begin().await.map_err(failed)?;
+        // Keep new invitations out of both stores while a bulk decline runs.
+        sqlx::query("SELECT pg_advisory_xact_lock($1::int, hashtext($2::uuid::text))")
+            .bind(0x696e_7674_i32)
+            .bind(user)
+            .execute(&mut *transaction)
+            .await
+            .map_err(failed)?;
+        Ok(transaction)
+    }
+
+    pub async fn decline_all_in(
+        transaction: &mut Transaction<'_, Postgres>,
+        user: Uuid,
+    ) -> DomainResult<()> {
+        sqlx::query("DELETE FROM list_members WHERE user_id = $1 AND accepted_at IS NULL")
+            .bind(user)
+            .execute(&mut **transaction)
+            .await
+            .map_err(transaction_errors("database.shares.decline.failed", true))?;
+        Ok(())
+    }
+
     pub async fn clean_keys(
         &self,
         owner: Uuid,
@@ -69,13 +97,23 @@ impl SqlxShareRepository {
         keys: KeyStep,
         failed: impl Fn(sqlx::Error) -> DomainError + Copy + Send,
     ) -> DomainResult<Transaction<'static, Postgres>> {
-        let step = keys.take::<Box<dyn GroupStep>>()?;
         let mut transaction = self.pool.begin().await.map_err(failed)?;
-        if let Some(step) = step {
-            step.run(&mut transaction).await?;
-        }
-        lock_users(&mut transaction, users).await.map_err(failed)?;
+        Self::start_changes(&mut transaction, users, keys, failed).await?;
         Ok(transaction)
+    }
+
+    async fn start_changes(
+        transaction: &mut Transaction<'_, Postgres>,
+        users: &[Uuid],
+        keys: KeyStep,
+        failed: impl Fn(sqlx::Error) -> DomainError + Copy + Send,
+    ) -> DomainResult<()> {
+        let step = keys.take::<Box<dyn GroupStep>>()?;
+        if let Some(step) = step {
+            step.run(transaction).await?;
+        }
+        lock_users(transaction, users).await.map_err(failed)?;
+        Ok(())
     }
 
     async fn join(&self, user: Uuid, invitation: Uuid, keys: KeyStep) -> DomainResult<Joined> {
@@ -240,7 +278,8 @@ impl ShareRepository for SqlxShareRepository {
         keys: KeyStep,
     ) -> DomainResult<bool> {
         let failed = transaction_errors("database.shares.invite.failed", !keys.is_empty());
-        let mut transaction = self.start(&[owner], keys, failed).await?;
+        let mut transaction = self.begin_invitations(member.user).await?;
+        Self::start_changes(&mut transaction, &[owner], keys, failed).await?;
         let added = sqlx::query(
             "INSERT INTO list_members (owner_id, list_id, user_id, role, invited_as)
              SELECT user_id, id, $3, $4, $5 FROM records

@@ -136,7 +136,7 @@ function ChangeDialog({
     setProblem(null);
     try {
       const { exportKey, ...ended } = await stepped(url, token, ask, () =>
-        changePassword(url, token, { current, next, passwordMinLength })
+        changePassword(url, token, { username: account.username, current, next, passwordMinLength })
       );
       // The new password's export key wraps the password slot again at once, then is zeroed.
       let result: PasswordRewrap = "none";

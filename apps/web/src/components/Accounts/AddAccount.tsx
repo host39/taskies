@@ -202,9 +202,9 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
           initial={setup}
           intent={{ kind: "add", name: name.trim() }}
           onCancel={() => onDone()}
-          onToken={async (token, keys) => {
+          onToken={async (token, keys, signIn) => {
             try {
-              const account = await sync?.connectTaskies(input(), token);
+              const account = await sync?.connectTaskies(input(), token, signIn);
               if (sync && account && keys) await autoUnlock(sync, account.id, keys);
             } finally {
               if (keys) wipe(keys);

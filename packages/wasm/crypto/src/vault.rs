@@ -104,9 +104,18 @@ struct Created {
     reason = "This function is a public JavaScript export"
 )]
 #[wasm_bindgen(js_name = createVault)]
-pub fn create_vault(account: &str, server: &str, start: f64) -> Result<JsValue, JsValue> {
+pub fn create_vault(
+    account: &str,
+    server: &str,
+    start: f64,
+    held: JsValue,
+) -> Result<JsValue, JsValue> {
     let start = first(start)?;
-    let keys = Keys::generate(&mut system);
+    let keys = if held.is_undefined() {
+        Keys::generate(&mut system)
+    } else {
+        keys(held)?
+    };
     let identity = Identity::generate(&mut system, account).map_err(thrown)?;
     let vault = keys
         .create(&mut system, &identity, Vec::new(), Some(server), start)

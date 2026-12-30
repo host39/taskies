@@ -31,6 +31,8 @@ For accounts that allow server access, authenticated Milestones requests open th
 
 Record IDs normally contain opaque identifiers. The original task and list identities used to recognize an imported copy are sealed in those records. File names and media types for the user's attachment remain in the sealed attachment record.
 
+Taskies reserves a list's group ID for the lifetime of the owner vault. Starting over removes the old list records, memberships, and reservations in the same database transaction. An imported list copy gets a fresh list and group ID.
+
 ## Copies and Other Services
 
 - Server backups hold sealed Taskies content. Store the database and [the server key](./env.md#authentication) separately and retain both for disaster recovery.

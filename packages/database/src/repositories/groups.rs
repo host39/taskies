@@ -9,6 +9,39 @@ use taskies_core::domains::sync::repositories::{CheckedVault, VaultStatus};
 use taskies_core::{DomainError, DomainResult};
 use uuid::Uuid;
 
+use crate::repositories::query_error;
+
+pub async fn reserve_list_groups(
+    connection: &mut PgConnection,
+    owner: Uuid,
+    reserved: &[(Uuid, String)],
+) -> DomainResult<()> {
+    if reserved.is_empty() {
+        return Ok(());
+    }
+    let (groups, lists): (Vec<_>, Vec<_>) = reserved.iter().cloned().unzip();
+    sqlx::query(
+        "INSERT INTO list_groups (group_id, owner_id, list_id)
+         SELECT group_id, $1, list_id FROM UNNEST($2::uuid[], $3::text[]) AS pairs(group_id, list_id)",
+    )
+    .bind(owner)
+    .bind(groups)
+    .bind(lists)
+    .execute(connection)
+    .await
+    .map_err(|error| {
+        if error
+            .as_database_error()
+            .is_some_and(sqlx::error::DatabaseError::is_unique_violation)
+        {
+            DomainError::business_rule("The list key already exists.", "SHARING_CONFLICT")
+        } else {
+            query_error("database.sharing.groups.reserve.failed")(error)
+        }
+    })?;
+    Ok(())
+}
+
 /// Runs before the membership transaction takes any Taskies locks.
 #[async_trait]
 pub trait GroupStep: Send {

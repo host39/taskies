@@ -101,7 +101,7 @@ fn reopen(
             }
         }
     }
-    Ok((KeyRing::new(), None))
+    Err(thrown(VaultError::Damaged))
 }
 
 impl ListKeys {

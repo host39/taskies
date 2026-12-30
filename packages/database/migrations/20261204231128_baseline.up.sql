@@ -56,6 +56,14 @@ COMMENT ON COLUMN records.group_id IS 'The rsauth group whose key encrypts the l
 COMMENT ON COLUMN records.paired_receipt IS 'Sealed Milestones occurrence receipt, retained across ordinary edits of a live task';
 COMMENT ON COLUMN records.paired_deletion IS 'Sealed Milestones references and parent ID from the previous live leaf task; read-only grants omit it';
 
+-- A removed RSAuth group does not free its identifier while the owning vault still exists.
+CREATE TABLE list_groups (
+  group_id uuid PRIMARY KEY,
+  owner_id uuid NOT NULL REFERENCES auth.vaults (user_id) ON DELETE CASCADE,
+  list_id  text NOT NULL CHECK (char_length(list_id) BETWEEN 1 AND 200),
+  UNIQUE (owner_id, list_id)
+);
+
 -- Charge the stored JSON size, the key and a fixed row cost. Tombstones
 -- keep their key and may still carry paired deletion metadata.
 CREATE TABLE record_usage (
