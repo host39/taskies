@@ -538,19 +538,26 @@ jobs:
           if ! bash "$GITHUB_WORKSPACE/apps/apk/tests/exact-alarm-prompt.sh" "${app_apks[0]}" "${test_apks[0]}"; then status=1; fi
 
           adb install "${app_apks[0]}"
-          adb install "${test_apks[0]}"
+          adb install -t "${test_apks[0]}"
           adb shell wm density 320
           adb shell wm size 720x1560
           adb shell cmd uimode night no
-          for attempt in {1..20}; do
-            echo "::group::Notification Settings focus probe $attempt"
+          for attempt in {1..30}; do
+            probe=false
+            if (( attempt > 15 )); then probe=true; fi
+            echo "::group::Notification Settings repeat $attempt (pre-Back probe: $probe)"
             adb shell pm clear app.taskies
             adb logcat -c
-            result=$(adb shell am instrument -w -e class app.taskies.ReminderNotificationSettingsTest \
-              app.taskies.test/androidx.test.runner.AndroidJUnitRunner)
+            result=$(timeout 120 adb shell am instrument -w -r -e waitForActivitiesToComplete false \
+              -e probeNotificationFocus "$probe" -e class app.taskies.ReminderNotificationSettingsTest \
+              app.taskies.test/androidx.test.runner.AndroidJUnitRunner | tr -d '\r') || status=1
             printf '%s\n' "$result"
             adb logcat -d -s TaskiesFocusProbe:I
-            if ! grep -Fq 'OK (1 test)' <<< "$result"; then status=1; fi
+            if ! grep -Fxq 'OK (1 test)' <<< "$result" ||
+               ! grep -Fxq 'INSTRUMENTATION_STATUS_CODE: 0' <<< "$result" ||
+               ! grep -Fxq 'INSTRUMENTATION_CODE: -1' <<< "$result"; then
+              status=1
+            fi
             echo '::endgroup::'
           done
 

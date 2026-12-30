@@ -23,6 +23,7 @@ class ReminderNotificationSettingsTest {
   @Test
   fun soundAndVibrationButtonsOpenTheMatchingAndroidChannels() {
     val context = InstrumentationRegistry.getInstrumentation().targetContext
+    val probeFocus = InstrumentationRegistry.getArguments().getString("probeNotificationFocus") == "true"
     val notifications = context.getSystemService(NotificationManager::class.java)
     val app = ForegroundTask("notification-settings")
     val observed = AtomicReference<String?>()
@@ -56,9 +57,9 @@ class ReminderNotificationSettingsTest {
           app.until("Android notification channel settings to appear", "document.hidden")
           assertEquals(channel, observed.get())
           assertNotNull("$label must work before the first notification", notifications.getNotificationChannel(channel))
-          val focus = focusedWindow()
+          val focus = if (probeFocus) focusedWindow() else null
           app.shell("input keyevent KEYCODE_BACK")
-          Log.i("TaskiesFocusProbe", "$channel pre-Back focus: $focus")
+          if (focus != null) Log.i("TaskiesFocusProbe", "$channel pre-Back focus: $focus")
           try {
             app.until("return to General settings", "!document.hidden && location.pathname === '/settings/general'")
           } catch (failure: AssertionError) {
