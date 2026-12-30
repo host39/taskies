@@ -378,7 +378,8 @@ describe("Taskies adapter", () => {
       return owner.answer(target, init?.method ?? "GET", body, ownedVault.header);
     });
     const groups = await Groups.load(routes, input([]), ownedVault.keys, "server");
-    const group = await groups.create();
+    const group = (await groups.ensureOwnedLists(["home"])).get("home");
+    if (!group) throw new Error("Missing test list group");
     await groups.admit(group, USER);
     const key = groups.writing(group);
     groups.free();

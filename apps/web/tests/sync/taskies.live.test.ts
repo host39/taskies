@@ -251,7 +251,7 @@ async function fill(device: Device) {
 }
 
 /** The devices of an owner and a member who joined the owner's list "Home" with a role. */
-async function sharing(role: "editor" | "viewer", password?: string) {
+async function sharing(role: "editor" | "viewer", password?: string, additionalTasks = 0) {
   const [ownerToken, name] = [await user(), newName()];
   const memberToken = await user(NO_SETUP, name, password);
   const owner = await Device.open(ownerToken);
@@ -264,9 +264,14 @@ async function sharing(role: "editor" | "viewer", password?: string) {
     labels: [label.id],
     reminders: [FIXED_REMINDER],
   });
+  for (let index = 0; index < additionalTasks; index++) {
+    await owner.workspace.addTask({ projectId: list.id, title: `List task ${index + 1}` });
+  }
   await owner.synced();
-  await owner.sync.encryptList(owner.account, list.id);
-  const group = groupOf(owner.row, list.id);
+  const ciphertext = async () =>
+    new Map(Array.from(await serverTasks(ownerToken), ([id, row]) => [id, row.data]));
+  const before = additionalTasks ? await ciphertext() : undefined;
+  const group = await groupOf(owner.row, list.id);
   if (!group) throw new Error("The shared list has no group.");
   const people = new Sharing(SERVER, ownerToken);
   const own = new Sharing(SERVER, memberToken);
@@ -283,6 +288,7 @@ async function sharing(role: "editor" | "viewer", password?: string) {
   expect(await memberGroups.invited(invitation)).toBe("Home");
   await own.accept(invitation.id);
   await member.synced();
+  if (before) expect(await ciphertext()).toEqual(before);
   const [, joined] = await people.members(list.id);
   return { owner, ownerToken, member, memberToken, list, milk, people, joined, name, group };
 }
@@ -308,9 +314,8 @@ async function sealed(
     const { id: list } = await owner.workspace.addProject({ name: title, account: owner.account });
     const { id: task } = await owner.workspace.addTask({ projectId: list, title: `${title} task` });
     await owner.synced();
-    await owner.sync.encryptList(owner.account, list);
     const { id } = await people.find(list, name);
-    const group = groupOf(owner.row, list) as string;
+    const group = (await groupOf(owner.row, list)) as string;
     const keys = await owner.sync.groups(owner.account);
     const person = await keys.person(id);
     if (!person) throw new Error("Missing sharing account");
@@ -433,7 +438,7 @@ async function serverTasks(token: string) {
   );
 
   test("a shared list is the same for its owner and an editor", async () => {
-    const { owner, member, list, milk, people, joined } = await sharing("editor");
+    const { owner, member, list, milk, people, joined } = await sharing("editor", undefined, 24);
     expect(member.task(milk.id)).toMatchObject({ title: "Milk", labels: [] });
     expect(member.task(milk.id)?.reminders ?? []).toEqual([]);
     const eggs = await member.workspace.addTask({ projectId: list.id, title: "Eggs" });
@@ -498,17 +503,13 @@ async function serverTasks(token: string) {
     const theirs = await member.sync.groups(member.account);
     const invite = async (id: string) =>
       (await people.invite(list.id, { id, account: name, role: "editor" })).member;
-    await expect(people.find(list.id, name)).rejects.toThrow();
-    await expect(invite(theirs.user)).rejects.toThrow();
-
-    // The list gets a key of its own. The invitation says nothing until the member has it.
-    await owner.sync.encryptList(owner.account, list.id);
+    // The list already has its own key. The invitation says nothing until the member has it.
     const { id } = await people.find(list.id, name);
     const joining = await invite(id);
     const [early] = await own.invitations();
     expect(JSON.stringify(early)).not.toContain("Home");
     await expect(own.accept(early.id)).rejects.toThrow("Accept the key of this list first.");
-    const group = groupOf(owner.row, list.id) as string;
+    const group = (await groupOf(owner.row, list.id)) as string;
     const keys = await owner.sync.groups(owner.account);
     const person = await keys.person(joining.id);
     expect(person).toMatchObject({ code: theirs.code, familiarity: "new" });
@@ -603,7 +604,7 @@ async function serverTasks(token: string) {
     await second.synced();
     const fresh = await Device.open(ownerToken);
     await fresh.synced();
-    expect(groupOf(fresh.row, list.id)).toBe(group);
+    await expect(groupOf(fresh.row, list.id)).resolves.toBe(group);
     expect(fresh.records()).toEqual(second.records());
   }, 40_000);
 

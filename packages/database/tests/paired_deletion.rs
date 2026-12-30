@@ -141,7 +141,7 @@ async fn private_list_deletion_proves_only_the_task_without_children(
         .max_connections(1)
         .connect_with((*pool.connect_options()).clone())
         .await?;
-    let group = Uuid::new_v4().to_string();
+    let group = taskies_crypto::list_group(&owner.to_string(), "work");
     let vault = Arc::new(FixedVault::managed_list(owner, &group, false));
     let records =
         SqlxRecordRepository::new(single).with_group_keys(Arc::new(ListKey(vault.clone())));

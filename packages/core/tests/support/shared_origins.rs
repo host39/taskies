@@ -1,6 +1,7 @@
 //! Storage-independent shared-write checks, used by the memory and PostgreSQL suites.
 
 use serde_json::json;
+use taskies_crypto::list_group;
 
 use crate::domains::sharing::{KeyStep, NewMember, Role, list_of};
 use crate::domains::sync::{Change, Kind};
@@ -37,7 +38,12 @@ impl World {
             }
             let edit = |name| {
                 if encrypted {
-                    at(sealed(Kind::Tasks, "milk", name, "Edited", None), 50)
+                    let owner = if name == "home" {
+                        self.owner
+                    } else {
+                        self.stranger
+                    };
+                    at(sealed(owner, Kind::Tasks, "milk", name, "Edited", None), 50)
                 } else {
                     task("milk", name, &json!({"title":"Edited"}), 50)
                 }
@@ -76,12 +82,13 @@ impl World {
         if encrypted {
             for user in [self.owner, self.stranger, self.editor, self.viewer] {
                 self.vaults.0.lock().expect("vault").insert(user);
-                self.enter(user, "g");
+                self.enter(user, &list_group(&self.owner.to_string(), "home"));
+                self.enter(user, &list_group(&self.stranger.to_string(), "club"));
             }
             for (user, name) in [(self.owner, "home"), (self.stranger, "club")] {
                 let rows = vec![
-                    sealed(Kind::Projects, name, name, name, Some("private")),
-                    sealed(Kind::Tasks, "milk", name, name, Some("private")),
+                    sealed(user, Kind::Projects, name, name, name, Some("private")),
+                    sealed(user, Kind::Tasks, "milk", name, name, Some("private")),
                 ];
                 let synced = self.sync.sync(user, 0, rows).await.expect("seed");
                 assert_eq!(synced.accepted.len(), 2, "{:?}", synced.rejected);

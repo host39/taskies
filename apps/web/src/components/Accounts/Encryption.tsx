@@ -270,8 +270,9 @@ export function Encryption({ account }: { account: Account }) {
           void run(() => sync.startOver(account.id));
         }}
       >
-        What the server stores for this account cannot be read without your key. This deletes it for
-        good. Other devices stop syncing until you confirm it there.
+        This permanently deletes the lists and tasks stored by this account. People you shared an
+        owned list with will lose access to that list. Other devices stop syncing until you confirm
+        the reset there.
       </ConfirmDialog>
       <ChangeDialog
         open={mode === "passphrase"}

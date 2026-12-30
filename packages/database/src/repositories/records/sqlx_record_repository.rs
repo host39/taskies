@@ -641,7 +641,7 @@ impl RecordTransaction for SqlxRecordTransaction {
                FROM list_members WHERE owner_id = list.user_id AND list_id = list.id
              ) people
              WHERE list.user_id = $1 AND list.kind = 'projects' AND list.list_id IS NOT NULL
-               AND list.id <> 'inbox' AND (list.group_id IS NOT NULL OR people.ids <> '{}')
+               AND list.id <> 'inbox' AND people.ids <> '{}'
              ORDER BY 2",
         )
         .bind(self.user)

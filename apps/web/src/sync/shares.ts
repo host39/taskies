@@ -15,7 +15,8 @@ import {
   removedMemberSchema,
 } from "@taskies/contracts";
 import type { Account, Project } from "@taskies/wasm";
-import type { Change, Kind, Rows, Snapshot } from "@web/store/types";
+import { listGroup, loadCrypto } from "@taskies/wasm/crypto";
+import { type Change, INBOX, type Kind, type Rows, type Snapshot } from "@web/store/types";
 import { baseUrl } from "@web/sync/auth";
 import { accountRequest } from "@web/sync/request";
 import { readState } from "@web/sync/taskies";
@@ -52,11 +53,14 @@ export function joinedProjects(accounts: Account[]): string[] {
   );
 }
 
-/** The group that encrypts a list of the account, once it has one. */
-export function groupOf(account: Account, list: string): string | undefined {
-  const { groups, joined, shares } = readState(account.state);
-  // The server does not get to say which group an own list is encrypted for.
-  return groups?.[list] ?? (isJoined(shares?.[list]?.role) ? joined?.[list] : undefined);
+export async function groupOf(account: Account, list: string): Promise<string | undefined> {
+  if (list === INBOX) return undefined;
+  const { sharing, joined, shares } = readState(account.state);
+  if (isJoined(shares?.[list]?.role)) return joined?.[list];
+  const identity = sharing?.snapshot;
+  if (identity?.account !== account.id || identity.url !== account.url) return undefined;
+  await loadCrypto();
+  return listGroup(identity.user, list);
 }
 
 /** Whether someone else owns the project. */

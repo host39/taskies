@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
-use taskies_crypto::VaultStatus;
+use taskies_crypto::{VaultStatus, list_group};
 use taskies_domain::model::Task;
 use uuid::Uuid;
 
@@ -887,20 +887,31 @@ impl World {
     async fn list_gets_a_group(&self, owner: &mut Device) {
         let project = || {
             vec![
-                sealed(Kind::Projects, "home", "home", "Home", Some("private")),
-                sealed(Kind::Tasks, "milk", "home", "Milk", Some("private")),
+                sealed(
+                    self.owner,
+                    Kind::Projects,
+                    "home",
+                    "home",
+                    "Home",
+                    Some("private"),
+                ),
+                sealed(
+                    self.owner,
+                    Kind::Tasks,
+                    "milk",
+                    "home",
+                    "Milk",
+                    Some("private"),
+                ),
             ]
         };
         owner.sync(self, Vec::new()).await;
         assert_eq!(rule(&owner.sync(self, project()).await), REPLACED);
-        self.enter(self.owner, "g");
+        self.enter(self.owner, &list_group(&self.owner.to_string(), "home"));
         let synced = owner.sync(self, project()).await;
         assert_eq!(synced.accepted.len(), 2, "{:?}", synced.rejected);
         let synced = owner.sync(self, Vec::new()).await;
-        let shares = synced.shares.expect("shares");
-        assert_eq!(shares.len(), 1);
-        assert_eq!(shares[0].group.as_deref(), Some("g"));
-        assert!(shares[0].people.is_empty());
+        assert!(synced.shares.expect("shares").is_empty());
     }
 
     async fn group_comes_before_the_list(&self) {
@@ -917,7 +928,7 @@ impl World {
         assert!(open[0].project.get("own").is_none());
         let early = self.accept(self.editor, open[0].id).await;
         assert_eq!(code(early), "KEY_NOT_ACCEPTED");
-        self.enter(self.editor, "g");
+        self.enter(self.editor, &list_group(&self.owner.to_string(), "home"));
         let joined = self.accept(self.editor, open[0].id).await;
         joined.expect("joined");
     }
@@ -929,7 +940,14 @@ impl World {
         assert!(!editor.has("gift"));
 
         // What a member sends for the owner alone is dropped.
-        let mut edit = sealed(Kind::Tasks, "milk", "home", "Oat milk", Some("forged"));
+        let mut edit = sealed(
+            self.owner,
+            Kind::Tasks,
+            "milk",
+            "home",
+            "Oat milk",
+            Some("forged"),
+        );
         edit.source_list = Some("home".to_owned());
         let sent = edit.data.clone().expect("data");
         let synced = editor.sync(self, vec![at(edit, 20)]).await;
@@ -943,14 +961,15 @@ impl World {
 
     async fn list_keeps_its_group(&self, owner: &mut Device, editor: &mut Device) {
         // A device that has not seen the group yet cannot end the sharing.
-        let mut unaware = sealed(Kind::Projects, "home", "home", "Home", None);
+        let mut unaware = sealed(self.owner, Kind::Projects, "home", "home", "Home", None);
         unaware.data = Some(e2ee::envelope("projects", "home", &json!({ "id": "home" })));
         let synced = owner.sync(self, vec![at(unaware, 30)]).await;
         assert_eq!(rule(&synced), REPLACED);
 
         self.enter(self.editor, "other");
-        for (group, kid) in [("other", None), ("g", Some(e2ee::kid()))] {
-            let mut stray = sealed(Kind::Tasks, "new", "home", "New", None);
+        let expected = list_group(&self.owner.to_string(), "home");
+        for (group, kid) in [("other", None), (expected.as_str(), Some(e2ee::kid()))] {
+            let mut stray = sealed(self.owner, Kind::Tasks, "new", "home", "New", None);
             let data = stray.data.as_mut().expect("data");
             data["group"] = json!(group);
             if let Some(kid) = kid {
@@ -976,11 +995,17 @@ fn rule(synced: &Synced) -> &'static str {
     codes.into_iter().next().flatten().unwrap_or_default()
 }
 
-/// A record of `list` under the key of the group `g`, with `own` for the owner alone.
-fn sealed(kind: Kind, id: &str, list: &str, text: &str, own: Option<&str>) -> Change {
+/// A record of `list` under its group key, with `own` for the owner alone.
+fn sealed(owner: Uuid, kind: Kind, id: &str, list: &str, text: &str, own: Option<&str>) -> Change {
     let own = own.map(|own| json!({ "own": own }));
     let names = [kind.as_str(), id];
-    let data = e2ee::shared(names, [list, "g"], &json!({ "text": text }), own.as_ref());
+    let group = list_group(&owner.to_string(), list);
+    let data = e2ee::shared(
+        names,
+        [list, &group],
+        &json!({ "text": text }),
+        own.as_ref(),
+    );
     Change {
         source_list: None,
         kind: kind.as_str().to_owned(),
