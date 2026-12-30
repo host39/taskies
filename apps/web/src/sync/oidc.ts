@@ -10,9 +10,9 @@
 // them before anything else. The apps send the provider to another redirect URI and bring its
 // answer back to the same callback route (`@web/sync/return`).
 
+import { bindToServer } from "@rsauth/contracts";
 import { isNative } from "@web/native";
 import { oidcSession, type Provider, type SignIn, setupStatus } from "@web/sync/auth";
-import { bindToServer } from "@web/sync/bind";
 import { browserStore, type Intent, intentSchema, type KeyStore, recall } from "@web/sync/signin";
 import type { Fetch } from "@web/sync/types";
 import * as oauth from "oauth4webapi";

@@ -20,7 +20,6 @@ import {
   openFile,
   openRecord,
   opensFile,
-  passphraseMin,
   passwordSlot,
   qrCode,
   type RetiredKey,
@@ -29,6 +28,7 @@ import {
   standing,
   unlockPassphrase,
   unlockPassword,
+  unlockRecovery,
   wrapPassword,
 } from "#ts/crypto";
 
@@ -88,6 +88,7 @@ describe("standing", () => {
     const { rotation, header: next } = lists.enableEndToEnd(header, replacement, null);
     lists.free();
     expect(next.epoch).toBe(3);
+    expect(unlockRecovery(next, recovery, null)).toMatchObject({ keys: replacement.keys });
     expect(rotation.sharing.publicKey).not.toEqual(sharing.publicKey);
     const retired: RetiredKey = {
       kid: keys.kid,
@@ -106,9 +107,9 @@ describe("standing", () => {
   });
 
   test("refuses short passphrases", () => {
-    const weak = thrown(() => newKeys("short"));
+    const weak = thrown(() => newKeys("a".repeat(11)));
     expect(isVaultError(weak, "WeakPassphrase")).toBe(true);
-    expect(passphraseMin()).toBe(12);
+    expect(newKeys("a".repeat(12)).replacement.slots[0]?.kind).toBe("passphrase");
   });
 });
 

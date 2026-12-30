@@ -1,7 +1,7 @@
 // OpenID Connect sign-in in the browser, against a mocked provider and Taskies server.
 
+import { bindToServer } from "@rsauth/contracts";
 import { describe, expect, test } from "@rstest/core";
-import { bindToServer } from "@web/sync/bind";
 import {
   FLOW_KEY,
   finishOidc,

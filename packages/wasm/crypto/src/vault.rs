@@ -82,8 +82,12 @@ fn passphrase_slot(keys: &Keys, id: &str, passphrase: &str) -> Result<Slot, JsVa
 }
 
 fn recovery_slot(keys: &Keys, id: &str, recovery: &RecoveryKey) -> Result<Slot, JsValue> {
-    keys.recovery(&mut system, id, RECOVERY_LABEL, recovery)
-        .map_err(thrown)
+    let slot = keys
+        .recovery(&mut system, id, RECOVERY_LABEL, recovery)
+        .map_err(thrown)?;
+    keys.confirm(&slot, &Secret::RecoveryKey(recovery))
+        .map_err(thrown)?;
+    Ok(slot)
 }
 
 #[derive(Serialize)]

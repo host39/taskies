@@ -1,6 +1,7 @@
 // Passkey sign-in (rsauth ADR-015): the ceremony from begin to finish, with the button and the
 // username field's autofill, its refusals, and registering a key that signs in on its own.
 
+import { bindToServer } from "@rsauth/contracts";
 import { afterEach, describe, expect, test } from "@rstest/core";
 import { type FakeBrowser, FakeKey, fakeBrowser, signedChallenge } from "@test/authenticator";
 import {
@@ -11,7 +12,6 @@ import {
   passkeyCreation,
   type Setup,
 } from "@web/sync/auth";
-import { bindToServer } from "@web/sync/bind";
 import { passkeySignIn } from "@web/sync/passkey";
 import { autofillSupported, registerKey } from "@web/sync/webauthn";
 

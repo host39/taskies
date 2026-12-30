@@ -312,9 +312,17 @@ describe("password recovery", () => {
   });
 
   test("enrollment uses the server's configured minimum before sending the token", async () => {
-    const { calls, fetcher } = server(json({
-      data: { needsSetup: false, registration: "off", methods: ["password"], passwordMinLength: 24 },
-    }));
+    const { calls, fetcher } = server(
+      json({
+        data: {
+          needsSetup: false,
+          registration: "off",
+          methods: ["password"],
+          passwordRecovery: false,
+          passwordMinLength: 24,
+        },
+      })
+    );
     await expect(enroll(SERVER, "enroll-1", PASSWORD, fetcher)).rejects.toMatchObject({
       field: "password",
       message: "Password must be at least 24 characters long.",

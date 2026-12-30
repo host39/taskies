@@ -1296,10 +1296,11 @@ export class TaskiesAdapter implements Adapter {
     await loadCrypto();
     let header = await this.vault.get(input);
     // The key may have been replaced since this device saw every record under it.
-    let retired =
-      header && run.key && (header.kid !== run.key.kid || state.form !== header.kid || again)
-        ? await this.vault.retired(input)
-        : [];
+    const rememberedKeyChanged = memory?.access === "end_to_end" && header?.kid !== memory.kid;
+    const needsRetired =
+      rememberedKeyChanged ||
+      (header && run.key && (header.kid !== run.key.kid || state.form !== header.kid || again));
+    let retired = needsRetired ? await this.vault.retired(input) : [];
     let key = run.key;
     const stand = () => {
       try {

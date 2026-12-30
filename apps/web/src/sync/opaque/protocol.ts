@@ -18,8 +18,7 @@ import {
 
 /** A sign-in to the server at an origin (`login`), or a sign-up or new password (`registration`). */
 export type OpaqueWork =
-  | { kind: "login"; server: string }
-  | { kind: "registration"; minLength: number };
+  { kind: "login"; server: string } | { kind: "registration"; minLength: number };
 
 /**
  * What the page sends: the password once, then the server's answer; after a sign-in's finish,

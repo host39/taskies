@@ -50,6 +50,7 @@ const retired = [
     nextKid: header.kid,
     seal: rotation.retiredSeal,
     wrap: rotation.retiredWrap,
+    retiredAt: new Date(0).toISOString(),
   },
 ];
 assert.equal(olderKeys(keys, retired)[0].kid, first.kid);

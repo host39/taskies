@@ -17,10 +17,9 @@ mod vault;
 
 use js_sys::Error;
 use rsauth::vault::VaultError;
-use rsauth::vault::kdf::MIN_PASSPHRASE;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use wasm_bindgen::prelude::{JsValue, wasm_bindgen};
+use wasm_bindgen::prelude::JsValue;
 
 /// Randomness from the platform (`crypto.getRandomValues` in the browser).
 fn system(bytes: &mut [u8]) {
@@ -74,10 +73,4 @@ fn read<T: DeserializeOwned>(value: JsValue) -> Result<T, JsValue> {
 fn write<T: Serialize>(value: &T) -> Result<JsValue, JsValue> {
     let serializer = serde_wasm_bindgen::Serializer::json_compatible();
     value.serialize(&serializer).map_err(invalid)
-}
-
-/// The shortest passphrase, in characters.
-#[wasm_bindgen(js_name = passphraseMin)]
-pub fn passphrase_min() -> usize {
-    MIN_PASSPHRASE
 }

@@ -137,7 +137,10 @@ class Server {
     if (path === "/api/auth/vault" && method === "GET") {
       return this.vault ? Response.json({ data: this.vault }) : refusal(404, "VAULT_MISSING");
     }
-    if (path === "/api/auth/vault/retired") return Response.json({ items: this.retired });
+    if (path === "/api/auth/vault/retired") {
+      const items = this.retired.map((key) => ({ ...key, retiredAt: new Date(0).toISOString() }));
+      return Response.json({ items, total: items.length });
+    }
     const ended = Math.max(0, ...this.retired.map((retired) => retired.epoch));
     if (path === "/api/auth/vault/next" && method === "GET") {
       const epoch = Math.max(this.vault?.epoch ?? 0, ended) + 1;

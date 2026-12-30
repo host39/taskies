@@ -261,11 +261,6 @@ export function opensFile(keys: VaultKeys, id: string, head: Uint8Array, size: n
   }
 }
 
-/** The shortest passphrase, in characters. */
-export function passphraseMin(): number {
-  return wasm.passphraseMin();
-}
-
 // The account's key vault (rsauth ADR-007, `docs/e2ee.md`): the routes' JSON shapes, as rsauth's
 // client library reads and writes them.
 

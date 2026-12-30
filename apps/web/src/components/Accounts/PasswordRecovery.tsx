@@ -40,7 +40,12 @@ export function RecoveredDataNote({ contentNeedsKey }: { contentNeedsKey: boolea
  * Forgot password: the address, the code from the mail, then the new password. The mail's link
  * opens the `/auth/recover` page instead, which sets the password in whichever tab opens it.
  */
-export function PasswordRecovery({ url, passwordMinLength, onBack, initial }: PasswordRecoveryProps) {
+export function PasswordRecovery({
+  url,
+  passwordMinLength,
+  onBack,
+  initial,
+}: PasswordRecoveryProps) {
   const [state, setState] = useState<Step>(initial ?? { step: "email" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Problem>(null);

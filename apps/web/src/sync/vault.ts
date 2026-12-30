@@ -2,6 +2,7 @@
 // `docs/e2ee.md`, "Key Vault"). It reads the header and sends what `@taskies/wasm/crypto` makes.
 // Change and rotate bodies hold the proof of key possession, so nothing here logs a body.
 
+import { vaultRetiredListBodySchema, vaultRetiredPageSize } from "@rsauth/contracts";
 import { errorResponseSchema } from "@taskies/contracts";
 import type {
   NewVault,
@@ -38,19 +39,6 @@ const headerSchema = z.object({
     seal: z.string(),
     slots: z.array(slotSchema),
   }),
-});
-
-const retiredSchema = z.object({
-  items: z.array(
-    z.object({
-      kid: z.string(),
-      epoch: z.number().int(),
-      nextKid: z.string().optional(),
-      // Neither is there for a key that ended because the person started over.
-      seal: z.string().optional(),
-      wrap: z.string().optional(),
-    })
-  ),
 });
 
 const nextSchema = z.object({ data: z.object({ epoch: z.number().int().min(1) }) });
@@ -157,8 +145,21 @@ export class TaskiesVault extends AuthRoutes implements Vault {
   }
 
   async retired(input: VaultInput): Promise<RetiredKey[]> {
-    const response = await this.send(input, `${VAULT}/retired`, "GET");
-    return (await parsed(response, retiredSchema)).items;
+    const keys: RetiredKey[] = [];
+    let lastEpoch = 0;
+    for (;;) {
+      const query = lastEpoch === 0 ? "" : `?after=${lastEpoch}`;
+      const response = await this.send(input, `${VAULT}/retired${query}`, "GET");
+      const { items } = await parsed(response, vaultRetiredListBodySchema);
+      for (const key of items) {
+        if (key.epoch <= lastEpoch) {
+          throw new SyncError("The server repeated retired encryption keys.", "error");
+        }
+        lastEpoch = key.epoch;
+        keys.push(key);
+      }
+      if (items.length < vaultRetiredPageSize) return keys;
+    }
   }
 
   async next(input: VaultInput): Promise<number> {

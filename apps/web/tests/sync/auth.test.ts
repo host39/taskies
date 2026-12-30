@@ -1,6 +1,7 @@
 // Password sign-in over OPAQUE: the API calls, and that the password never leaves the device.
 // Then the second step of an account with two-factor authentication.
 
+import { bindToServer } from "@rsauth/contracts";
 import { afterEach, beforeAll, beforeEach, describe, expect, test } from "@rstest/core";
 import { type FakeBrowser, FakeKey, fakeBrowser, signedChallenge } from "@test/authenticator";
 import { loadTestCrypto } from "@test/domain";
@@ -42,7 +43,6 @@ import {
   verifyCode,
   verifyKey,
 } from "@web/sync/auth";
-import { bindToServer } from "@web/sync/bind";
 import { registerKey, signInKey } from "@web/sync/webauthn";
 
 const SERVER = "https://tasks.example.com";
@@ -148,7 +148,13 @@ describe("password sign-in", () => {
     );
     const { outcome: session, exportKey } = await register(
       SERVER,
-      { username: "jane", password: PASSWORD, displayName: "Jane", setupToken: " setup ", passwordMinLength: 15 },
+      {
+        username: "jane",
+        password: PASSWORD,
+        displayName: "Jane",
+        setupToken: " setup ",
+        passwordMinLength: 15,
+      },
       fetcher
     );
     expect(session.token).toBe("session-token");
@@ -367,7 +373,11 @@ describe("a sign-in made for one server", () => {
     const ended = { passkeysEnded: 2, signInEmail: "jane@example.com", contentNeedsKey: true };
     const start = started({ change: "change-1", registrationResponse: answer });
     const { calls, fetcher } = server(start, json({ data: ended }));
-    const passwords = { current: PASSWORD, next: "a new and longer password", passwordMinLength: 15 };
+    const passwords = {
+      current: PASSWORD,
+      next: "a new and longer password",
+      passwordMinLength: 15,
+    };
     const result = await changePassword(SERVER, "session-token", passwords, fetcher);
     expect(calls[1]?.body.serverProof).toBe(`proof for ${SERVER}`);
     expect(endedNote(result)).toContain("Passkeys no longer sign in");

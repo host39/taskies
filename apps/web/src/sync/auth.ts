@@ -9,10 +9,10 @@
 // returned to the caller, held in memory only, and zeroed once used. A password sign-in under the
 // server's previous OPAQUE setup moves the record to the current one right away (the rekey of
 // rsauth ADR-017), in the same worker, which still holds the password. The response schemas
-// cover the fields the app reads. Every sign-in is made for the
-// server it goes to (`@web/sync/bind`).
+// cover the fields the app reads.
 
 import {
+  bindToServer,
   codeForServer,
   emailStartBodySchema,
   enrollmentBodySchema,
@@ -28,7 +28,6 @@ import {
 import { apiRoutes, errorResponseSchema } from "@taskies/contracts";
 import { isOpaqueError } from "@taskies/wasm/crypto";
 import { log } from "@web/logging";
-import { bindToServer } from "@web/sync/bind";
 import { deviceToken, keepDevice } from "@web/sync/devices";
 import { type OpaqueFlow, type OpaqueResult, opaqueFlow } from "@web/sync/opaque/flow";
 import type { OpaqueWork } from "@web/sync/opaque/protocol";
@@ -587,7 +586,13 @@ export async function signIn(
  */
 export async function register(
   url: string,
-  input: { username: string; password: string; displayName: string; setupToken?: string; passwordMinLength?: number },
+  input: {
+    username: string;
+    password: string;
+    displayName: string;
+    setupToken?: string;
+    passwordMinLength?: number;
+  },
   fetcher?: Fetch
 ): Promise<Signed<SignIn>> {
   const minimum = input.passwordMinLength ?? (await setupStatus(url, fetcher)).passwordMinLength;
@@ -624,7 +629,8 @@ export async function changePassword(
   passwords: { current: string; next: string; passwordMinLength?: number },
   fetcher?: Fetch
 ): Promise<PasswordSet & { exportKey: Uint8Array }> {
-  const minimum = passwords.passwordMinLength ?? (await setupStatus(url, fetcher)).passwordMinLength;
+  const minimum =
+    passwords.passwordMinLength ?? (await setupStatus(url, fetcher)).passwordMinLength;
   const work = registrationWork(passwords.next, minimum);
   const login = await opaque(loginTo(url), passwords.current);
   let registration: OpaqueFlow;
@@ -1017,7 +1023,9 @@ export async function enroll(
     const path = `/api${route}`;
     const options = { method: "POST", body, fetcher };
     if (path !== apiRoutes.opaqueEnrollStart) {
-      return call(passwordSetBodySchema, url, path, options);
+      return call(passwordSetBodySchema, url, path, options).catch((caught) =>
+        passwordResetFailure(caught, url, fetcher, "self")
+      );
     }
 
     // The RSAuth helper's client is synchronous. Do the password work in the existing worker
@@ -1031,19 +1039,27 @@ export async function enroll(
     return reply;
   };
   try {
-    const ended = await enrollPassword(post, {
-      startRegistration: () => ({ clientRegistrationState: "", registrationRequest: flow.request }),
-      finishRegistration() {
-        if (worker.registrationRecord === undefined) {
-          throw new AuthError("Could not set the password on this device.", 0);
-        }
-        return { registrationRecord: worker.registrationRecord };
+    const ended = await enrollPassword(
+      post,
+      {
+        startRegistration: () => ({
+          clientRegistrationState: "",
+          registrationRequest: flow.request,
+        }),
+        finishRegistration() {
+          if (worker.registrationRecord === undefined) {
+            throw new AuthError("Could not set the password on this device.", 0);
+          }
+          return { registrationRecord: worker.registrationRecord };
+        },
       },
-    }, enrollment, password, minimum);
-    if (worker.username === undefined) throw new AuthError("This does not look like a Taskies server.", 0);
+      enrollment,
+      password,
+      minimum
+    );
+    if (worker.username === undefined)
+      throw new AuthError("This does not look like a Taskies server.", 0);
     return { ...ended, username: worker.username };
-  } catch (caught) {
-    return passwordResetFailure(caught, url, fetcher, "self");
   } finally {
     flow.close();
   }

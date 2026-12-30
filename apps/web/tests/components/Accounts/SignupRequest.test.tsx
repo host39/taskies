@@ -81,7 +81,12 @@ describe("signup request form", () => {
 describe("password recovery steps", () => {
   function steps(initial?: Parameters<typeof PasswordRecovery>[0]["initial"]): string {
     return renderToString(
-      <PasswordRecovery passwordMinLength={18} url={SERVER} onBack={() => undefined} initial={initial} />
+      <PasswordRecovery
+        passwordMinLength={18}
+        url={SERVER}
+        onBack={() => undefined}
+        initial={initial}
+      />
     );
   }
 

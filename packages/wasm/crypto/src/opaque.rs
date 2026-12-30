@@ -101,9 +101,10 @@ impl OpaqueLogin {
         let logged = state
             .finish(&password, &message(response)?)
             .map_err(thrown)?;
+        let session_key = Zeroizing::new(encode(&logged.session_key));
+        let proof =
+            bind_to_server(server, &session_key).map_err(|_| thrown(ClientError::Malformed))?;
         let result = finished(&logged.finalization, &logged.export_key)?;
-        let proof = bind_to_server(server, &encode(&logged.session_key))
-            .map_err(|_| thrown(ClientError::Malformed))?;
         Reflect::set(&result, &"serverProof".into(), &proof.into())?;
         Ok(result.into())
     }

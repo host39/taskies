@@ -1,3 +1,4 @@
+import { vaultRetiredPageSize } from "@rsauth/contracts";
 import { beforeAll, describe, expect, test } from "@rstest/core";
 import type { Account } from "@taskies/wasm";
 import {
@@ -19,6 +20,7 @@ import { emptySnapshot, syncKey } from "@web/store/types";
 import { Groups, SharingRoutes } from "@web/sync/groups";
 import { same, TaskiesAdapter } from "@web/sync/taskies";
 import { type Outgoing, type RunInput, SyncError, UnprovenError } from "@web/sync/types";
+import { TaskiesVault } from "@web/sync/vault";
 
 let vault: ReturnType<typeof testVault>;
 /** Another key, which the account does not use. */
@@ -62,7 +64,15 @@ function keyRoutes(vault: FakeVault, url: string, init: RequestInit): Response {
   const method = init.method ?? "GET";
   const body: unknown = init.body ? JSON.parse(String(init.body)) : undefined;
   vault.requests?.push({ method, body });
-  if (url.endsWith("/retired")) return json({ items: vault.retired ?? [] });
+  const retired = new URL(url);
+  if (retired.pathname.endsWith("/retired")) {
+    const after = Number(retired.searchParams.get("after"));
+    const items = (vault.retired ?? [])
+      .filter(({ epoch }) => epoch > after)
+      .slice(0, vaultRetiredPageSize)
+      .map((key) => ({ ...key, retiredAt: new Date(0).toISOString() }));
+    return json({ items, total: items.length });
+  }
   if (url.endsWith("/next")) return json({ data: { epoch: 1 } });
   if (url.endsWith("/server")) return json({ data: { publicKey: serverPublicKey() } });
   if (url.endsWith("/open")) {
@@ -708,4 +718,19 @@ describe("Taskies adapter with a key vault", () => {
       expect(calls).toHaveLength(0);
     }
   });
+});
+
+test("reads retired keys beyond the first RSAuth page", async () => {
+  const keys = Array.from({ length: vaultRetiredPageSize + 1 }, (_, index) => ({
+    kid: `retired-${index}`,
+    epoch: index + 1,
+  }));
+  const requests: string[] = [];
+  const routes = new TaskiesVault(async (url, init) => {
+    requests.push(new URL(url).search);
+    return keyRoutes({ retired: keys }, url, init ?? {});
+  });
+  const retired = await routes.retired({ account: ACCOUNT, secret: "session" });
+  expect(retired.map(({ kid, epoch }) => ({ kid, epoch }))).toEqual(keys);
+  expect(requests).toEqual(["", `?after=${vaultRetiredPageSize}`]);
 });
