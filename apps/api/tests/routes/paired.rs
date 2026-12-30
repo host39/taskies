@@ -6,7 +6,9 @@ use taskies_client::records::Cache;
 use taskies_tools::Put;
 use uuid::Uuid;
 
-use crate::helpers::testing::{PASSWORD, call, create_managed_vault, opaque_app, opaque_sign_up};
+use crate::helpers::testing::{
+    PASSWORD, call, create_managed_vault, listen, opaque_app, opaque_sign_up, reach,
+};
 
 const SYNC: &str = "/api/v1/sync";
 const SERVER: &str = "https://plan.example.org";
@@ -17,18 +19,27 @@ struct Account {
     app: Router,
     token: String,
     keys: Keys,
+    server: taskies_mcp::client::Server,
+    group: String,
+    list_keys: Keys,
     device: Cache,
 }
 
 impl Account {
-    async fn managed() -> Self {
+    async fn managed(list: &str) -> Self {
         let app = opaque_app().await;
         let token = opaque_sign_up(&app, "owner", PASSWORD).await;
         let keys = create_managed_vault(&app, &token).await;
+        let (group, list_keys) = private_list(&app, &token, &keys, Access::Server, list).await;
+        let server = reach(listen(&app).await);
+        let device = fresh_cache(&server, &token, &keys, Access::Server).await;
         Self {
             app,
             token,
-            device: Cache::sealed(keys.clone(), vec![], Access::Server),
+            server,
+            group,
+            list_keys,
+            device,
             keys,
         }
     }
@@ -56,10 +67,23 @@ impl Account {
     async fn read(&mut self) -> Value {
         let page = self.post(SYNC, json!({})).await;
         for row in page["pull"].as_array().expect("records") {
-            assert!(row["data"].is_null() || row["data"]["sealed"].is_string());
+            if row["data"].is_null() {
+                continue;
+            }
+            if matches!(
+                row["kind"].as_str(),
+                Some("projects" | "sections" | "tasks")
+            ) {
+                let record =
+                    taskies_crypto::parse_shared(&row["data"]).expect("sealed list record");
+                assert_eq!(record.group, self.group);
+            } else {
+                taskies_crypto::parse(&row["data"]).expect("sealed account record");
+            }
         }
-        self.device = Cache::sealed(self.keys.clone(), vec![], Access::Server);
+        self.device = fresh_cache(&self.server, &self.token, &self.keys, Access::Server).await;
         assert!(!self.device.pull(&page).expect("device read"));
+        assert_eq!(self.device.waiting(), 0);
         assert_eq!(self.device.take_skipped(), 0);
         page
     }
@@ -99,7 +123,7 @@ fn target(id: &str) -> Value {
 
 #[tokio::test]
 async fn paired_edits_respect_the_link_and_keep_the_conflict_and_device_copy_sealed() {
-    let mut account = Account::managed().await;
+    let mut account = Account::managed("training").await;
     let seed = account
         .push(&[
             put(
@@ -199,7 +223,7 @@ async fn paired_edits_respect_the_link_and_keep_the_conflict_and_device_copy_sea
 
 #[tokio::test]
 async fn device_tombstones_prove_only_the_selected_link_and_prevent_creation_replay() {
-    let mut account = Account::managed().await;
+    let mut account = Account::managed("work").await;
     account
         .push(&[put(
             "projects",
@@ -250,7 +274,7 @@ async fn device_tombstones_prove_only_the_selected_link_and_prevent_creation_rep
 
 #[tokio::test]
 async fn managed_occurrence_retries_keep_one_receipt_and_undo_survives_an_old_retry() {
-    let mut account = Account::managed().await;
+    let mut account = Account::managed("training").await;
     let task = json!({"id":"run","projectId":"training","title":"Run","createdAt":10,"updatedAt":10,
         "due":{"date":"2026-12-20","time":null},"recurrence":{"rule":"FREQ=DAILY","fromCompletion":false},
         "links":[{"app":"milestones","server":SERVER,"id":REMOTE}]});
@@ -296,7 +320,9 @@ async fn managed_occurrence_retries_keep_one_receipt_and_undo_survives_an_old_re
     assert_eq!(conflict["accepted"], json!([]));
     assert_eq!(conflict["rejected"][0]["reason"], "conflict");
     assert_eq!(conflict["rejected"][0]["current"]["seq"], latest);
-    assert!(conflict["rejected"][0]["current"]["data"]["sealed"].is_string());
+    let current = taskies_crypto::parse_shared(&conflict["rejected"][0]["current"]["data"])
+        .expect("sealed conflict");
+    assert_eq!(current.group, account.group);
     assert_eq!(account.post(path, mark.clone()).await, expected);
     let undo = account
         .post(path, json!({"id":Uuid::new_v4(),"base":latest,"undo":id}))
@@ -312,7 +338,7 @@ async fn managed_occurrence_retries_keep_one_receipt_and_undo_survives_an_old_re
 
 #[tokio::test]
 async fn an_envelope_with_another_task_inside_cannot_be_edited() {
-    let account = Account::managed().await;
+    let account = Account::managed("work").await;
     let seed = account.push(&[Put {
         kind:"tasks".into(), id:"selected".into(), updated_at:10,
         data:Some(json!({"id":"other","projectId":"work","title":"Private","createdAt":10,"updatedAt":10,
@@ -326,12 +352,37 @@ async fn an_envelope_with_another_task_inside_cannot_be_edited() {
     assert_eq!(account.post(SYNC, json!({})).await, before);
 }
 
-/// Register a private list key against the same managed vault the job will open.
-async fn private_list(account: &Account) -> (String, Keys) {
-    use rsauth::vault::{Caller, KeyRing, Operation, People, Planned, Sharing, new_id};
+async fn fresh_cache(
+    server: &taskies_mcp::client::Server,
+    token: &str,
+    keys: &Keys,
+    access: Access,
+) -> Cache {
+    let mut device = Cache::sealed(keys.clone(), vec![], access);
+    device
+        .read_keys(server, token)
+        .await
+        .expect("read list keys");
+    device
+}
+
+pub(super) async fn device_for(app: &Router, token: &str, list: &str) -> Cache {
+    let keys = taskies_crypto::testing::keys();
+    private_list(app, token, &keys, Access::EndToEnd, list).await;
+    fresh_cache(&reach(listen(app).await), token, &keys, Access::EndToEnd).await
+}
+
+async fn private_list(
+    app: &Router,
+    token: &str,
+    keys: &Keys,
+    access: Access,
+    list: &str,
+) -> (String, Keys) {
+    use rsauth::vault::{Caller, KeyRing, Operation, People, Planned, Sharing};
 
     let get = async |path: &str| {
-        let response = call(&account.app, "GET", path, Some(&account.token), None).await;
+        let response = call(app, "GET", path, Some(token), None).await;
         assert_eq!(response.status, StatusCode::OK, "{}", response.body);
         response.body
     };
@@ -339,15 +390,13 @@ async fn private_list(account: &Account) -> (String, Keys) {
     let owner = me["data"]["id"].as_str().expect("owner");
     let sharing: Sharing =
         serde_json::from_value(get("/api/auth/sharing").await["data"].clone()).expect("sharing");
-    let (identity, mut trust) = sharing
-        .open(&account.keys, owner, 0, Access::Server)
-        .expect("identity");
+    let (identity, mut trust) = sharing.open(keys, owner, 0, access).expect("identity");
     let caller = Caller {
         identity: &identity,
-        keys: &account.keys,
-        access: Access::Server,
+        keys,
+        access,
     };
-    let group = new_id(&mut OsRandom);
+    let group = taskies_crypto::list_group(owner, list);
     let operation = Operation::Create {
         group: group.clone(),
         parent: None,
@@ -365,10 +414,16 @@ async fn private_list(account: &Account) -> (String, Keys) {
     let Planned::Ready(plan) = planned else {
         panic!("expected private list")
     };
-    let saved = account
-        .post("/api/auth/sharing/changes", json!(plan.request()))
-        .await;
-    let receipt = serde_json::from_value(saved["data"].clone()).expect("group change");
+    let saved = call(
+        app,
+        "POST",
+        "/api/auth/sharing/changes",
+        Some(token),
+        Some(json!(plan.request())),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::OK, "{}", saved.body);
+    let receipt = serde_json::from_value(saved.body["data"].clone()).expect("group change");
     ring.done(&mut trust, *plan, &receipt);
     let held = ring.group(&group).expect("committed list");
     assert!(held.header().is_none());
@@ -380,8 +435,9 @@ async fn paired_routes_preserve_a_private_tasks_list_key() {
     use taskies_crypto::{Part, Shared, open_part, parse_shared, seal_part};
     use taskies_domain::sync::{Kind, Parts, join_incoming, split};
 
-    let account = Account::managed().await;
-    let (group, keys) = private_list(&account).await;
+    let account = Account::managed("training").await;
+    let group = account.group.clone();
+    let keys = &account.list_keys;
     let row = |kind: Kind, id: &str, data: Value| {
         let mut parts = split(kind, &data).expect("list record");
         if kind == Kind::Projects {
@@ -391,7 +447,7 @@ async fn paired_routes_preserve_a_private_tasks_list_key() {
         let data = Shared {
             list: "training".into(),
             group: group.clone(),
-            shared: seal_part(&keys, &mut OsRandom, Part::Shared, kind, id, &parts.shared)
+            shared: seal_part(keys, &mut OsRandom, Part::Shared, kind, id, &parts.shared)
                 .expect("list part"),
             own: Some(
                 seal_part(
@@ -445,7 +501,7 @@ async fn paired_routes_preserve_a_private_tasks_list_key() {
         assert_eq!(record.list, "training");
         assert_eq!(record.group, group);
         let shared =
-            open_part(&keys, Part::Shared, "tasks", "cycle", &record.shared).expect("list data");
+            open_part(keys, Part::Shared, "tasks", "cycle", &record.shared).expect("list data");
         assert!(shared["links"].is_null() || shared["links"] == json!([]));
         let own = open_part(
             &account.keys,
