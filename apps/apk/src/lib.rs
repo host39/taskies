@@ -67,6 +67,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::store_load,
             commands::store_load_device,
+            commands::store_create_secret,
             commands::store_write,
             commands::blob_get,
             commands::blob_put,

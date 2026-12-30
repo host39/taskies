@@ -33,6 +33,12 @@ struct Write {
 }
 
 #[derive(Deserialize)]
+struct NewSecret {
+    id: String,
+    secret: String,
+}
+
+#[derive(Deserialize)]
 struct Blob {
     id: String,
 }
@@ -109,6 +115,10 @@ impl Headless {
         match command {
             "store_load" => json(&self.store.load(&KINDS).map_err(text)?),
             "store_load_device" => json(&self.store.device().map_err(text)?),
+            "store_create_secret" => {
+                let NewSecret { id, secret } = parse(args)?;
+                json(&self.store.create_secret(&id, &secret).map_err(text)?)
+            }
             "store_write" => {
                 let Write {
                     change,

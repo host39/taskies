@@ -283,6 +283,27 @@ impl Store {
         self.write_if_tasks_match(change, None)
     }
 
+    pub fn create_secret(&self, id: &str, secret: &str) -> Result<bool, StoreError> {
+        let value = serde_json::json!({ "id": id, "secret": secret }).to_string();
+        #[cfg(not(target_os = "android"))]
+        let value = credentials::seal(
+            &self.credentials(true)?.ok_or(StoreError::Credentials)?,
+            id,
+            &value,
+        )?;
+        let mut connection = self.lock();
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        #[cfg(target_os = "android")]
+        require_unsealed(&transaction)?;
+        let created = transaction.execute(
+            "INSERT INTO records (kind, id, value) VALUES ('secrets', ?1, ?2)
+             ON CONFLICT (kind, id) DO NOTHING",
+            params![id, value],
+        )?;
+        transaction.commit()?;
+        Ok(created == 1)
+    }
+
     /// Rejects the entire write if another transaction changed the expected task rows.
     pub fn write_if_tasks_match(
         &self,

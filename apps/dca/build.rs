@@ -1,6 +1,7 @@
 const COMMANDS: &[&str] = &[
     "store_load",
     "store_load_device",
+    "store_create_secret",
     "store_write",
     "blob_get",
     "blob_put",

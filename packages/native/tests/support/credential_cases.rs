@@ -71,6 +71,25 @@ fn sealed_credentials_survive_reopening() {
 }
 
 #[test]
+fn a_second_connection_cannot_replace_a_secret_created_on_first_use() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("backup.sqlite");
+    let first = Store::open(&path).unwrap();
+    let second = Store::open(&path).unwrap();
+    assert!(secrets(&first).is_empty());
+    assert!(secrets(&second).is_empty());
+
+    assert!(first.create_secret("backup:app", "first").unwrap());
+    assert!(!second.create_secret("backup:app", "second").unwrap());
+    assert_eq!(
+        secrets(&second),
+        [json!({"id":"backup:app","secret":"first"})]
+    );
+    let sealed = raw(&second, "backup:app");
+    assert!(taskies_crypto::parse(&serde_json::from_str(&sealed).unwrap()).is_ok());
+}
+
+#[test]
 fn a_failed_key_readback_leaves_the_store_uninitialized() {
     let store = Store::memory().unwrap();
     let row = json!({"id":"a","secret":"first"});

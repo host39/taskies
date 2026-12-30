@@ -16,6 +16,7 @@ fn quick_capture_can_send_tasks_but_only_main_can_access_device_data() {
     for command in [
         "store_load",
         "store_load_device",
+        "store_create_secret",
         "store_write",
         "blob_get",
         "key_load",

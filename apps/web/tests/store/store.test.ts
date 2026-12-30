@@ -90,6 +90,11 @@ function fakeApp(): Invoke {
   const commands: Record<string, (args: never, headers?: Record<string, string>) => unknown> = {
     store_load: () => read(KINDS),
     store_load_device: () => read(DEVICE_KINDS),
+    store_create_secret: (row: { id: string; secret: string }) => {
+      if (records.get("secrets")?.has(row.id)) return false;
+      fakeWrite(records, { secrets: { put: [row] } });
+      return true;
+    },
     store_write: ({ change, expectedTasks, blobBatch }: FakeWrite) => {
       const tasks = records.get("tasks");
       if (
@@ -161,6 +166,14 @@ describe.each(implementations)("%s store", (_name, open) => {
 
   test("starts empty", async () => {
     expect(await (await store()).load()).toEqual(emptySnapshot());
+  });
+
+  test("creating an existing secret keeps the original value", async () => {
+    const db = await store();
+    const first = { id: "backup:app", secret: "first" };
+    expect(await db.createSecret(first)).toBe(true);
+    expect(await db.createSecret({ ...first, secret: "second" })).toBe(false);
+    expect((await db.loadDevice()).secrets).toEqual([first]);
   });
 
   test("opening a damaged store preserves valid edits, original records and files", async () => {

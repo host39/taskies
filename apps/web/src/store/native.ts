@@ -16,6 +16,7 @@ import {
   emptySnapshot,
   KINDS,
   type Rows,
+  type Secret,
   type Snapshot,
   type Store,
 } from "@web/store/types";
@@ -96,6 +97,10 @@ export class NativeStore implements Store {
     const bytes = new Uint8Array(answer);
     if (bytes[0] !== 1) return undefined;
     return new Blob([bytes.subarray(1)]);
+  }
+
+  createSecret(row: Secret): Promise<boolean> {
+    return this.invoke("store_create_secret", row);
   }
 
   async putBlob(row: BlobRow, expectedChecksum?: string): Promise<boolean> {
