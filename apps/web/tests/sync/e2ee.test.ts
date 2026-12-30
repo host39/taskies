@@ -2012,6 +2012,8 @@ describe("a server that lies", () => {
     const project = await laptop.workspace.addProject({ name: "Private", account: laptop.id });
     const task = await laptop.workspace.addTask({ title: "Mine", projectId: project.id });
     await enable(laptop);
+    await laptop.workspace.renameProject(project.id, "Private List");
+    await laptop.sync.run(laptop.id);
     const share = { id: project.id, role: "editor", owner: crypto.randomUUID(), group: "theirs" };
     lying(server, (answer) => {
       answer.shares = [share];

@@ -411,6 +411,8 @@ class Run {
   followUp = false;
   /** A record was refused because its group is not the one of its list. */
   misplaced = false;
+  private readonly disputedLists = new Set<string>();
+  rereadOwnedList = false;
   /** The account's sharing keys, once the run needs them. */
   groups: Groups | undefined;
   retired: RetiredKey[] = [];
@@ -520,6 +522,7 @@ class Run {
     if (!this.target || !shares || !this.joined(list)) return;
     const { [list]: _, ...rest } = shares;
     this.state.shares = rest;
+    this.rereadOwnedList ||= this.disputedLists.has(list);
     this.warn("The server said that a list of yours belongs to somebody else, which was ignored.");
   }
 
@@ -634,6 +637,7 @@ class Run {
         data.group === listGroup(this.groups.user, id);
       if (!claims && (expected !== data.group || (kind === "projects" && !this.joined(id)))) {
         this.misplaced = true;
+        this.disputedLists.add(data.list);
         return undefined;
       }
       return { record, claims };
@@ -1134,6 +1138,10 @@ export class TaskiesAdapter implements Adapter {
     if (state.databaseRestore || state.restored || (state.vault && state.form !== state.vault))
       this.reread(run);
     await this.exchange(input, run, await this.changes(input, run));
+    if (!run.locked && run.rereadOwnedList) {
+      this.reread(run);
+      await this.exchange(input, run, []);
+    }
     if (!run.locked) await this.repair(input, run);
     if (state.databaseRestore && !run.locked && !run.incomplete && !run.formChanged) {
       run.reviewRestoredMembers();
