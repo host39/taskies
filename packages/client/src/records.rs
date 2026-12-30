@@ -26,6 +26,9 @@ pub const BATCH: usize = 500;
 struct Entry {
     seq: i64,
     data: Value,
+    /// The owner when this member copy was read. A missing tombstone cannot turn it
+    /// into a record of the caller or of another owner with the same list ID.
+    source: Option<String>,
 }
 
 /// The account's current key first, which seals every write, then the keys it replaced, which
@@ -120,7 +123,8 @@ impl Sealer {
                 self.any(|keys| taskies_crypto::open_part(keys, Part::Own, kind, id, envelope))?
             }
         };
-        let own = own.as_object_mut().map(std::mem::take).unwrap_or_default();
+        let mut own = own.as_object_mut().map(std::mem::take).unwrap_or_default();
+        let proof = own.remove("group");
         let mut opened = join_incoming(parsed, id, &data.list, Parts { shared, own })
             .map_err(|_| Closed::Invalid)?;
         if parsed == Kind::Projects {
@@ -139,11 +143,31 @@ impl Sealer {
                 return Err(Closed::Outdated);
             }
         }
-        if self.lists.group(&data.list).as_deref() != Some(&data.group) {
-            return Err(Closed::Refused("another group"));
-        }
-        if !self.lists.joined(&data.list) {
-            self.lists.claim(&data.list);
+        // The account-authenticated project proof wins over conflicting share metadata.
+        // Never expose it as a user field or accept it in place of a canonical group.
+        let claims = parsed == Kind::Projects
+            && id == data.list
+            && proof.as_ref().and_then(Value::as_str) == Some(data.group.as_str())
+            && self.lists.own_group(id).as_deref() == Some(data.group.as_str());
+        if claims {
+            self.lists.claim(id);
+        } else {
+            if parsed == Kind::Projects && !self.lists.joined(id) {
+                return Err(Closed::Invalid);
+            }
+            if self.lists.group(&data.list).as_deref() != Some(&data.group) {
+                // A task can precede the project that disproves a conflicting share hint.
+                if parsed != Kind::Projects
+                    && self.lists.joined(&data.list)
+                    && self.lists.own_group(&data.list).as_deref() == Some(&data.group)
+                {
+                    return Err(Closed::Waits(data.group.clone()));
+                }
+                return Err(Closed::Invalid);
+            }
+            if !self.lists.joined(&data.list) {
+                self.lists.claim(&data.list);
+            }
         }
         Ok(opened)
     }
@@ -168,8 +192,16 @@ impl Sealer {
                 let (group, keys) = self.lists.seals(own, list).ok_or_else(|| {
                     BridgeError::Refused("The key of this list cannot be used here at the moment. Open Taskies on a device, let it sync, then try again.".into())
                 })?;
-                let parts = split(parsed, data)
+                let mut parts = split(parsed, data)
                     .ok_or_else(|| BridgeError::Internal(format!("a tool wrote a bad {kind}")))?;
+                if parsed == Kind::Projects {
+                    if id != list || self.lists.joined(list) {
+                        return Err(BridgeError::Refused(
+                            "Only the owner can change a list.".into(),
+                        ));
+                    }
+                    parts.own.insert("group".into(), json!(group));
+                }
                 let mut part = |keys: &Keys, part: Part, data: &Value| {
                     taskies_crypto::seal_part(keys, random, part, kind, id, data).map_err(internal)
                 };
@@ -421,14 +453,22 @@ impl Cache {
 
     /// The records for the tools.
     pub fn records(&self) -> Vec<Record> {
+        let readable = self.sealer.lists.readable();
         self.records
             .iter()
             .filter(|(key, _)| !self.waiting.contains_key(*key))
+            .filter(|((kind, _), entry)| {
+                entry.source.as_deref().is_none_or(|owner| {
+                    Kind::parse(kind)
+                        .and_then(|kind| list_of(kind, &entry.data))
+                        .is_some_and(|list| readable.get(list).copied() == Some(owner))
+                })
+            })
             .map(|((kind, id), entry)| Record {
                 kind: kind.clone(),
                 id: id.clone(),
                 data: Some(entry.data.clone()),
-                joined: kind == Kind::Projects.as_str() && self.sealer.lists.joined(id),
+                joined: kind == Kind::Projects.as_str() && entry.source.is_some(),
             })
             .collect()
     }
@@ -460,9 +500,11 @@ impl Cache {
                 if let Some(entry) = previous
                     && let Some(kind) = Kind::parse(&put.kind)
                     && let Some(list) = list_of(kind, &entry.data)
-                    && self.sealer.lists.joined(list)
+                    && let Some(owner) = entry.source.as_deref()
                 {
-                    if self.sealer.lists.seals(self.key(), list).is_none() {
+                    if self.sealer.lists.joined_owner(list) != Some(owner)
+                        || self.sealer.lists.seals(self.key(), list).is_none()
+                    {
                         return Err(BridgeError::Refused(
                             "The source list cannot be edited.".into(),
                         ));
@@ -493,8 +535,8 @@ impl Cache {
                 .and_then(|put| put.data.clone())
             {
                 Some(data) => {
-                    let data = self.kept(kind, data);
-                    self.records.insert(key, Entry { seq, data });
+                    let entry = self.kept(kind, seq, data);
+                    self.records.insert(key, entry);
                 }
                 None => {
                     self.records.remove(&key);
@@ -531,13 +573,17 @@ impl Cache {
     }
 
     /// What is left of a write: the owner's private fields never reach a list of somebody else.
-    fn kept(&self, kind: &str, data: Value) -> Value {
-        let theirs = Kind::parse(kind).filter(|kind| {
-            list_of(*kind, &data).is_some_and(|list| self.sealer.lists.joined(list))
-        });
-        theirs
+    fn kept(&self, kind: &str, seq: i64, data: Value) -> Entry {
+        let parsed = Kind::parse(kind);
+        let source = parsed
+            .and_then(|kind| list_of(kind, &data))
+            .and_then(|list| self.sealer.lists.joined_owner(list))
+            .map(str::to_owned);
+        let data = parsed
+            .filter(|_| source.is_some())
             .and_then(|kind| member_view(kind, &data))
-            .unwrap_or(data)
+            .unwrap_or(data);
+        Entry { seq, data, source }
     }
 
     fn store(&mut self, item: &Value) {
@@ -563,8 +609,8 @@ impl Cache {
         }
         match self.sealer.open(kind, id, data, self.records.get(&key)) {
             Ok(data) => {
-                let data = self.kept(kind, data);
-                self.records.insert(key, Entry { seq, data });
+                let entry = self.kept(kind, seq, data);
+                self.records.insert(key, entry);
             }
             Err(Closed::Outdated) => {
                 tracing::warn!(
@@ -746,7 +792,7 @@ mod tests {
                                  "owner": if own {crate::support::ACCOUNT} else {crate::support::OWNER}, "group": id }],
                     "pull": [
                         { "kind": "projects", "id": "p1", "seq": 1,
-                          "data": shared("projects", "p1", project.clone(), None) },
+                          "data": shared("projects", "p1", project.clone(), part(json!({"group":id}))) },
                         { "kind": "tasks", "id": "t1", "seq": 2,
                           "data": shared("tasks", "t1", task.clone(), part(json!({ "labels": ["l1"] }))) },
                         // The server put a record of the list under another one's id.

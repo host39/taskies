@@ -114,13 +114,23 @@ impl Lists {
         } else {
             &open.account
         };
+        Self::verified_group(open, owner, list)
+    }
+
+    /// Check an authenticated project proof independently of the server's share hints.
+    pub(crate) fn own_group(&self, list: &str) -> Option<String> {
+        let open = self.open.as_ref()?;
+        Self::verified_group(open, &open.account, list)
+    }
+
+    fn verified_group(open: &Open, owner: &str, list: &str) -> Option<String> {
         let id = list_group(owner, list);
         let held = open.ring.group(&id)?;
         if !held.accepted() || held.parent().is_some() {
             return None;
         }
         let verified = match held.header() {
-            None => owner == &open.account,
+            None => owner == open.account,
             Some(header) => header
                 .member(owner)
                 .is_some_and(|member| member.manager && !member.inherited),
@@ -140,6 +150,23 @@ impl Lists {
 
     pub fn joined(&self, list: &str) -> bool {
         !self.mine.contains(list) && self.joined.contains_key(list)
+    }
+
+    pub(crate) fn joined_owner(&self, list: &str) -> Option<&str> {
+        let membership = self.joined.get(list)?;
+        (membership.active && !self.mine.contains(list)).then_some(membership.owner.as_str())
+    }
+
+    /// Check the current membership and accepted group once per list, even for large pulls.
+    pub(crate) fn readable(&self) -> BTreeMap<&str, &str> {
+        self.joined
+            .keys()
+            .filter_map(|list| {
+                let owner = self.joined_owner(list)?;
+                self.group(list)?;
+                Some((list.as_str(), owner))
+            })
+            .collect()
     }
 
     pub(crate) fn claim(&mut self, list: &str) {

@@ -77,4 +77,26 @@ fn moves_and_deletes_keep_the_joined_list_the_tool_read() {
             Err(BridgeError::Refused(_))
         ));
     }
+    // A revocation can arrive before its tombstones. Only the owner's task remains
+    // visible, and the previous member rows still require a writable source.
+    cache
+        .pull(&json!({"shares":[],"pull":[]}))
+        .expect("revoked");
+    let records = cache.records();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].id, "b");
+    for i in [0, 2, 3] {
+        assert!(matches!(
+            cache.changes(&puts[i..=i], &mut random),
+            Err(BridgeError::Refused(_))
+        ));
+    }
+    cache
+        .pull(&json!({"shares":[{"id":"home","owner":support::OWNER,"role":"editor"}],"pull":[]}))
+        .expect("restored");
+    assert_eq!(cache.records().len(), 3);
+    assert_eq!(
+        cache.changes(&puts, &mut random).expect("restored")[0]["sourceList"],
+        "home"
+    );
 }
