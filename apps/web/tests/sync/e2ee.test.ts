@@ -1407,7 +1407,7 @@ describe("replacing the key", () => {
     await enable(laptop);
     const phone = await device(server);
     await phone.sync.unlock(phone.id, PASSPHRASE);
-    await (await phone.sync.groups(phone.id)).create();
+    await (await phone.sync.groups(phone.id)).ensureOwnedLists([crypto.randomUUID()]);
     await replace(laptop, NEW);
     expect(server.sharing.state?.kid).toBe(server.vault?.kid);
     expect(status(laptop)).toBe("synced");

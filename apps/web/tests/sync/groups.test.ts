@@ -25,7 +25,7 @@ const PAGE = "/api/auth/sharing/groups";
 const CHANGES = "/api/auth/sharing/changes";
 const CLEANUP = apiRoutes.cleanListKeys;
 
-async function createGroup(groups: Groups, list = crypto.randomUUID()): Promise<string> {
+async function createGroup(groups: Groups, list: string = crypto.randomUUID()): Promise<string> {
   const group = (await groups.ensureOwnedLists([list])).get(list);
   if (!group) throw new Error("Missing test list group");
   return group;
@@ -121,11 +121,14 @@ function listRequests(requests: string[]): string[] {
 
 describe("the shared-list ring", () => {
   test("two devices racing to save a list use the same private key", async () => {
-    const { promise, resolve } = Promise.withResolvers<void>();
+    let release = () => {};
+    const bothWriting = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     let writing = 0;
     const { groups, load, requests } = await account(undefined, () => {
-      if (++writing === 2) resolve();
-      return promise;
+      if (++writing === 2) release();
+      return bothWriting;
     });
     const peer = await load();
     const [first, second] = await Promise.all([
@@ -213,7 +216,9 @@ describe("the shared-list ring", () => {
     );
     expect(reopened.keyFor(id, kid).kid).toBe(kid);
     expect(() => reopened.writing(id)).toThrow("cannot be reached");
-    await expect(reopened.create()).rejects.toMatchObject({ status: "offline" });
+    await expect(reopened.ensureOwnedLists(["new-list"])).rejects.toMatchObject({
+      status: "offline",
+    });
     await expect(reopened.join(id)).rejects.toMatchObject({ status: "offline" });
     await expect(reopened.rejoin(id)).rejects.toMatchObject({ status: "offline" });
     expect(requests).toEqual(["GET /api/auth/me"]);
