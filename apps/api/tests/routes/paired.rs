@@ -7,7 +7,7 @@ use taskies_tools::Put;
 use uuid::Uuid;
 
 use crate::helpers::testing::{
-    PASSWORD, call, create_managed_vault, listen, opaque_app, opaque_sign_up, reach,
+    PASSWORD, call, create_managed_vault, listen, opaque_app, opaque_sign_up, reach, read_groups,
 };
 
 const SYNC: &str = "/api/v1/sync";
@@ -379,7 +379,7 @@ async fn private_list(
     access: Access,
     list: &str,
 ) -> (String, Keys) {
-    use rsauth::vault::{Caller, KeyRing, Operation, People, Planned, Sharing};
+    use rsauth::vault::{Caller, Operation, People, Planned, Sharing};
 
     let get = async |path: &str| {
         let response = call(app, "GET", path, Some(token), None).await;
@@ -401,12 +401,12 @@ async fn private_list(
         group: group.clone(),
         parent: None,
     };
-    let mut ring = KeyRing::new();
+    let (mut ring, revision) = read_groups(app, token, caller, &mut trust).await;
     let planned = ring
         .plan(
             &mut OsRandom,
             caller,
-            (&trust, sharing.revision),
+            (&trust, revision),
             &[operation],
             &People::new(),
         )

@@ -7,8 +7,7 @@ use axum::http::StatusCode;
 use rsauth::opaque::generate_setup;
 use rsauth::testing::Fakes;
 use rsauth::vault::{
-    Access, Caller, GroupPage, Identity, KeyRing, Keys, Operation, OsRandom, People, Planned,
-    Trust, new_id,
+    Access, Caller, Identity, Keys, Operation, OsRandom, People, Planned, Trust, new_id,
 };
 use rsauth::{AuthConfig, EncryptionConfig, RsAuth, Signups};
 use serde_json::{Value, json};
@@ -22,12 +21,11 @@ use taskies_database::{SqlxBackupRepository, SqlxRecordRepository, SqlxShareRepo
 
 use crate::helpers::testing::{
     PASSWORD, PUBLIC_URL, SETUP, TestResponse, app, call, config, create_vault, opaque_sign_up,
-    sign_up,
+    read_groups, sign_up,
 };
 use crate::helpers::vaults::AuthVaults;
 use crate::{AppDependencies, backup_service, create_app};
 
-const GROUPS: &str = "/api/auth/sharing/groups";
 const CHANGES: &str = "/api/auth/sharing/changes";
 const PEOPLE: &str = "/api/v1/lists/home/people";
 const MEMBERS: &str = "/api/v1/lists/home/members";
@@ -105,29 +103,6 @@ fn opened(group: &Group, kind: &str, id: &str, data: &Value) -> Value {
     assert_eq!(record.list, "home");
     assert_eq!(record.group, group.id);
     open_part(&group.keys, Part::Shared, kind, id, &record.shared).expect("opened")
-}
-
-async fn read_groups(
-    app: &Router,
-    token: &str,
-    caller: Caller<'_>,
-    trust: &mut Trust,
-) -> (KeyRing, i64) {
-    let mut ring = KeyRing::new();
-    let mut round = ring.begin(caller.access, trust);
-    loop {
-        let path = format!("{GROUPS}?{}", round.query());
-        let fetched = get(app, token, &path).await;
-        assert_eq!(fetched.status, StatusCode::OK, "{}", fetched.body);
-        let page: GroupPage = serde_json::from_value(fetched.body["data"].clone()).expect("page");
-        if !round.add(caller.keys, page).expect("group page") {
-            break;
-        }
-    }
-    let revision = round.revision();
-    let retry = ring.apply(caller, trust, round).expect("group round");
-    assert!(retry.is_empty(), "groups needing retry: {retry:?}");
-    (ring, revision)
 }
 
 async fn postgres_app(pool: PgPool) -> Router {
