@@ -28,7 +28,7 @@ import type { KeyStore } from "@web/sync/keys";
 import { groupOf, Sharing } from "@web/sync/shares";
 import { readState, TaskiesAdapter } from "@web/sync/taskies";
 import type { Fetch } from "@web/sync/types";
-import { INBOX, Workspace } from "@web/workspace/workspace";
+import { INBOX, listData, Workspace } from "@web/workspace/workspace";
 
 const SERVER = process.env.TASKIES_TEST_URL ?? "";
 const caldav = [
@@ -483,6 +483,62 @@ async function serverTasks(token: string) {
     await owner.synced();
     expect(owner.task(milk.id)?.title).toBe("Oat milk");
   });
+
+  test("a reset removes the old list and a reimport needs a fresh invitation", async () => {
+    const { owner, ownerToken, member, memberToken, list, milk, name, group, people } =
+      await sharing("editor");
+    const backup = exportBackup(
+      owner.workspace.snapshot(),
+      { app: "test", now: now(), projects: [list.id], attachments: false, password: null },
+      []
+    );
+    const source = listData(openBackup(backup).data, list.id);
+    if (!source) throw new Error("The backup does not have the original list.");
+    const recipient = new Sharing(SERVER, memberToken);
+    expect(await recipient.role(list.id)).toBe("editor");
+
+    const reset = await Device.open(ownerToken);
+    await reset.sync.startOver(reset.account);
+    expect(await recipient.role(list.id)).toBeUndefined();
+    expect((await serverTasks(memberToken)).get(milk.id)?.data).toBeUndefined();
+
+    const fresh = await Device.open(ownerToken);
+    const copy = await fresh.workspace.importListCopy(source, fresh.account);
+    await fresh.synced();
+    expect(copy).toMatchObject({ name: list.name, sourceId: list.id });
+    expect(copy.id).not.toBe(list.id);
+    expect(await recipient.role(copy.id)).toBeUndefined();
+    const copyGroup = await groupOf(fresh.row, copy.id);
+    if (!copyGroup) throw new Error("The imported list has no group.");
+    expect(copyGroup).not.toBe(group);
+    const copiedTask = fresh.workspace
+      .snapshot()
+      .tasks.find(({ projectId }) => projectId === copy.id);
+    expect(copiedTask).toMatchObject({ title: milk.title, sourceId: milk.id });
+    expect(copiedTask?.id).not.toBe(milk.id);
+
+    const { id } = await people.find(copy.id, name);
+    const keys = await fresh.sync.groups(fresh.account);
+    await keys.give(
+      copyGroup,
+      id,
+      async (change) =>
+        (await people.invite(copy.id, { id, account: name, role: "editor", keys: change })).keys
+    );
+    const [invitation] = await recipient.invitations();
+    expect(invitation.list).toBe(copy.id);
+    const reader = await member.sync.groups(member.account);
+    expect(await reader.openInvitation(invitation)).toBe(copy.name);
+    await recipient.accept(invitation.id);
+    await member.synced();
+    expect(await recipient.role(list.id)).toBeUndefined();
+    expect(await recipient.role(copy.id)).toBe("editor");
+    expect(member.workspace.project(list.id)).toBeUndefined();
+    expect(member.workspace.project(copy.id)?.sourceId).toBe(list.id);
+    expect(
+      member.workspace.snapshot().tasks.find(({ projectId }) => projectId === copy.id)
+    ).toMatchObject({ title: milk.title, sourceId: milk.id });
+  }, 45_000);
 
   test("an encrypted list works before comparison and after a member replaces their key", async () => {
     const [ownerToken, name] = [await user(), newName()];
