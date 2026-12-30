@@ -70,3 +70,8 @@ async fn shared_writes_require_the_original_list() {
 async fn encrypted_shared_writes_require_the_original_list() {
     world().await.checks_origins(true).await;
 }
+
+#[tokio::test]
+async fn a_private_group_keeps_its_records_and_requires_an_accepted_role() {
+    world().await.checks_private_group().await;
+}
