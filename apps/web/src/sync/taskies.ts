@@ -566,10 +566,10 @@ class Run {
     );
   }
 
-  async prepareOwnedGroups(): Promise<void> {
-    if (this.groups) {
-      await this.groups.ensureOwnedLists([...this.mine].filter((list) => list !== INBOX));
-    }
+  async prepareOwnedGroups(lists: string[]): Promise<void> {
+    if (!this.groups) return;
+    const owned = lists.filter((list) => list !== INBOX && this.mine.has(list));
+    for (const batch of chunks(owned, MAX_PUSH)) await this.groups.ensureOwnedLists(batch);
   }
 
   private shareOf(list: string): Share | undefined {
@@ -1132,9 +1132,13 @@ export class TaskiesAdapter implements Adapter {
     await this.keepServerCopy(input, run);
     await this.readListKeys(input, run);
     if (run.locked) return run.output();
-    await run.prepareOwnedGroups();
-    const owned = [...run.ownedGroups().values()];
-    run.groups?.beforeRecords(owned);
+    const owned = run.ownedGroups();
+    // A confirmed list can still be on this device after Start Over. Its old group may
+    // survive for others, so only newly bound lists get a group before an ordinary sync.
+    await run.prepareOwnedGroups(
+      [...owned.keys()].filter((list) => !input.meta.has(syncKey(run.account, "projects", list)))
+    );
+    run.groups?.beforeRecords([...owned.values()]);
     if (state.databaseRestore || state.restored || (state.vault && state.form !== state.vault))
       this.reread(run);
     await this.exchange(input, run, await this.changes(input, run));
@@ -1150,7 +1154,7 @@ export class TaskiesAdapter implements Adapter {
     if (state.databaseRestore && run.target && !run.incomplete && !run.formChanged) {
       await this.recoverMissing(input, run, state.databaseRestore);
     }
-    run.incomplete ||= this.groupRewritePending(run, owned);
+    run.incomplete ||= this.groupRewritePending(run, owned.values());
     if (!run.locked && !run.incomplete && !run.formChanged) {
       const unread = new Set(state.unread);
       const readable = this.readableLists(state, run.ownedGroups(), run.groups);
@@ -1180,10 +1184,13 @@ export class TaskiesAdapter implements Adapter {
     return [...new Set([...owned.values(), ...joined])].filter((id) => groups?.group(id)?.accepted);
   }
 
-  private groupRewritePending(run: Run, owned: string[]): boolean {
+  private groupRewritePending(run: Run, owned: Iterable<string>): boolean {
     if (!run.state.restored && run.settled) return false;
     const unread = new Set(run.state.unread);
-    return owned.some((id) => unread.has(id) || !run.groups?.available(id));
+    for (const id of owned) {
+      if (unread.has(id) || (run.groups?.group(id) && !run.groups.available(id))) return true;
+    }
+    return false;
   }
 
   /** Forgets the open sharing keys of an account, which this device locks or removes. */
@@ -1361,6 +1368,10 @@ export class TaskiesAdapter implements Adapter {
     await this.resumeRestoreFiles(input, run, files, levels);
     for (const candidates of levels) {
       for (const batch of chunks(candidates, MAX_PUSH)) {
+        const lists = batch.flatMap(({ kind, row }) =>
+          kind === "projects" && input.stillRestorable?.(kind, row) !== false ? [row.id] : []
+        );
+        await run.prepareOwnedGroups(lists);
         const staged: { candidate: RestoreCandidate; change: PushChange }[] = [];
         for (const candidate of batch) {
           const change = await this.restoreChange(input, run, candidate, prepared, files);

@@ -502,8 +502,10 @@ async function serverTasks(token: string) {
 
     const reset = await Device.open(ownerToken);
     await reset.sync.startOver(reset.account);
+    await reset.synced();
     expect(await recipient.role(list.id)).toBeUndefined();
     expect((await serverTasks(memberToken)).get(milk.id)?.data).toBeFalsy();
+    expect((await serverTasks(ownerToken)).get(milk.id)?.data).toBeFalsy();
 
     const fresh = await Device.open(ownerToken);
     const copy = await fresh.workspace.importListCopy(source, fresh.account);
