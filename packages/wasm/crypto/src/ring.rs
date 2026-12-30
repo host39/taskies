@@ -92,19 +92,6 @@ fn reopen(
     Ok((KeyRing::new(), None))
 }
 
-fn open_sharing(
-    sharing: &Sharing,
-    keys: &Keys,
-    account: &str,
-    seen: i64,
-    access: Access,
-) -> Result<(Identity, Trust), JsValue> {
-    let (identity, mut trust) = sharing.open(keys, account, seen, access).map_err(thrown)?;
-    // Require comparison until Taskies can surface changes through RSAuth key notices.
-    trust.stop_on_change(true);
-    Ok((identity, trust))
-}
-
 impl ListKeys {
     fn state(&self) -> State<'_> {
         State {
@@ -147,7 +134,7 @@ impl ListKeys {
         let access = read(access)?;
         let sharing: Sharing = read(sharing)?;
         let seen = epoch(Some(seen))?.unwrap_or_default();
-        let (identity, trust) = open_sharing(&sharing, &keys, account, seen, access)?;
+        let (identity, trust) = sharing.open(&keys, account, seen, access).map_err(thrown)?;
         let (ring, sealed) = reopen(&keys, account, stored, retired)?;
         Ok(Self {
             owner: Owner {
@@ -203,13 +190,14 @@ impl ListKeys {
 
     pub fn load(&mut self, sharing: JsValue) -> Result<(), JsValue> {
         let sharing: Sharing = read(sharing)?;
-        let (identity, trust) = open_sharing(
-            &sharing,
-            &self.owner.keys,
-            self.owner.identity.account(),
-            self.revision,
-            self.owner.access,
-        )?;
+        let (identity, trust) = sharing
+            .open(
+                &self.owner.keys,
+                self.owner.identity.account(),
+                self.revision,
+                self.owner.access,
+            )
+            .map_err(thrown)?;
         self.owner.identity = identity;
         self.trust = trust;
         self.remember(sharing.revision);
