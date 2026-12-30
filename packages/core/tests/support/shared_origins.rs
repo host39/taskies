@@ -187,6 +187,20 @@ impl World {
         assert_eq!(second.get(Kind::Projects, "books"), project.data.as_ref());
         assert_eq!(second.get(Kind::Tasks, "read"), task.data.as_ref());
 
+        self.check_viewer_invitation(&mut viewer, &group, &project, &task)
+            .await;
+        owner.sync(self, Vec::new()).await;
+        assert_eq!(owner.get(Kind::Projects, "books"), project.data.as_ref());
+        assert_eq!(owner.get(Kind::Tasks, "read"), task.data.as_ref());
+    }
+
+    async fn check_viewer_invitation(
+        &self,
+        viewer: &mut Device,
+        group: &str,
+        project: &Change,
+        task: &Change,
+    ) {
         let member = NewMember {
             user: self.viewer,
             role: Role::Viewer,
@@ -203,9 +217,9 @@ impl World {
         let joined = viewer.sync(self, Vec::new()).await;
         let shares = joined.shares.expect("joined");
         assert_eq!(shares.len(), 1);
-        assert_eq!(shares[0].group.as_deref(), Some(group.as_str()));
+        assert_eq!(shares[0].group.as_deref(), Some(group));
         assert_eq!(shares[0].role, Role::Viewer);
-        for (kind, change) in [(Kind::Projects, &project), (Kind::Tasks, &task)] {
+        for (kind, change) in [(Kind::Projects, project), (Kind::Tasks, task)] {
             let row = viewer.get(kind, &change.id).expect("visible");
             assert_eq!(
                 row["shared"],
@@ -219,8 +233,5 @@ impl World {
             refusal(&viewer.sync(self, vec![edit]).await),
             "You can only view this list."
         );
-        owner.sync(self, Vec::new()).await;
-        assert_eq!(owner.get(Kind::Projects, "books"), project.data.as_ref());
-        assert_eq!(owner.get(Kind::Tasks, "read"), task.data.as_ref());
     }
 }
