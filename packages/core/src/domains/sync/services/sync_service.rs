@@ -18,6 +18,7 @@ use crate::domains::sync::services::shared_lists::{Outcome, Route, SharedLists, 
 use crate::shared::errors::{DomainError, DomainResult};
 
 /// A pushed record with an optional absence precondition.
+#[derive(Debug)]
 pub struct SyncChange {
     pub change: Change,
     pub create_if_missing: bool,
