@@ -64,9 +64,9 @@ describe("backup import", () => {
     await target.addTask({ title: "Only here" });
     let writes = 0;
     const write = store.write.bind(store);
-    store.write = async (change) => {
+    store.write = async (...args) => {
       writes += 1;
-      await write(change);
+      return write(...args);
     };
 
     const { data } = openBackup(bytes);

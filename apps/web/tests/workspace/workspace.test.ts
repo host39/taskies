@@ -9,11 +9,11 @@ beforeAll(loadTestDomain);
 
 class FlakyStore extends MemoryStore {
   fail = false;
-  override async write(change: Change): Promise<void> {
+  override async write(change: Change) {
     if (this.fail) {
       throw new Error("disk full");
     }
-    await super.write(change);
+    return super.write(change);
   }
 }
 

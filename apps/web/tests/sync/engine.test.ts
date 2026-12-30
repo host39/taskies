@@ -552,17 +552,17 @@ describe("sync engine", () => {
 
     test("a list change waits for the run in flight", async () => {
       const id = await caldavAccount();
-      let release: () => void = () => undefined;
+      let release!: () => void;
+      const wait = new Promise<void>((resolve) => {
+        release = resolve;
+      });
       const stale = sync.account(id)?.state;
       caldav.answer = async () => {
-        await new Promise<void>((resolve) => {
-          release = resolve;
-        });
+        await wait;
         return { state: stale, remote: {}, meta: [], done: [], warnings: [] };
       };
       const running = sync.run(id);
       const adding = sync.addCalendars(id, [list("/cal/sam/chores/", "Chores")]);
-      await Promise.resolve();
       release();
       await running;
       caldav.answer = (input) => ({

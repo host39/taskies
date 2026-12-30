@@ -7,7 +7,16 @@ import { loadTestDomain } from "@test/domain";
 import { IndexedDbStore, UnsupportedStoreVersion, VERSION } from "@web/store/indexeddb";
 import { MemoryStore } from "@web/store/memory";
 import { type Invoke, NativeStore } from "@web/store/native";
-import { DEVICE_KINDS, emptyDevice, emptySnapshot, KINDS, type Store } from "@web/store/types";
+import {
+  DEVICE_KINDS,
+  type DeviceChange,
+  emptyDevice,
+  emptySnapshot,
+  KINDS,
+  STORE_REVISION,
+  type Store,
+  stampEntries,
+} from "@web/store/types";
 import { davxState } from "@web/sync/davx";
 import { Sync } from "@web/sync/engine";
 import { NativeKeys } from "@web/sync/keys";
@@ -36,6 +45,7 @@ type FakeWrite = {
   change: FakeChange;
   expectedTasks?: { put?: Task[]; delete?: string[] };
   blobBatch?: { id: string; attachments: string[] };
+  expectedRevision?: number;
 };
 
 /** Checks every part before storing any, like the app's one SQLite transaction. */
@@ -78,6 +88,7 @@ function fakeApp(): Invoke {
       }
       return [attachment, bytes] as const;
     });
+  let revision = 0;
   const read = (kinds: readonly string[]) =>
     Object.fromEntries(
       kinds.map((kind) => [
@@ -89,13 +100,20 @@ function fakeApp(): Invoke {
     );
   const commands: Record<string, (args: never, headers?: Record<string, string>) => unknown> = {
     store_load: () => read(KINDS),
-    store_load_device: () => read(DEVICE_KINDS),
+    store_load_device: ({ scope }: { scope?: string } = {}) => {
+      if (scope === undefined) return read(DEVICE_KINDS);
+      const rows = read(scope === "queue" ? ["outbox", "meta"] : [...DEVICE_KINDS, ...KINDS]);
+      rows.meta.push({ id: STORE_REVISION, seq: revision });
+      return rows;
+    },
     store_create_secret: (row: { id: string; secret: string }) => {
       if (records.get("secrets")?.has(row.id)) return false;
       fakeWrite(records, { secrets: { put: [row] } });
+      revision = Math.max(Date.now(), revision + 1);
       return true;
     },
-    store_write: ({ change, expectedTasks, blobBatch }: FakeWrite) => {
+    store_write: ({ change, expectedTasks, expectedRevision, blobBatch }: FakeWrite) => {
+      if (expectedRevision !== undefined && expectedRevision !== revision) return null;
       const tasks = records.get("tasks");
       if (
         expectedTasks?.put?.some((task) => tasks?.get(task.id) !== JSON.stringify(task)) ||
@@ -104,9 +122,14 @@ function fakeApp(): Invoke {
         throw new Error("A task changed before this edit could be saved.");
       }
       const files = blobBatch ? stagedFiles(blobBatch, change) : [];
-      fakeWrite(records, change);
+      const next = Math.max(Date.now(), revision + 1);
+      const stamped = structuredClone(change);
+      stampEntries(stamped as DeviceChange, next);
+      fakeWrite(records, stamped);
       for (const [id, bytes] of files) blobs.set(id, bytes);
       if (blobBatch) staging.delete(blobBatch.id);
+      revision = next;
+      return next;
     },
     blob_get: ({ id }: { id: string }) => {
       const bytes = blobs.get(id);
@@ -171,8 +194,13 @@ describe.each(implementations)("%s store", (_name, open) => {
   test("creating an existing secret keeps the original value", async () => {
     const db = await store();
     const first = { id: "backup:app", secret: "first" };
+    const before = (await db.readQueue()).revision;
     expect(await db.createSecret(first)).toBe(true);
+    const inserted = (await db.readQueue()).revision;
+    expect(inserted).toBeGreaterThan(before);
+    expect(await db.write({}, {}, undefined, [], before)).toBeNull();
     expect(await db.createSecret({ ...first, secret: "second" })).toBe(false);
+    expect((await db.readQueue()).revision).toBe(inserted);
     expect((await db.loadDevice()).secrets).toEqual([first]);
   });
 
@@ -356,7 +384,7 @@ test("a locked native credential store keeps local edits and the outbox until re
   let locked = false;
   const store = new NativeStore(async <T>(command: string, args?: Parameters<Invoke>[1]) => {
     if (command === "store_load_device" && locked) {
-      const device = await app<Record<string, unknown>>(command);
+      const device = await app<Record<string, unknown>>(command, args);
       return { ...device, secrets: undefined, credentialsLocked: true } as T;
     }
     return app<T>(command, args);
@@ -424,7 +452,7 @@ for (const keep of [true, false]) {
     const invoke: Invoke = async <T>(command: string, args?: Parameters<Invoke>[1]) => {
       commands.push(command);
       if (command === "store_load_device") {
-        const device = await app<Record<string, unknown>>(command);
+        const device = await app<Record<string, unknown>>(command, args);
         return { ...device, secrets: undefined, credentialsLocked: true } as T;
       }
       if (command === "store_write") writes.push((args as { change: FakeChange }).change);
@@ -447,7 +475,7 @@ for (const keep of [true, false]) {
 
       commands.length = writes.length = 0;
       await sync.removeAccount(account.id, keep);
-      expect(commands).toEqual(["store_write"]);
+      expect(commands).toEqual(["store_load_device", "store_write"]);
       expect(writes[0]).not.toHaveProperty("secrets");
       expect(sync.account(account.id)).toBeUndefined();
       expect(sync.pending(account.id)).toBe(0);

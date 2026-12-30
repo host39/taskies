@@ -201,6 +201,14 @@ class SyncWorkerTest {
       }
     }
 
+  private fun assertSuccessfulWrite(change: String) {
+    val response = SyncNative.invoke("store_write", change)
+    assertTrue("The background store write should succeed", response.startsWith("+"))
+    val revision = response.substring(1).toLong()
+    val saved = requireNotNull(record("meta", "device-store-revision"))
+    assertEquals(revision, JSONObject(saved).getLong("seq"))
+  }
+
   @Test
   fun keepsPrivateCredentials() {
     val update = """{"change":{"secrets":{"put":[{"id":"server","secret":"renewed"}]}}}"""
@@ -211,7 +219,7 @@ class SyncWorkerTest {
       val device = JSONObject(response.substring(1))
       assertFalse(device.getBoolean("credentialsLocked"))
       assertEquals(expected, device.getJSONArray("secrets").getJSONObject(0).getString("secret"))
-      if (expected == "token") assertEquals("+null", SyncNative.invoke("store_write", update))
+      if (expected == "token") assertSuccessfulWrite(update)
       SyncNative.close()
       assertEquals("""{"id":"server","secret":"renewed"}""", record("secrets", "server"))
       assertNull(record("device", "secret-key"))
@@ -237,7 +245,7 @@ class SyncWorkerTest {
     val local = """{"change":{"tasks":{"put":[{"id":"local"}]}}}"""
     assertTrue(SyncNative.invoke("store_write", replace).startsWith("-"))
     assertTrue(SyncNative.invoke("store_write", remove).startsWith("-"))
-    assertEquals("+null", SyncNative.invoke("store_write", local))
+    assertSuccessfulWrite(local)
     SyncNative.close()
     assertEquals("""{"id":"server","secret":"token"}""", record("secrets", "server"))
     assertEquals("protected", record("device", "secret-key"))

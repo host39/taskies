@@ -314,12 +314,12 @@ test("a failed move commit preserves an unrelated pull and retries after reopeni
   if (!marker) throw new Error("Move marker was not saved");
   const moveWrite = pause();
   const write = one.store.write.bind(one.store);
-  one.store.write = async (change, device) => {
-    if (device?.meta?.delete?.includes(marker.id)) {
+  one.store.write = async (...args) => {
+    if (args[1]?.meta?.delete?.includes(marker.id)) {
       await moveWrite.wait();
       throw new Error("Could not commit move");
     }
-    await write(change, device);
+    return write(...args);
   };
   let calendarRead = false;
   server.beforeRun = async ({ account: running }) => {

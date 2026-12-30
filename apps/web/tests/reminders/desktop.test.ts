@@ -31,7 +31,7 @@ class FaultingStore extends MemoryStore {
     if (this.blocked && device.meta?.put?.some((row) => row.id === DESKTOP_SNOOZES)) {
       throw new Error("SQLite refused the snooze write");
     }
-    await super.write(change, device);
+    return super.write(change, device);
   }
 }
 

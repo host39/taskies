@@ -228,7 +228,9 @@ fn main() -> Result<(), Failure> {
         "bruno_{}",
         SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis()
     );
-    let runtime = tokio::runtime::Builder::new_current_thread()
+    // Keep the HTTP connection driver running during synchronous fixture work.
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
         .enable_all()
         .build()?;
     runtime.block_on(async {

@@ -21,15 +21,21 @@ import {
   type DeviceChange,
   emptyDevice,
   emptySnapshot,
+  hideCheckpoints,
   KINDS,
+  NEW_OUTBOX_VERSION,
   type OutboxEntry,
+  type QueueSnapshot,
   type Rows,
   type Secret,
   type Settings,
   type Snapshot,
+  STORE_REVISION,
   type Store,
   type SyncMeta,
+  type SyncSnapshot,
   type ViewSetting,
+  withoutStoreRevision,
 } from "@web/store/types";
 import { type DBSchema, type IDBPDatabase, openDB } from "idb";
 
@@ -59,6 +65,12 @@ interface Schema extends DBSchema {
 type Name = (typeof KINDS)[number] | (typeof DEVICE_KINDS)[number];
 
 const NAMES: Name[] = [...KINDS, ...DEVICE_KINDS];
+
+async function nextRevision(marker: SyncMeta | undefined, outbox: () => Promise<OutboxEntry[]>) {
+  const existing =
+    marker?.seq ?? (await outbox()).reduce((latest, row) => Math.max(latest, row.version), 0);
+  return Math.max(Date.now(), existing + 1);
+}
 
 export const VERSION = 7;
 
@@ -143,41 +155,53 @@ export class IndexedDbStore implements Store {
     }
   }
 
-  async load(): Promise<Snapshot> {
-    const transaction = this.database.transaction(KINDS, "readonly");
-    const rows = await Promise.all(KINDS.map((kind) => transaction.objectStore(kind).getAll()));
-    await transaction.done;
+  private async read(names: Name[]) {
+    const transaction = this.database.transaction(names, "readonly");
     const snapshot = emptySnapshot();
-    KINDS.forEach((kind, index) => {
-      (snapshot[kind] as unknown[]) = rows[index] ?? [];
-    });
-    return snapshot;
+    const device = emptyDevice();
+    await Promise.all(
+      names.map(async (name) => {
+        const rows = await transaction.objectStore(name).getAll();
+        const table = name in snapshot ? snapshot : device;
+        (table[name as keyof typeof table] as unknown[]) = rows;
+      })
+    );
+    await transaction.done;
+    return { snapshot, device, revision: withoutStoreRevision(device) };
+  }
+
+  async load(): Promise<Snapshot> {
+    return (await this.read(KINDS)).snapshot;
   }
 
   async loadDevice(): Promise<Device> {
-    const transaction = this.database.transaction(DEVICE_KINDS, "readonly");
-    const rows = await Promise.all(
-      DEVICE_KINDS.map((kind) => transaction.objectStore(kind).getAll())
-    );
-    await transaction.done;
-    const device = emptyDevice();
-    DEVICE_KINDS.forEach((kind, index) => {
-      (device[kind] as unknown[]) = rows[index] ?? [];
-    });
-    return device;
+    return hideCheckpoints((await this.read(DEVICE_KINDS)).device);
+  }
+
+  readSync(): Promise<SyncSnapshot> {
+    return this.read(NAMES);
+  }
+
+  async readQueue(): Promise<QueueSnapshot> {
+    const { device, revision } = await this.read(["outbox", "meta"]);
+    return { outbox: device.outbox, revision };
   }
 
   async write(
     change: Change,
     device: DeviceChange = {},
     expectedTasks?: Rows<Task>,
-    blobs: BlobRow[] = []
-  ): Promise<void> {
+    blobs: BlobRow[] = [],
+    revision?: number
+  ): Promise<number | null | undefined> {
     const parts = { ...change, ...device } as Partial<Record<Name, Rows<{ id: string }>>>;
     const names = NAMES.filter((name) => parts[name]);
-    if (!names.length && !blobs.length) return;
-    const stores = blobs.length ? [...names, "blobs" as const] : names;
-    const transaction = this.database.transaction(stores, "readwrite");
+    if (!names.length && !blobs.length && revision === undefined) return;
+    const stores = [...new Set([...names, "meta", "outbox"] as Name[])];
+    const transaction = this.database.transaction(
+      blobs.length ? [...stores, "blobs" as const] : stores,
+      "readwrite"
+    );
     // Every request and `done` reject when the transaction aborts; keep handlers on all of
     // them so an abort never surfaces as an unhandled rejection.
     const pending: Promise<unknown>[] = [];
@@ -187,23 +211,35 @@ export class IndexedDbStore implements Store {
     };
     transaction.done.catch(() => undefined);
     try {
+      const meta = transaction.objectStore("meta");
+      const marker = await meta.get(STORE_REVISION);
+      if (revision !== undefined && revision !== (marker?.seq ?? 0)) {
+        await transaction.done;
+        return null;
+      }
       if (change.tasks && expectedTasks) {
         const tasks = transaction.objectStore("tasks");
-        // Read and compare inside the same read/write transaction as the put and outbox changes.
         await verifyTaskRows(expectedTasks, (id) => tasks.get(id));
       }
-      blobs.forEach((blob) => {
-        track(transaction.objectStore("blobs").put(blob));
-      });
-      // Requests are created inside the try: a bad key throws synchronously, and the
-      // transaction must still be aborted so earlier puts in it are not committed.
+      const next = await nextRevision(marker, () => transaction.objectStore("outbox").getAll());
+      if (device.outbox?.put) {
+        parts.outbox = {
+          ...device.outbox,
+          put: device.outbox.put.map((row) =>
+            row.version === NEW_OUTBOX_VERSION ? { ...row, version: next } : row
+          ),
+        };
+      }
+      for (const blob of blobs) track(transaction.objectStore("blobs").put(blob));
       for (const name of names) {
         const store = transaction.objectStore(name);
         for (const id of parts[name]?.delete ?? []) track(store.delete(id));
         for (const row of parts[name]?.put ?? []) track(store.put(row as never));
       }
+      track(meta.put({ id: STORE_REVISION, seq: next }));
       await Promise.all(pending);
       await transaction.done;
+      return next;
     } catch (error) {
       try {
         transaction.abort();
@@ -219,10 +255,17 @@ export class IndexedDbStore implements Store {
   }
 
   async createSecret(row: Secret): Promise<boolean> {
-    const transaction = this.database.transaction("secrets", "readwrite");
+    const transaction = this.database.transaction(["secrets", "meta", "outbox"], "readwrite");
     transaction.done.catch(() => undefined);
-    const missing = (await transaction.store.getKey(row.id)) === undefined;
-    if (missing) await transaction.store.add(row);
+    const secrets = transaction.objectStore("secrets");
+    const missing = (await secrets.getKey(row.id)) === undefined;
+    if (missing) {
+      const meta = transaction.objectStore("meta");
+      const marker = await meta.get(STORE_REVISION);
+      const next = await nextRevision(marker, () => transaction.objectStore("outbox").getAll());
+      await secrets.add(row);
+      await meta.put({ id: STORE_REVISION, seq: next });
+    }
     await transaction.done;
     return missing;
   }

@@ -76,12 +76,14 @@ import {
   isEmpty,
   KINDS,
   type Kind,
+  type OutboxEntry,
   type ProjectMove,
   type Rows,
   SETTINGS,
   type Settings,
   type Snapshot,
   type Store,
+  stampEntries,
 } from "@web/store/types";
 import { dueDateTime, localDate, localDateTime, rescheduledLabel } from "@web/views/dates";
 import { pendingGuard, reviewStored } from "@web/workspace/recovery";
@@ -148,17 +150,20 @@ export interface Recorder {
     all: boolean,
     matches?: CompletionTarget
   ): Promise<boolean> | undefined;
-  record(
-    before: Snapshot,
-    after: Snapshot,
-    change: Change,
-    move?: ProjectMove
-  ): DeviceChange | undefined;
+  record(input: RecordChange): DeviceChange | undefined;
   download?(id: string): Promise<Blob | undefined>;
   /** Leaves out what `record` would refuse, for writes that keep the rest (a backup). */
   allowed?(before: Snapshot, change: Change): Change;
   written(device: DeviceChange | undefined): void;
 }
+
+export type RecordChange = {
+  before: Snapshot;
+  after: Snapshot;
+  change: Change;
+  move?: ProjectMove;
+  pending?: OutboxEntry[];
+};
 
 /** Rechecks a notification's target across asynchronous linked completion. */
 export type CompletionTarget = (task: Task | undefined) => boolean;
@@ -741,10 +746,10 @@ export class Workspace {
    * The ids of the projects, sections, tasks, time entries and attachments that belong to an
    * account.
    */
-  accountRecords(account: string): Change {
+  accountRecords(account: string, snapshot: Snapshot = this.state): Change {
     const members = {
-      projects: this.state.projects,
-      tasks: this.state.tasks.map((task) => ({ id: task.id, projectId: task.projectId })),
+      projects: snapshot.projects,
+      tasks: snapshot.tasks.map((task) => ({ id: task.id, projectId: task.projectId })),
     };
     const owned = <T extends { id: string }>(kind: string, rows: T[]): string[] => {
       const accounts = recordAccounts(
@@ -754,11 +759,11 @@ export class Workspace {
       return rows.filter((_, index) => accounts[index] === account).map((row) => row.id);
     };
     return {
-      projects: { delete: owned("projects", this.state.projects) },
-      sections: { delete: owned("sections", this.state.sections) },
-      tasks: { delete: owned("tasks", this.state.tasks) },
-      timeEntries: { delete: owned("timeEntries", this.state.timeEntries) },
-      attachments: { delete: owned("attachments", this.state.attachments) },
+      projects: { delete: owned("projects", snapshot.projects) },
+      sections: { delete: owned("sections", snapshot.sections) },
+      tasks: { delete: owned("tasks", snapshot.tasks) },
+      timeEntries: { delete: owned("timeEntries", snapshot.timeEntries) },
+      attachments: { delete: owned("attachments", snapshot.attachments) },
     };
   }
 
@@ -798,6 +803,14 @@ export class Workspace {
       this.set({ ...pick(before) });
       throw error;
     }
+  }
+
+  async applySync(change: Change, device: DeviceChange, revision: number): Promise<number | null> {
+    const stored = await this.store.write(change, device, undefined, undefined, revision);
+    if (stored == null) return null;
+    stampEntries(device, stored);
+    if (!isEmpty(change)) this.set(apply(this.state, change));
+    return stored;
   }
 
   /** Makes an independent list with fresh IDs under the selected account. */
@@ -1189,13 +1202,13 @@ export class Workspace {
   ): Promise<void> {
     const before = this.state;
     const after = apply(before, change);
-    const recorded = this.recorder?.record(pick(before), after, change, move);
-    const device = secrets ? { ...recorded, secrets } : recorded;
+    const input = { before: pick(before), after, change, move };
+    const recorded = this.recorder?.record(input);
     const hasFiles = !!blobs?.length;
     if (!hasFiles) this.set({ ...after, error: null });
     try {
       const expected = expectedTasks(before, change, this.recovery.tasks);
-      await this.store.write(change, device, expected, blobs);
+      const device = await this.saveEdit(recorded, input, { expected, secrets, blobs });
       if (hasFiles) this.set({ ...apply(this.state, change), error: null });
       this.clearReplacedUnreadableRows(change);
       this.recorder?.written(device);
@@ -1217,6 +1230,36 @@ export class Workspace {
         if (kind === "tasks") this.recovery.tasks.delete(row.id);
       }
     }
+  }
+
+  private async saveEdit(
+    recorded: DeviceChange | undefined,
+    input: RecordChange,
+    {
+      expected,
+      secrets,
+      blobs,
+    }: {
+      expected?: Rows<Task>;
+      secrets?: DeviceChange["secrets"];
+      blobs?: BlobRow[];
+    }
+  ): Promise<DeviceChange | undefined> {
+    if (!recorded?.outbox?.put?.length) {
+      const device = secrets ? { ...recorded, secrets } : recorded;
+      await this.store.write(input.change, device, expected, blobs);
+      return device;
+    }
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const { outbox, revision } = await this.store.readQueue();
+      const draft = this.recorder?.record({ ...input, pending: outbox });
+      const device = secrets ? { ...draft, secrets } : draft;
+      const stored = await this.store.write(input.change, device, expected, blobs, revision);
+      if (stored == null) continue;
+      stampEntries(device, stored);
+      return device;
+    }
+    throw new Error("Another tab is still saving changes. Try again shortly.");
   }
 
   private set(patch: Partial<State>): void {

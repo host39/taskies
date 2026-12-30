@@ -128,6 +128,18 @@ export type OutboxEntry = {
 /** The desktop reminder queue's device-only metadata key. Account metadata keys include `|`. */
 export const DESKTOP_SNOOZES = "device-reminder-snoozes";
 export const DAILY_SUMMARY = "device-daily-summary";
+export const STORE_REVISION = "device-store-revision";
+export const NEW_OUTBOX_VERSION = -1;
+const SYNC_CHECKPOINT = "|device-run";
+
+export function checkpointId(account: string): string {
+  return `${account}${SYNC_CHECKPOINT}`;
+}
+
+export function hideCheckpoints(device: Device): Device {
+  device.meta = device.meta.filter(({ id }) => id.slice(id.indexOf("|")) !== SYNC_CHECKPOINT);
+  return device;
+}
 
 export type StoredSnooze = Snooze & {
   /** The exact device instant when a snooze was resolved in the local time zone. */
@@ -210,23 +222,55 @@ export function blobKey(account: string, id: string): string {
   return `${account}|blobs|${id}`;
 }
 
+export type QueueSnapshot = {
+  outbox: OutboxEntry[];
+  revision: number;
+};
+
+export type SyncSnapshot = {
+  snapshot: Snapshot;
+  device: Device;
+  revision: number;
+  credentialsLocked?: string;
+};
+
+export function withoutStoreRevision(device: Device): number {
+  const index = device.meta.findIndex(({ id }) => id === STORE_REVISION);
+  if (index < 0) return 0;
+  const [row] = device.meta.splice(index, 1);
+  return row?.seq ?? 0;
+}
+
+export function stampEntries(device: DeviceChange | undefined, revision: number | undefined): void {
+  if (revision === undefined) return;
+  for (const row of device?.outbox?.put ?? []) {
+    if (row.version === NEW_OUTBOX_VERSION) row.version = revision;
+  }
+}
+
 export interface Store {
   /** Reads everything. Called once at startup. */
   load(): Promise<Snapshot>;
   /** Reads the device-only data (accounts, secrets, outbox, sync meta). */
   loadDevice(): Promise<Device>;
+  /** Reads the record payloads and their sync inputs from one committed snapshot. */
+  readSync(): Promise<SyncSnapshot>;
+  /** Reads the queued rows without opening the credential store. */
+  readQueue(): Promise<QueueSnapshot>;
   /**
    * Applies records, their device data (including the outbox), and new files in one transaction.
    * Rejects, changing nothing, if any part fails.
    * When supported, expectedTasks contains the old rows (put) and previously absent IDs (delete).
    * The same transaction rejects a task write whose saved rows no longer match those expectations.
+   * A write with an expected revision returns null if another transaction has changed the store.
    */
   write(
     change: Change,
     device?: DeviceChange,
     expectedTasks?: Rows<Task>,
-    blobs?: BlobRow[]
-  ): Promise<void>;
+    blobs?: BlobRow[],
+    expectedRevision?: number
+  ): Promise<number | null | undefined>;
   /** Stores the secret only if its ID is unused, and reports whether it was created. */
   createSecret(row: Secret): Promise<boolean>;
   /** An attachment's bytes, or `undefined` when they are not on this device. */

@@ -14,7 +14,7 @@ use tauri_plugin_http::reqwest::header::{HeaderMap, HeaderName, HeaderValue, ORI
 use tauri_plugin_http::reqwest::redirect::Policy;
 use tauri_plugin_http::reqwest::{Client, Method, Url};
 
-use crate::store::{BlobBatch, Change, KINDS, Rows, Store, StoreError};
+use crate::store::{BlobBatch, Change, KINDS, ReadScope, Rows, Store, StoreError};
 
 /// The origin of the page, the same as in the app's window.
 pub const PAGE: &str = "http://tauri.localhost";
@@ -30,6 +30,14 @@ struct Write {
     change: Change,
     expected_tasks: Option<Rows>,
     blob_batch: Option<BlobBatch>,
+    expected_revision: Option<i64>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReadDevice {
+    #[serde(default)]
+    scope: ReadScope,
 }
 
 #[derive(Deserialize)]
@@ -114,7 +122,10 @@ impl Headless {
     pub fn invoke(&self, command: &str, args: &str) -> Result<String, String> {
         match command {
             "store_load" => json(&self.store.load(&KINDS).map_err(text)?),
-            "store_load_device" => json(&self.store.device().map_err(text)?),
+            "store_load_device" => {
+                let ReadDevice { scope } = parse(args)?;
+                json(&self.store.device_snapshot(scope).map_err(text)?)
+            }
             "store_create_secret" => {
                 let NewSecret { id, secret } = parse(args)?;
                 json(&self.store.create_secret(&id, &secret).map_err(text)?)
@@ -124,11 +135,17 @@ impl Headless {
                     change,
                     expected_tasks,
                     blob_batch,
+                    expected_revision,
                 } = parse(args)?;
                 json(
                     &self
                         .store
-                        .write_with_blobs(change, expected_tasks.as_ref(), blob_batch.as_ref())
+                        .write_sync(
+                            change,
+                            expected_tasks.as_ref(),
+                            expected_revision,
+                            blob_batch.as_ref(),
+                        )
                         .map_err(text)?,
                 )
             }
