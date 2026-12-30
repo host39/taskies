@@ -114,14 +114,6 @@ impl Requests {
         action.sign_with_time(EXPIRES, time)
     }
 
-    /// `PUT` the bucket itself (tests against a scratch MinIO only).
-    #[cfg(test)]
-    pub(super) fn create_bucket(&self, time: &Timestamp) -> Url {
-        self.bucket
-            .create_bucket(&self.credentials)
-            .sign_with_time(EXPIRES, time)
-    }
-
     fn listing<'a>(&'a self, token: Option<&'a str>) -> ListObjectsV2<'a> {
         let mut action = self.bucket.list_objects_v2(Some(&self.credentials));
         action.with_max_keys(PAGE);

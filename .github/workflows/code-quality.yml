@@ -319,8 +319,11 @@ jobs:
           CHROME_BIN: google-chrome
         run: cargo test --locked -p taskies-api --lib routes::mcp::hosted_mcp_chromium -- --ignored --exact
 
-      - name: Run database tests
-        run: bash scripts/with-env.sh apps/api/.env.local cargo test --workspace -- --ignored --skip write_fixture --skip hosted_mcp_chromium
+      - name: Run PostgreSQL and S3 integration tests
+        run: >-
+          bash scripts/with-env.sh apps/api/.env.local bash packages/storage/tests/run-s3.sh
+          cargo test --workspace --locked --features taskies-storage/s3 --
+          --ignored --skip write_fixture --skip hosted_mcp_chromium
 
       - name: Check contract bindings are current
         run: |
