@@ -63,6 +63,17 @@ pub async fn setup(server: &impl Api, token: &str, memory: &Memory) -> BridgeRes
     let epoch = next["data"]["epoch"]
         .as_i64()
         .ok_or(BridgeError::Tampered)?;
+    if epoch == 1 {
+        let setup = get("api/auth/setup").await?;
+        if setup["data"]["endToEndByDefault"]
+            .as_bool()
+            .ok_or(BridgeError::Tampered)?
+        {
+            return Err(BridgeError::Refused(
+                "Save the account's recovery key in Taskies before signing in here.".into(),
+            ));
+        }
+    }
     let body = {
         let mut random = |bytes: &mut [u8]| server.fill(bytes);
         let keys = Keys::generate(&mut random);

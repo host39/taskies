@@ -80,6 +80,7 @@ import {
   type Adapter,
   chunks,
   type DataKey,
+  EncryptionSetupRequired,
   type Fetch,
   type FileInput,
   type Files,
@@ -1294,6 +1295,14 @@ export class TaskiesAdapter implements Adapter {
       state.ring,
       retired
     );
+    if (access === "end_to_end" && state.databaseRestore && !state.sharing) {
+      try {
+        await groups.acceptRestore();
+      } catch (error) {
+        groups.free();
+        throw error;
+      }
+    }
     const reader = this.readers.get(id);
     if (reader && (reader.key.kid !== key.kid || reader.access !== access)) this.closeReader(id);
     held?.free();
@@ -1597,11 +1606,11 @@ export class TaskiesAdapter implements Adapter {
     memory: Memory,
     held: DataKey | undefined
   ): Promise<{ header: VaultHeader | undefined; key: DataKey | undefined }> {
-    const [start, server, user] = [
-      await this.vault.next(input),
-      await this.vault.serverKey(input),
-      await this.sharing.me(input),
-    ];
+    const start = await this.vault.next(input);
+    if (start === 1 && (await this.vault.endToEndByDefault(input))) {
+      throw new EncryptionSetupRequired();
+    }
+    const [server, user] = await Promise.all([this.vault.serverKey(input), this.sharing.me(input)]);
     const made = createVault(user, server, Math.max(start, (memory?.epoch ?? 0) + 1));
     try {
       return { header: await this.vault.create(input, made.vault), key: made.keys };

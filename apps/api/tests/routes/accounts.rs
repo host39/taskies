@@ -12,11 +12,12 @@ use rsauth::testing::{FakeMailer, FakeOpaque, FakeVerifier, Fakes};
 use rsauth::vault::{Access, Keys, Memory, OsRandom, RecoveryKey, new_id};
 use rsauth::{Mail, Purpose, bind_to_server, code_for_server};
 use serde_json::{Value, json};
-use taskies_client::{BridgeError, sync, vault};
+use taskies_client::{BridgeError, signin, sync, vault};
 
 use crate::helpers::testing::{
-    ADMIN_MAIL, PASSWORD, PUBLIC_URL, call, get, opaque_login_start, opaque_proof, opaque_sign_up,
-    reach, recovery_app, sign_up, signin_app, vault_identity,
+    ADMIN_MAIL, PASSWORD, PUBLIC_URL, TestResponse, call, email_captcha, get, listen,
+    opaque_login_start, opaque_proof, opaque_sign_up, reach, recovery_app, sign_up, signin_app,
+    vault_identity,
 };
 
 const ADDRESS: &str = "jane@example.com";
@@ -49,6 +50,18 @@ fn token(link: &str) -> String {
     fragment.to_owned()
 }
 
+async fn start_mail(app: &Router, route: &str, email: &str) -> TestResponse {
+    let answer = email_captcha(app).await;
+    call(
+        app,
+        "POST",
+        route,
+        None,
+        Some(json!({ "email": email, "captcha": answer })),
+    )
+    .await
+}
+
 #[tokio::test]
 async fn setup_reports_every_method() {
     let (app, _) = signin_app().await;
@@ -61,33 +74,74 @@ async fn setup_reports_every_method() {
     assert!(data["oidc"]["issuer"].is_string());
     assert_eq!(data["registration"], "pending");
     assert_eq!(data["passwordRecovery"], true);
+    assert_eq!(data["emailCaptcha"], true);
 }
 
 #[tokio::test]
 async fn email_code_signs_in() {
     let (app, fakes) = signin_app().await;
-    let body = json!({ "email": ADDRESS });
-    let response = call(&app, "POST", "/api/auth/email/start", None, Some(body)).await;
+    let start = "/api/auth/email/start";
+    let missing = call(&app, "POST", start, None, Some(json!({ "email": ADDRESS }))).await;
+    assert_eq!(missing.status, StatusCode::BAD_REQUEST);
+    assert_eq!(missing.body["code"], "INVALID_CAPTCHA");
+    let answer = email_captcha(&app).await;
+    let body = json!({ "email": ADDRESS, "captcha": answer });
+    let response = call(&app, "POST", start, None, Some(body.clone())).await;
     assert_eq!(response.status, StatusCode::ACCEPTED, "{}", response.body);
     assert!(response.body["data"]["expiresInSecs"].is_u64());
+    let request = response.body["data"]["request"]
+        .as_str()
+        .expect("request handle");
+    let replay = call(&app, "POST", start, None, Some(body)).await;
+    assert_eq!(replay.status, StatusCode::BAD_REQUEST);
+    assert_eq!(replay.body["code"], "INVALID_CAPTCHA");
 
     let sent = mail(&fakes, ADDRESS, Purpose::SignIn).await;
     assert!(sent.subject().contains("Taskies"));
     let link = sent.link().expect("link");
     assert!(link.starts_with("http://localhost:4000/auth/email#token="));
-    let body = json!({ "email": ADDRESS, "code": code(&sent) });
+    let body = json!({ "email": ADDRESS, "code": code(&sent), "request": request });
     let response = call(&app, "POST", "/api/auth/email/verify", None, Some(body)).await;
     assert_eq!(response.status, StatusCode::OK, "{}", response.body);
     let token = response.body["data"]["token"].as_str().expect("token");
+    let known = call(&app, "POST", "/api/auth/email/device", Some(token), None).await;
+    assert_eq!(known.status, StatusCode::OK);
+    assert!(known.body["data"]["device"].is_string());
     let sync = call(&app, "GET", "/api/v1/sync/status", Some(token), None).await;
     assert_eq!(sync.status, StatusCode::OK, "{}", sync.body);
 }
 
 #[tokio::test]
+async fn rust_client_sends_the_browser_proof_and_receives_a_device_allowance() {
+    let (app, fakes) = signin_app().await;
+    let server = reach(listen(&app).await);
+    let proof = email_captcha(&app).await;
+    let request = signin::request_email(&server, ADDRESS, None, Some(&proof), "Taskies Rust test")
+        .await
+        .expect("send with CAPTCHA");
+    let sent = mail(&fakes, ADDRESS, Purpose::SignIn).await;
+    let session = signin::email(
+        &server,
+        ADDRESS,
+        sent.code(),
+        &request,
+        "Taskies Rust test",
+        None,
+    )
+    .await
+    .expect("sign in with request and full code");
+    assert_eq!(session.email.as_deref(), Some(ADDRESS));
+    let device = signin::known_email_device(&server, &session)
+        .await
+        .expect("known device");
+    assert!(!device.device.is_empty());
+}
+
+#[tokio::test]
 async fn email_link_signs_in_once() {
     let (app, fakes) = signin_app().await;
-    let body = json!({ "email": ADDRESS });
-    call(&app, "POST", "/api/auth/email/start", None, Some(body)).await;
+    let response = start_mail(&app, "/api/auth/email/start", ADDRESS).await;
+    assert_eq!(response.status, StatusCode::ACCEPTED);
     let sent = mail(&fakes, ADDRESS, Purpose::SignIn).await;
     let body = json!({ "token": FakeMailer::token(&sent).expect("token") });
     let first = call(
@@ -231,8 +285,7 @@ async fn mails_a_recovery_link_to_the_web_page() {
     let session = opaque_sign_up(&app, "root", PASSWORD).await;
     confirm_recovery_address(&app, &fakes, &session).await;
 
-    let body = json!({ "email": ADDRESS });
-    let response = call(&app, "POST", "/api/auth/password/forgot", None, Some(body)).await;
+    let response = start_mail(&app, "/api/auth/password/forgot", ADDRESS).await;
     assert_eq!(response.status, StatusCode::ACCEPTED, "{}", response.body);
     let sent = mail(&fakes, ADDRESS, Purpose::Recover).await;
     let link = sent.link().expect("link");
@@ -336,24 +389,22 @@ async fn seed_recovery_record(app: &Router, session: &str, keys: &Keys) -> Value
 
 async fn redeem_recovery(app: &Router, fakes: &Fakes, session: &str, end_to_end: bool) -> Value {
     let forgot = "/api/auth/password/forgot";
-    let unknown = call(
-        app,
-        "POST",
-        forgot,
-        None,
-        Some(json!({ "email": "unknown@example.com" })),
-    )
-    .await;
-    let accepted = call(app, "POST", forgot, None, Some(json!({ "email": ADDRESS }))).await;
+    let unknown = start_mail(app, forgot, "unknown@example.com").await;
+    let accepted = start_mail(app, forgot, ADDRESS).await;
     assert_eq!(unknown.status, StatusCode::ACCEPTED);
     assert_eq!(accepted.status, unknown.status);
-    assert_eq!(accepted.body["data"], unknown.body["data"]);
+    assert_eq!(
+        accepted.body["data"]["expiresInSecs"],
+        unknown.body["data"]["expiresInSecs"]
+    );
+    assert!(unknown.body["data"]["request"].is_string());
+    assert!(accepted.body["data"]["request"].is_string());
     let sent = mail(fakes, ADDRESS, Purpose::Recover).await;
     // Same-server code in the managed case, the mailed link in the device-only case.
     let credential = if end_to_end {
         json!({ "token": token(sent.link().expect("recovery link")) })
     } else {
-        json!({ "email": ADDRESS, "code": code(&sent) })
+        json!({ "email": ADDRESS, "code": code(&sent), "request": accepted.body["data"]["request"] })
     };
     let reset = "/api/auth/password/reset";
     let redeemed = call(app, "POST", reset, None, Some(credential.clone())).await;

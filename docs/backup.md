@@ -225,7 +225,7 @@ After restoring a full PostgreSQL database, keep all Taskies instances and jobs 
 server after-restore
 ```
 
-In the container image, pass `after-restore` in the same position as [`migrate`](./deployment-container.md). Wait for the command to succeed before you restart Taskies. RSAuth ends restored sessions, access tokens, enrollment links, and unfinished sign-ins in one transaction. It also renews the sharing history so devices read their groups again after sign-in. Review restored accounts, credentials, and permissions before reopening the service.
+In the container image, pass `after-restore` in the same position as [`migrate`](./deployment-container.md). Wait for the command to succeed before you restart Taskies. RSAuth ends restored sessions, access tokens, enrollment links, and unfinished sign-ins in one transaction. It also renews the sharing history so devices read their groups again after sign-in. Review restored accounts and permissions before reopening the service. Recreate any personal access tokens and other lasting program credentials that the restore ended.
 
 ## API
 

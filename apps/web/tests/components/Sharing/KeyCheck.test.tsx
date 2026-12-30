@@ -48,12 +48,15 @@ describe("personal sharing notices", () => {
   } as Account;
   const client = new Sharing("https://tasks.example.com", "token");
   const code = "00000 11111 22222 33333 44444 55555";
-  const render = (change: KeyNotice["change"], held = false) =>
+  const render = (change: KeyNotice["change"], held = false, additional?: KeyNotice["change"]) =>
     renderToString(
       <UiContext.Provider value={{} as Ui}>
         <KeyNotices
           account={account}
-          notices={[{ account: "owner", code, change, held }]}
+          notices={[
+            { account: "owner", code, change, held },
+            ...(additional ? [{ account: "owner", code, change: additional, held }] : []),
+          ]}
           invitations={[]}
           client={client}
         />
@@ -74,5 +77,14 @@ describe("personal sharing notices", () => {
     expect(confirmed).toContain("earlier key confirmed");
     expect(confirmed).toContain("Dismiss");
     expect(render("server_can_open")).toContain("server can now read");
+  });
+
+  test("shows the access warning alongside a held key with a separate dismissal", () => {
+    const html = render("not_confirmed", true, "server_can_open");
+    expect(html).toContain("did not confirm");
+    expect(html).toContain("server can now read");
+    expect(html).toContain("Sharing is paused");
+    expect(html).toContain("Dismiss Access Notice");
+    expect(html.match(/Compare Code/g)).toHaveLength(1);
   });
 });

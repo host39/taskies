@@ -1,5 +1,6 @@
 // Opt in via tests/support/recovery-server.sh only. No developer account, mail, or API is used.
 import { setTimeout as pause } from "node:timers/promises";
+import { emailCaptchaResponseSchema } from "@rsauth/contracts";
 import { afterAll, beforeAll, describe, expect, rstest, test } from "@rstest/core";
 import { loadTestCrypto, loadTestDomain } from "@test/domain";
 import { totp } from "@test/recovery-authenticator";
@@ -30,6 +31,7 @@ import {
 import { Sync } from "@web/sync/engine";
 import { TaskiesAdapter } from "@web/sync/taskies";
 import { Workspace } from "@web/workspace/workspace";
+import { pbkdf2, solveChallenge } from "altcha/lib";
 
 const setupToken = process.env.TASKIES_RECOVERY_SETUP;
 const inbox = "http://127.0.0.1:5593/api/v1";
@@ -105,32 +107,48 @@ async function device(session: string) {
 
 async function requestRecovery(email: string, method: string) {
   const ask = async (address: string) => {
-    let response: Response | undefined;
-    await forgotPassword(origin, address, async (url, init) => {
-      const headers = new Headers(init?.headers);
-      // The fixture proxy closes this connection. Avoid reusing a socket whose FIN is in flight.
-      headers.set("connection", "close");
-      const reply = await fetch(url, { ...init, headers });
-      response = reply.clone();
-      return reply;
-    });
-    expect(response?.status).toBe(202);
-    return response?.text();
+    let status: number | undefined;
+    const result = await forgotPassword(
+      origin,
+      { email: address, captcha: await captchaAnswer() },
+      async (url, init) => {
+        const headers = new Headers(init?.headers);
+        // The fixture proxy closes this connection. Avoid reusing a socket whose FIN is in flight.
+        headers.set("connection", "close");
+        const reply = await fetch(url, { ...init, headers });
+        status = reply.status;
+        return reply;
+      }
+    );
+    expect(status).toBe(202);
+    return result;
   };
   const unknown = await ask(`unknown${method}@example.test`);
-  expect((await ask(email)) === unknown).toBe(true);
-  let current = await mail(email, "recover");
+  let outcome = await ask(email);
+  expect(outcome.expiresInSecs).toBe(unknown.expiresInSecs);
+  expect(outcome.request === unknown.request).toBe(false);
+  const current = await mail(email, "recover");
   if (method === "code") {
-    const previous = current;
-    expect((await ask(email)) === unknown).toBe(true);
-    current = await mail(email, "recover", previous.id);
-    await refused(resetPassword(origin, { email, code: previous.code }), "INVALID_CODE");
+    // Resending keeps the previous mail valid. The newest handle can redeem either code.
+    outcome = await ask(email);
+    expect(outcome.expiresInSecs).toBe(unknown.expiresInSecs);
+    await mail(email, "recover", current.id);
   }
   if (!current.link) throw new Error("No recovery URL in the message");
   const url = new URL(current.link);
   const token = new URLSearchParams(url.hash.slice(1)).get("token");
   if (!token) throw new Error("Missing link proof");
-  return { code: current.code, url, token };
+  return { code: current.code, url, token, request: outcome.request };
+}
+
+async function captchaAnswer() {
+  const response = await fetch(`${origin}/api/auth/email/captcha`);
+  if (!response.ok) throw new Error("The CAPTCHA fixture could not obtain a challenge");
+  const challenge = emailCaptchaResponseSchema.parse(await response.json());
+  const { deriveKey } = pbkdf2;
+  const solution = await solveChallenge({ challenge, deriveKey });
+  if (!solution) throw new Error("The CAPTCHA fixture did not complete verification");
+  return Buffer.from(JSON.stringify({ challenge, solution })).toString("base64");
 }
 
 async function account(method: string) {
@@ -205,9 +223,9 @@ describe("Real password recovery", () => {
       wipe(registered);
       first.sync.stop();
 
-      const { code, token, url } = await requestRecovery(email, method);
+      const { code, token, url, request } = await requestRecovery(email, method);
       if (method === "code") {
-        const { enrollment } = await resetPassword(origin, { email, code });
+        const { enrollment } = await resetPassword(origin, { email, code, request });
         await refused(signedInUser(origin, session), 401);
         await refused(
           enroll(origin, enrollment, next, async () => {
@@ -222,7 +240,7 @@ describe("Real password recovery", () => {
         await completeLink(url, next, web.resets);
       }
       await refused(resetPassword(origin, { token }), "INVALID_CODE");
-      await refused(resetPassword(origin, { email, code }), "INVALID_CODE");
+      await refused(resetPassword(origin, { email, code, request }), "INVALID_CODE");
       await refused(signedInUser(origin, session), 401);
       await refused(signIn(origin, { username, password }), "INVALID_CREDENTIALS");
       const fresh = await signIn(origin, { username, password: next });
@@ -304,8 +322,8 @@ describe("Real password recovery", () => {
     await finishTotp(origin, session, totp(secret, slot - 1));
     const codes = await newCodes(origin, session, { code: totp(secret, slot) });
     expect(codes.length).toBeGreaterThan(1);
-    const { code } = await requestRecovery(email, "factor");
-    const { enrollment } = await resetPassword(origin, { email, code });
+    const { code, request } = await requestRecovery(email, "factor");
+    const { enrollment } = await resetPassword(origin, { email, code, request });
     await enroll(origin, enrollment, next);
     await refused(signedInUser(origin, session), 401);
     const first = await verifyCode(origin, await challenge(username, next), codes[0]);
@@ -319,10 +337,10 @@ describe("Real password recovery", () => {
   test("expired mail leaves the original session intact", async () => {
     const { email, registered, session } = await account("expiry");
     wipe(registered);
-    const { code, token } = await requestRecovery(email, "expiry");
+    const { code, token, request } = await requestRecovery(email, "expiry");
     // Wait for the public one-minute mail lifetime. No database edits or mock clock.
     await pause(62_000);
-    await refused(resetPassword(origin, { email, code }), "INVALID_CODE");
+    await refused(resetPassword(origin, { email, code, request }), "INVALID_CODE");
     await refused(resetPassword(origin, { token }), "INVALID_CODE");
     expect((await signedInUser(origin, session)).email).toBe(email);
   }, 90_000);
@@ -335,11 +353,15 @@ describe("Real password recovery", () => {
     // The fixture sets an email-start budget of 30, separate from the public route limit.
     for (let attempt = 0; attempt < 31; attempt++) {
       try {
-        await forgotPassword(origin, email, async (url, init) => {
-          const response = await fetch(url, init);
-          if (response.status === 429) retryAfter = Number(response.headers.get("retry-after"));
-          return response;
-        });
+        await forgotPassword(
+          origin,
+          { email, captcha: await captchaAnswer() },
+          async (url, init) => {
+            const response = await fetch(url, init);
+            if (response.status === 429) retryAfter = Number(response.headers.get("retry-after"));
+            return response;
+          }
+        );
       } catch (error) {
         expect(accepted && Number.isInteger(retryAfter) && retryAfter > 0).toBe(true);
         expect(

@@ -7,7 +7,7 @@ use std::task::{Context, Poll, Waker};
 
 use http::Method;
 use serde_json::{Value, json};
-use taskies_client::{Answer, Api, BridgeError, BridgeResult, Profile};
+use taskies_client::{Answer, Api, BridgeError, BridgeResult, Memory, Profile};
 use taskies_copilot::session::{AGENT, advice};
 use taskies_copilot::{Device, Session};
 use taskies_tools::rpc::Call;
@@ -76,19 +76,34 @@ impl Api for Server<'_> {
             .expect("unexpected request");
         assert_eq!(agent, AGENT);
         assert_eq!(path, expected);
-        if path == "api/auth/vault" {
-            assert_eq!(method, Method::GET);
-            assert_eq!(token, Some("session-token"));
-            assert!(body.is_none());
+        match path {
+            "api/auth/vault" => {
+                assert_eq!(method, Method::GET);
+                assert_eq!(token, Some("session-token"));
+                assert!(body.is_none());
+            }
+            "api/auth/setup" => {
+                assert_eq!(method, Method::GET);
+                assert_eq!(token, None);
+                assert!(body.is_none());
+            }
+            "api/auth/email/device" => {
+                assert_eq!(method, Method::POST);
+                assert_eq!(token, Some("session-token"));
+                assert!(body.is_none());
+            }
+            _ => {
+                assert_eq!(method, Method::POST);
+                assert_eq!(token, None);
+                assert_eq!(body, Some(&input));
+            }
+        };
+        let body = if reply.get("code").is_some() {
+            reply
         } else {
-            assert_eq!(method, Method::POST);
-            assert_eq!(token, None);
-            assert_eq!(body, Some(&input));
-        }
-        Ok(Answer {
-            status,
-            body: json!({"data":reply}),
-        })
+            json!({"data":reply})
+        };
+        Ok(Answer { status, body })
     }
 
     fn agent(&self) -> &str {
@@ -114,7 +129,7 @@ fn run(settings: &Settings, origin: &str, replies: Vec<Exchange<'_>>) -> BridgeE
         id: Value::Null,
         name: "search_tasks".into(),
         // Even a chat that supplies every field must not influence the plugin's sign-in.
-        arguments: json!({"email-code":"SEND", "second-factor":"999999", "password":"ignored"}),
+        arguments: json!({"email-code":"SEND", "second-factor":"999999", "password":"ignored", "captcha-response":"ignored"}),
         resource: None,
     };
     let mut session = Session::default();
@@ -131,13 +146,38 @@ fn run(settings: &Settings, origin: &str, replies: Vec<Exchange<'_>>) -> BridgeE
     error
 }
 
-fn verify(status: u16, body: Value) -> Exchange<'static> {
+fn verify_request(request: &str, status: u16, body: Value) -> Exchange<'static> {
     (
         "api/auth/email/verify",
-        json!({"email":EMAIL,"code":"ABCDEFGH"}),
+        json!({"email":EMAIL,"code":"ABCDEFGH","request":request}),
         status,
         body,
     )
+}
+
+fn verify(status: u16, body: Value) -> Exchange<'static> {
+    verify_request("first-request", status, body)
+}
+
+fn mail(settings: &Settings, request: &str, device: Option<&str>) -> BridgeError {
+    settings.enter("email-code", "SEND");
+    let setup = (
+        "api/auth/setup",
+        Value::Null,
+        200,
+        json!({"emailCaptcha":false}),
+    );
+    let mut body = json!({"email":EMAIL});
+    if let Some(device) = device {
+        body["device"] = json!(device);
+    }
+    let start = (
+        "api/auth/email/start",
+        body,
+        202,
+        json!({"expiresInSecs":300,"request":request}),
+    );
+    run(settings, ORIGIN, vec![setup, start])
 }
 
 fn challenge(factor: &str) -> Value {
@@ -152,14 +192,7 @@ fn only_private_settings_can_request_a_mail_or_start_sign_in() {
         run(&settings, ORIGIN, vec![]),
         BridgeError::SignedOut
     ));
-    settings.enter("email-code", "SEND");
-    let start = (
-        "api/auth/email/start",
-        json!({"email":EMAIL}),
-        202,
-        json!({"expiresInSecs":300}),
-    );
-    let error = run(&settings, ORIGIN, vec![start]);
+    let error = mail(&settings, "first-request", None);
     assert!(advice(&error).contains("never in the chat"));
     assert!(matches!(
         run(&settings, ORIGIN, vec![]),
@@ -168,9 +201,57 @@ fn only_private_settings_can_request_a_mail_or_start_sign_in() {
 }
 
 #[test]
+fn captcha_required_points_to_browser_verification_before_requesting_mail() {
+    let settings = Settings::default();
+    settings.enter("username", EMAIL);
+    settings.enter("email-code", "SEND");
+    let setup = (
+        "api/auth/setup",
+        Value::Null,
+        200,
+        json!({"emailCaptcha":true}),
+    );
+    let error = run(&settings, ORIGIN, vec![setup]);
+    let BridgeError::Usage(message) = error else {
+        panic!("{error:?}");
+    };
+    assert!(message.contains(&format!("{ORIGIN}/auth/captcha")));
+}
+
+#[test]
+fn a_private_browser_proof_is_forwarded_and_consumed_when_sending_mail() {
+    let settings = Settings::default();
+    settings.enter("username", EMAIL);
+    settings.enter("captcha-response", "from-browser");
+    assert!(matches!(
+        run(&settings, ORIGIN, vec![]),
+        BridgeError::SignedOut
+    ));
+    settings.enter("email-code", "SEND");
+    let setup = (
+        "api/auth/setup",
+        Value::Null,
+        200,
+        json!({"emailCaptcha":true}),
+    );
+    let start = (
+        "api/auth/email/start",
+        json!({"email":EMAIL,"captcha":"from-browser"}),
+        202,
+        json!({"expiresInSecs":300,"request":"first-request"}),
+    );
+    assert!(matches!(
+        run(&settings, ORIGIN, vec![setup, start]),
+        BridgeError::Usage(_)
+    ));
+    assert!(settings.get("captcha-response").is_none());
+}
+
+#[test]
 fn a_code_for_another_server_or_without_its_tag_never_leaves_the_device() {
     let settings = Settings::default();
     settings.enter("username", EMAIL);
+    mail(&settings, "first-request", None);
     for (origin, code) in [("https://other.example", CODE), (ORIGIN, "ABCD-EFGH")] {
         settings.enter("email-code", code);
         assert!(matches!(
@@ -189,6 +270,7 @@ fn email_with_or_without_a_second_step_opens_a_private_session() {
     ] {
         let settings = Settings::default();
         settings.enter("username", EMAIL);
+        mail(&settings, "first-request", None);
         settings.enter("email-code", CODE);
         let signed = json!({"token":"session-token","user":{"id":"account"}});
         let mut replies = if let Some((factor, code)) = second {
@@ -228,6 +310,7 @@ fn email_with_or_without_a_second_step_opens_a_private_session() {
 fn a_missing_unsupported_or_rejected_second_factor_cannot_open_a_session() {
     let settings = Settings::default();
     settings.enter("username", EMAIL);
+    mail(&settings, "first-request", None);
     settings.enter("email-code", CODE);
     let error = run(&settings, ORIGIN, vec![verify(202, challenge("totp"))]);
     assert!(matches!(error, BridgeError::SecondStep));
@@ -259,4 +342,49 @@ fn a_missing_unsupported_or_rejected_second_factor_cannot_open_a_session() {
     assert!(matches!(error, BridgeError::Usage(_)));
     assert!(!advice(&error).contains("123456"));
     assert!(settings.get("session").is_none());
+}
+
+#[test]
+fn keeps_the_previous_request_and_remembers_the_verified_email_device() {
+    let settings = Settings::default();
+    settings.enter("username", EMAIL);
+    mail(&settings, "first-request", None);
+    mail(&settings, "latest-request", None);
+    settings.enter("email-code", CODE);
+    assert!(matches!(
+        run(
+            &settings,
+            ORIGIN,
+            vec![verify_request(
+                "latest-request",
+                401,
+                json!({"code":"INVALID_CODE"})
+            )]
+        ),
+        BridgeError::Usage(_)
+    ));
+    settings.enter("email-code", &format!("PREVIOUS {CODE}"));
+    let signed = json!({"token":"session-token","user":{"id":"account","email":EMAIL}});
+    let vault =
+        json!({"scheme":"rsauth/v1","kid":"id","epoch":1,"verifier":"v","seal":"s","slots":[]});
+    let known = json!({"device":"known-device","expiresAt":"2035-01-01T00:00:00Z"});
+    let exchanges = vec![
+        verify(200, signed),
+        ("api/auth/vault", Value::Null, 200, vault),
+        ("api/auth/email/device", Value::Null, 200, known),
+        ("api/auth/vault", Value::Null, 503, Value::Null),
+    ];
+    assert!(matches!(
+        run(&settings, ORIGIN, exchanges),
+        BridgeError::Server { status: 503, .. }
+    ));
+    let error = mail(&settings, "fresh-request", Some("known-device"));
+    assert!(matches!(error, BridgeError::Usage(_)));
+
+    let mail_key = format!("mail.{}", Memory::place(ORIGIN, EMAIL));
+    let mut stored: Value = serde_json::from_str(&settings.get(&mail_key).unwrap()).unwrap();
+    stored["device"]["expiresAt"] = json!("1970-01-01T00:00:00Z");
+    settings.enter(&mail_key, &stored.to_string());
+    let error = mail(&settings, "after-expiry", None);
+    assert!(matches!(error, BridgeError::Usage(_)));
 }

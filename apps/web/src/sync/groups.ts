@@ -4,6 +4,7 @@ import {
   sharingChangedBodySchema,
   sharingChangedSchema,
   sharingGroupBodySchema,
+  sharingGroupSchema,
   sharingPageBodySchema,
   sharingPersonListBodySchema,
   sharingResponseSchema,
@@ -14,6 +15,7 @@ import { apiRoutes, type CleanListKeysRequest } from "@taskies/contracts";
 import type { Project } from "@taskies/wasm";
 import {
   type Access,
+  combineGroupPages,
   type Familiarity,
   isShared,
   isVaultError,
@@ -23,6 +25,7 @@ import {
   type ListOperation,
   type ListProblem,
   listGroup,
+  loadCrypto,
   openPart,
   type PublicKey,
   type Replacement,
@@ -65,10 +68,33 @@ export class SharingRoutes extends AuthRoutes {
   }
 
   async readGroup(input: VaultInput, id: string, from: number) {
-    const response = await this.send(input, `${this.path(id)}?from=${from}`, "GET");
-    return response.status === 404
-      ? undefined
-      : (await parsed(response, sharingGroupBodySchema)).data;
+    type Group = z.infer<typeof sharingGroupBodySchema>["data"];
+    const pages: Group[] = [];
+    let position = { from, past: 0 };
+    let query = `from=${from}`;
+    for (;;) {
+      const response = await this.send(input, `${this.path(id)}?${query}`, "GET");
+      if (response.status === 404) return;
+      const { data: page } = await parsed(response, sharingGroupBodySchema);
+      const { rest } = page;
+      if (
+        page.id !== id ||
+        (rest &&
+          (rest.from < position.from ||
+            rest.past < position.past ||
+            (rest.from === position.from && rest.past === position.past)))
+      ) {
+        throw new GroupError(FORGED);
+      }
+      if (!rest && pages.length === 0) return page;
+      pages.push(page);
+      if (!rest) {
+        await loadCrypto();
+        return sharingGroupSchema.parse(combineGroupPages(pages));
+      }
+      position = rest;
+      query = `from=${rest.from}&past=${rest.past}`;
+    }
   }
 
   async people(input: VaultInput, accounts: string[]) {
@@ -255,6 +281,13 @@ export class Groups {
 
   read(): Promise<void> {
     return this.current(() => this.readNow());
+  }
+
+  acceptRestore(): Promise<void> {
+    return this.current(async () => {
+      this.lists.acceptRestore();
+      await this.keepDecision();
+    });
   }
 
   private async readNow(): Promise<void> {
@@ -583,9 +616,18 @@ export class Groups {
   dismissNotice(notice: KeyNotice): Promise<void> {
     return this.current(async () => {
       await this.readNow();
-      const current = this.lists.keyNotices().find((item) => item.account === notice.account);
-      if (!current || current.code !== notice.code || current.change !== notice.change) return;
-      if (current.held) throw new GroupError("Compare the new code first.", notice.account);
+      const current = this.lists
+        .keyNotices()
+        .find(
+          (item) =>
+            item.account === notice.account &&
+            item.code === notice.code &&
+            item.change === notice.change
+        );
+      if (!current) return;
+      if (current.held && current.change !== "server_can_open") {
+        throw new GroupError("Compare the new code first.", notice.account);
+      }
       this.lists.dismissNotice(notice.account);
       await this.keepDecision();
     });

@@ -33,6 +33,8 @@ The test uses a disposable PostgreSQL container and generated credentials, check
 
 ## Run
 
+This pre-release changes the RSAuth database baseline. Use a fresh PostgreSQL database for this build. Keep the existing instance and its backups until you have verified the new deployment.
+
 Create the PostgreSQL database first. Store the [API environment](./env.md) outside the repository, for example in a protected `/etc/taskies/api.env` file. Set `ENVIRONMENT=production` and `HOST=0.0.0.0` inside the container, set up sign-in (below) and supply `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER` and `DB_PASSWORD`. Use a hostname reachable from the container. PostgreSQL TLS verification defaults to on in production. For a private CA, mount its certificate read-only and set `DB_SSL_ROOT_CERT` to the path inside the container.
 
 Release archives include a production `env.sample` with registration off and generation commands for required secrets. The source checkout has the same template at [`apps/api/.env.production.sample`](../apps/api/.env.production.sample). The separate local development sample uses public credentials and is restricted to a loopback listener and a loopback sign-in URL.
@@ -45,10 +47,10 @@ For sign-in set `AUTH_PUBLIC_URL` to the address the apps reach the API at (`htt
 - **Forward auth:** a portal such as Authelia at the reverse proxy can sign people in to the web app without a second login. The API must then be reachable only through that proxy. Caddy example and rules in [env.md](./env.md#forward-auth).
 - **Email:** set `AUTH_EMAIL_LINK_URL=https://<web app>/auth/email` (the web app's page, not the API), `AUTH_EMAIL_SECRET` (`openssl rand -base64 32`, from your secret store, the same on every instance), `AUTH_PRODUCT_NAME=Taskies`, `AUTH_EMAIL_NEW_ACCOUNTS`, and the mail server: `AUTH_SMTP_URL` (`smtps://` or `smtp://...?tls=required`, from your secret store) and `AUTH_SMTP_FROM`. The API needs outbound SMTP. See [env.md](./env.md#email).
 - **Recovery and signup requests:** set `AUTH_PASSWORD_RECOVERY_URL=https://<web app>/auth/recover` for "Forgot password" (needs `password` and `email`), and `AUTH_SIGNUP_LINK_URL=https://<web app>/auth/signup` so accounts that wait for approval can ask the administrators by mail. See [env.md](./env.md#signup-approval).
-- Serve the web app with `index.html` for `/auth/callback` and `/auth/email` like for its other routes.
+- Serve the web app with `index.html` for `/auth/callback`, `/auth/email`, and `/auth/captcha` like for its other routes.
 - **TLS:** the API's own connections (Postgres, S3, SMTP) prefer the hybrid post-quantum key exchange X25519MLKEM768. Inbound HTTPS is the reverse proxy's job: let it offer X25519MLKEM768 too (Caddy 2.10 or later, nginx with OpenSSL 3.5 or later), and run Postgres on OpenSSL 3.5 or later to agree on it. See [privacy.md](./privacy.md#transport-security).
 
-For a reverse proxy running on the host, publish the HTTP port on loopback.
+For a reverse proxy running on the host, publish the HTTP port on loopback. Allow request bodies up to 15 MiB on `/api/auth/vault/rotate` and 12 MiB on `/api/auth/sharing/changes` so clients can rotate keys for large accounts.
 
 ```bash
 docker run -d --name taskies-api --read-only \

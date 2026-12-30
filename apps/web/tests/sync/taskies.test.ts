@@ -71,6 +71,7 @@ type Call = { url: string; init: RequestInit; body: { cursor?: number; push?: un
 /** The key vault routes of a fake server: the header it holds, and what creating one answers. */
 type FakeVault = {
   header?: VaultHeader;
+  endToEndByDefault?: boolean;
   sharing?: FakeSharing;
   retired?: RetiredKey[];
   create?: (body: NewVault) => Response;
@@ -92,7 +93,7 @@ function keyRoutes(vault: FakeVault, url: string, init: RequestInit): Response {
       .filter(({ epoch }) => epoch > after)
       .slice(0, vaultRetiredPageSize)
       .map((key) => ({ ...key, retiredAt: new Date(0).toISOString() }));
-    return json({ items, total: items.length });
+    return json({ items });
   }
   if (url.endsWith("/next")) return json({ data: { epoch: 1 } });
   if (url.endsWith("/server")) return json({ data: { publicKey: serverPublicKey() } });
@@ -113,6 +114,9 @@ function keyRoutes(vault: FakeVault, url: string, init: RequestInit): Response {
 
 function authAnswer(vault: FakeVault, url: URL, init: RequestInit): Response {
   if (url.pathname.startsWith("/api/auth/vault")) return keyRoutes(vault, url.href, init);
+  if (url.pathname === "/api/auth/setup") {
+    return json({ data: { endToEndByDefault: vault.endToEndByDefault ?? false } });
+  }
   if (url.pathname === "/api/auth/me") return json({ data: { id: USER } });
   if (!vault.sharing) return denied();
   if (url.pathname !== apiRoutes.cleanListKeys && !url.pathname.startsWith("/api/auth/sharing"))
@@ -662,6 +666,21 @@ describe("Taskies adapter with a key vault", () => {
     expect(output.locked).toBeUndefined();
     expect(output.key?.kid).toBe(made?.kid);
     expect(JSON.stringify(raw)).not.toContain("Secret");
+  });
+
+  test("pauses before creating a vault when the server requires encryption setup", async () => {
+    const { raw, adapter } = withVault({
+      endToEndByDefault: true,
+      create: () => {
+        throw new Error("An unconfirmed vault must not be sent.");
+      },
+    });
+    await expect(
+      adapter.run({ ...input([]), account: plain(), key: undefined })
+    ).rejects.toMatchObject({
+      status: "locked",
+    });
+    expect(raw).toHaveLength(0);
   });
 
   test("without the key, a vault the server cannot open locks the device", async () => {

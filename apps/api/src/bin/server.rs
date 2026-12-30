@@ -95,10 +95,12 @@ async fn serve(context: ApiContext) -> Result<(), BoxError> {
     );
 
     context.purge_hourly();
+    context.renew_groups_on_schedule();
     context.clean_hourly();
     context.back_up_on_schedule();
     serve_app(listener, context.app.clone(), Limits::default(), shutdown()).await?;
 
+    context.auth.drain(Duration::from_secs(10)).await;
     context.db.close().await;
     tracing::info!("api.server.stopped");
     Ok(())

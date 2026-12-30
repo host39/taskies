@@ -1,4 +1,5 @@
 import type { Account } from "@taskies/wasm";
+import { FactorTokens } from "@web/components/Accounts/FactorTokens";
 import { describe, Failure } from "@web/components/Accounts/Field";
 import { AuthenticatorLink } from "@web/components/Accounts/QrCode";
 import { CodeForm, grouped } from "@web/components/Accounts/SecondStep";
@@ -13,6 +14,7 @@ import {
   PrefSwitch,
 } from "@web/components/Settings/Pref";
 import {
+  type AccessTokenChoice,
   type Ask,
   AuthError,
   addKey,
@@ -63,7 +65,12 @@ import {
  * What the server says about the account: its factors, its keys (`null`: none offered), and
  * whether a key can also sign in on its own (`passkey` in the server's methods).
  */
-export type Loaded = { status: MfaStatus; keys: Passkey[] | null; passkeys?: boolean };
+export type Loaded = {
+  status: MfaStatus;
+  keys: Passkey[] | null;
+  passkeys?: boolean;
+  accessTokenChoice?: boolean;
+};
 
 type Mode =
   | { kind: "app"; setup: TotpSetup }
@@ -95,6 +102,9 @@ function explain(error: unknown): string {
   if (failed(error, "LAST_FACTOR")) {
     return "Your role requires two-step sign-in, so the last way to confirm cannot be removed.";
   }
+  if (failed(error, "LAST_SIGN_IN")) {
+    return "Set up another way to sign in before removing this passkey.";
+  }
   return describe(error);
 }
 
@@ -125,6 +135,7 @@ export function TwoStep({
   const token = sync?.secret(account.id);
   const [loaded, setLoaded] = useState<Loaded | null>(initial ?? null);
   const [mode, setMode] = useState<Mode | null>(null);
+  const [selection, setSelection] = useState<{ mode: Mode; choice: AccessTokenChoice }>();
   const [asking, setAsking] = useState<Asking | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -137,9 +148,18 @@ export function TwoStep({
     const [status, list, setup] = await Promise.all([
       mfaStatus(url, token),
       listKeys(url, token),
-      setupStatus(url).catch(() => null),
+      setupStatus(url),
     ]);
-    setLoaded(status ? { status, keys: list, passkeys: offersPasskeys(setup) } : null);
+    setLoaded(
+      status
+        ? {
+            status,
+            keys: list,
+            passkeys: offersPasskeys(setup),
+            accessTokenChoice: setup.accessTokenChoice,
+          }
+        : null
+    );
   }, [url, token]);
 
   useEffect(() => {
@@ -156,6 +176,18 @@ export function TwoStep({
   if (!token || !loaded) return null;
   const { status, totp, saved, on, addable, usesKey } = facts(loaded, device);
   const removing = mode?.kind === "removeKey" ? mode.key : undefined;
+  const asksTokens = loaded.accessTokenChoice === true;
+  const tokens = asksTokens && selection?.mode === mode ? selection.choice : undefined;
+  const needsTokens = asksTokens && tokens === undefined;
+  const tokenPolicy = (
+    <FactorTokens
+      asks={asksTokens}
+      choice={tokens}
+      onChoice={(choice) => {
+        if (mode) setSelection({ mode, choice });
+      }}
+    />
+  );
 
   // A newer prompt cancels one still open, so no change waits forever.
   const ask: Ask = (again) =>
@@ -201,11 +233,14 @@ export function TwoStep({
       setMode(null);
       // Keys first: the authenticator, while it stays, answers their removal.
       for (const key of saved) {
-        await proven(url, token, ask, (proof) => removeKey(url, token, key.id, proof));
+        await proven(url, token, ask, (proof) =>
+          removeKey(url, token, key.id, proof, undefined, tokens)
+        );
         // The next prompt offers a key only while one is left.
         await reload();
       }
-      if (totp) await proven(url, token, ask, (proof) => removeTotp(url, token, proof));
+      if (totp)
+        await proven(url, token, ask, (proof) => removeTotp(url, token, proof, undefined, tokens));
     });
 
   const close = () => setMode(null);
@@ -242,9 +277,11 @@ export function TwoStep({
         <AppDialog
           open
           setup={mode.setup}
+          tokenPolicy={tokenPolicy}
+          confirmDisabled={needsTokens}
           onClose={close}
           onCode={async (code) => {
-            await finishTotp(url, token, code);
+            await finishTotp(url, token, code, undefined, tokens);
             close();
             await reload().catch(() => undefined);
           }}
@@ -253,14 +290,16 @@ export function TwoStep({
       <KeyDialog
         open={mode?.kind === "key"}
         passkeys={loaded.passkeys === true}
+        tokenPolicy={tokenPolicy}
+        confirmDisabled={needsTokens}
         onClose={close}
         onAdd={async (label, signIn) => {
           if (signIn) {
             const options = await adding(() => passkeyCreation(url, token));
-            await addPasskey(url, token, await registerKey(options), label);
+            await addPasskey(url, token, await registerKey(options), label, undefined, tokens);
           } else {
             const options = await adding(() => keyCreation(url, token));
-            await addKey(url, token, await registerKey(options), label);
+            await addKey(url, token, await registerKey(options), label, undefined, tokens);
           }
           close();
           await reload().catch(() => undefined);
@@ -270,45 +309,60 @@ export function TwoStep({
         open={mode?.kind === "off"}
         title="Turn off two-step sign-in?"
         confirm="Turn off"
+        confirmDisabled={needsTokens}
         onCancel={close}
         onConfirm={() => void turnOff()}
       >
-        Your password alone will sign in. The authenticator app, every security key and the recovery
-        codes are removed; confirm each removal with a code or key. Other devices signed in to this
-        account have to sign in again.
+        <p>
+          Confirm each removal with a code or key. Other devices signed in to this account have to
+          sign in again.
+        </p>
+        {tokenPolicy}
       </ConfirmDialog>
       <ConfirmDialog
         open={mode?.kind === "removeApp"}
         title="Remove the authenticator app?"
         confirm="Remove"
+        confirmDisabled={needsTokens}
         onCancel={close}
         onConfirm={() =>
           void act(async () => {
             close();
-            await proven(url, token, ask, (proof) => removeTotp(url, token, proof));
+            await proven(url, token, ask, (proof) =>
+              removeTotp(url, token, proof, undefined, tokens)
+            );
           })
         }
       >
-        {saved.length > 0
-          ? "Your security keys still work."
-          : "Two-step sign-in turns off and the recovery codes stop working."}{" "}
-        Other devices signed in to this account have to sign in again.
+        <p>
+          {saved.length > 0
+            ? "Your security keys still work."
+            : "Two-step sign-in turns off and the recovery codes stop working."}{" "}
+          Other devices signed in to this account have to sign in again.
+        </p>
+        {tokenPolicy}
       </ConfirmDialog>
       <ConfirmDialog
         open={removing !== undefined}
         title={`Remove ${removing?.label ?? "key"}?`}
         confirm="Remove"
+        confirmDisabled={needsTokens}
         onCancel={close}
         onConfirm={() => {
           const id = removing?.id ?? "";
           void act(async () => {
             close();
-            await proven(url, token, ask, (proof) => removeKey(url, token, id, proof));
+            await proven(url, token, ask, (proof) =>
+              removeKey(url, token, id, proof, undefined, tokens)
+            );
           });
         }}
       >
-        It can no longer confirm sign-in. Other devices signed in to this account have to sign in
-        again.
+        <p>
+          It can no longer confirm sign-in. Other devices signed in to this account have to sign in
+          again.
+        </p>
+        {tokenPolicy}
       </ConfirmDialog>
       {mode?.kind === "codes" && (
         <CodesDialog open account={account} codes={mode.codes} onClose={close} />
@@ -611,6 +665,8 @@ export function AppDialog({
   open,
   setup,
   rows,
+  tokenPolicy,
+  confirmDisabled,
   onCode,
   onClose,
 }: {
@@ -618,6 +674,8 @@ export function AppDialog({
   setup: TotpSetup;
   /** The QR code's modules when already drawn (tests). */
   rows?: boolean[][];
+  tokenPolicy?: ReactNode;
+  confirmDisabled?: boolean;
   onCode: (code: string) => Promise<void>;
   onClose: () => void;
 }) {
@@ -635,6 +693,7 @@ export function AppDialog({
           {grouped(setup.secret)}
         </p>
       </div>
+      {tokenPolicy}
       <CodeForm
         recovery={false}
         confirm
@@ -642,6 +701,7 @@ export function AppDialog({
         cancel="Cancel"
         error={error}
         blocked={busy}
+        confirmDisabled={confirmDisabled}
         onCode={(code) => attempt(() => onCode(code))}
         onCancel={onClose}
       />
@@ -656,12 +716,16 @@ export function AppDialog({
 export function KeyDialog({
   open,
   passkeys,
+  tokenPolicy,
+  confirmDisabled,
   onAdd,
   onClose,
 }: {
   open: boolean;
   /** The server offers passkey sign-in: the key may sign in on its own. */
   passkeys: boolean;
+  tokenPolicy?: ReactNode;
+  confirmDisabled?: boolean;
   /** `signIn`: register a passkey that signs in without a password (rsauth ADR-015). */
   onAdd: (label: string, signIn: boolean) => Promise<void>;
   onClose: () => void;
@@ -672,6 +736,7 @@ export function KeyDialog({
   const { busy, error, attempt } = useAttempt();
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    if (busy || confirmDisabled) return;
     const chosen = signIn && passkeys;
     void attempt(() => onAdd(label || (chosen ? "Passkey" : "Security key"), chosen));
   };
@@ -714,12 +779,13 @@ export function KeyDialog({
             </span>
           </label>
         )}
+        {tokenPolicy}
         <Failure error={error} />
         <div className="sheet-actions pt-1">
           <button type="button" className="secondary-button" onClick={onClose} disabled={busy}>
             Cancel
           </button>
-          <button type="submit" className="primary-button" disabled={busy}>
+          <button type="submit" className="primary-button" disabled={busy || confirmDisabled}>
             {busy ? "Touch your key..." : "Add key"}
           </button>
         </div>

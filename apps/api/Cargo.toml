@@ -52,7 +52,7 @@ hyper-util = { workspace = true, features = ["client-legacy", "http1", "tokio"] 
 # aws-lc-rs with the hybrid post-quantum key exchange (X25519MLKEM768) first.
 rustls = { workspace = true, features = ["aws_lc_rs", "prefer-post-quantum", "std"] }
 # Sign-in methods and the mailer come from this crate's features.
-rsauth = { workspace = true, features = ["axum", "postgres", "vault"] }
+rsauth = { workspace = true, features = ["axum", "postgres", "vault-os"] }
 taskies-backup = { workspace = true }
 taskies-contracts = { workspace = true }
 taskies-core = { workspace = true }
@@ -93,7 +93,7 @@ rsauth = { workspace = true, features = [
 ] }
 taskies-crypto = { workspace = true }
 taskies-core = { workspace = true, features = ["testing"] }
-taskies-client = { workspace = true }
+taskies-client = { workspace = true, features = ["email"] }
 taskies-copilot = { workspace = true }
 taskies-mcp = { workspace = true }
 taskies-tools = { workspace = true }

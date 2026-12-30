@@ -2,6 +2,8 @@
 
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
+import { loadVault } from "@rsauth/vault";
 import { loadDomain } from "@taskies/wasm";
 import { loadBackup } from "@taskies/wasm/backup";
 import { loadCaldav } from "@taskies/wasm/caldav";
@@ -35,6 +37,12 @@ export async function loadTestEtesync(): Promise<void> {
 /** The encryption module, which the app loads on demand for accounts with E2EE. */
 export async function loadTestCrypto(): Promise<void> {
   await loadCrypto({ module_or_path: await bytes("taskies_crypto_wasm_bg.wasm") });
+}
+
+export async function loadTestVault(): Promise<void> {
+  const packageJson = createRequire(import.meta.url).resolve("@rsauth/vault/package.json");
+  const source = await readFile(join(dirname(packageJson), "pkg", "rsauth_vault_wasm_bg.wasm"));
+  await loadVault(source);
 }
 
 /** The MCP tools module, which the AI helper loads on demand. */

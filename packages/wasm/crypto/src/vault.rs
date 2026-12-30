@@ -117,6 +117,35 @@ pub fn create_vault(account: &str, server: &str, start: f64) -> Result<JsValue, 
     })
 }
 
+#[expect(
+    unreachable_pub,
+    reason = "This function is a public JavaScript export"
+)]
+#[wasm_bindgen(js_name = createPrivateVault)]
+pub fn create_private_vault(account: &str) -> Result<JsValue, JsValue> {
+    #[derive(Serialize)]
+    struct PrivateVault {
+        #[serde(flatten)]
+        created: Created,
+        recovery: Zeroizing<String>,
+    }
+
+    let keys = Keys::generate(&mut system);
+    let identity = Identity::generate(&mut system, account).map_err(thrown)?;
+    let recovery = RecoveryKey::generate(&mut system);
+    let slot = recovery_slot(&keys, &new_id(), &recovery)?;
+    let vault = keys
+        .create(&mut system, &identity, vec![slot], None, 1)
+        .map_err(thrown)?;
+    write(&PrivateVault {
+        created: Created {
+            vault,
+            keys: cached(&keys)?,
+        },
+        recovery: recovery.format(),
+    })
+}
+
 /// The start epoch of a new vault, from JavaScript: a whole number from 1.
 fn first(start: f64) -> Result<i64, JsValue> {
     match epoch(Some(start))? {

@@ -215,6 +215,11 @@ jobs:
           TASKIES_RECOVERY_SCREEN_DIR: ${{ inputs.password_recovery_conformance && format('{0}/taskies-recovery-screens', runner.temp) || '' }}
         run: node apps/web/tests/routes/auth/recovery-browser.mjs
 
+      - name: Verify the Copilot CAPTCHA handoff in Chrome
+        env:
+          CHROME_BIN: google-chrome
+        run: node apps/web/tests/routes/auth/captcha-browser.mjs
+
       - name: Keep password recovery screen examples
         if: inputs.password_recovery_conformance
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

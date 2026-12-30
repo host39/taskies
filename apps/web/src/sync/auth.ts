@@ -12,9 +12,14 @@
 // cover the fields the app reads.
 
 import {
+  type accessTokenChoiceSchema,
+  authRoutes,
   bindToServer,
   codeForServer,
+  emailDeviceBodySchema,
   emailStartBodySchema,
+  emailStartRequestSchema,
+  emailVerifyRequestSchema,
   enrollmentBodySchema,
   enrollPassword,
   newPasswordSchema,
@@ -29,6 +34,7 @@ import { apiRoutes, errorResponseSchema } from "@taskies/contracts";
 import { isOpaqueError } from "@taskies/wasm/crypto";
 import { log } from "@web/logging";
 import { deviceToken, keepDevice } from "@web/sync/devices";
+import { keepMailDevice, mailDevice } from "@web/sync/mail-device";
 import { type OpaqueFlow, type OpaqueResult, opaqueFlow } from "@web/sync/opaque/flow";
 import type { OpaqueWork } from "@web/sync/opaque/protocol";
 import { accountRequest } from "@web/sync/request";
@@ -39,6 +45,7 @@ const userSchema = z.object({
   id: z.string().min(1),
   username: z.string(),
   displayName: z.string(),
+  email: z.string().optional(),
   /** The account waits for an administrator's approval (any method, `AUTH_REGISTRATION=pending`). */
   pending: z.boolean(),
 });
@@ -117,12 +124,13 @@ const setupSchema = z.object({
       passwordMinLength: true,
       administratorPasswordEnrollment: true,
       administratorMfaReset: true,
+      accessTokenChoice: true,
+      emailCaptcha: true,
+      endToEndByDefault: true,
     })
     // Ignore unfamiliar sign-in methods without hiding the supported ones.
     .extend({ methods: z.array(z.string()) }),
 });
-
-const startSchema = z.object({ data: z.object({ expiresInSecs: z.number() }) });
 
 /** The answer to the OPAQUE sign-in start; the token goes back with the finish, once. */
 const loginStartSchema = z.object({
@@ -145,10 +153,7 @@ const changeStartSchema = z.object({
 
 /** The signed-in account (`GET /auth/me`). */
 const meSchema = z.object({
-  data: userSchema.extend({
-    /** The confirmed address, which mailed codes sign in with. */
-    email: z.string().optional(),
-  }),
+  data: userSchema,
 });
 
 const verdictSchema = z.enum(["approve", "reject"]);
@@ -170,6 +175,7 @@ const reviewSchema = z.object({
 const decisionSchema = z.object({ data: z.object({ user: userSchema, verdict: verdictSchema }) });
 
 export type Setup = z.output<typeof setupSchema>["data"];
+export type AccessTokenChoice = z.output<typeof accessTokenChoiceSchema>;
 export type PasswordSet = z.output<typeof passwordSetBodySchema>["data"];
 export type SignIn = z.output<typeof signInSchema>["data"];
 export type MfaStep = z.output<typeof stepSchema>["data"];
@@ -817,14 +823,65 @@ export async function forwardSession(
   }
 }
 
-/**
- * Asks the server to mail a sign-in code and link to `email`. It answers alike for every address;
- * returns how long the code works, in seconds.
- */
-export async function emailStart(url: string, email: string, fetcher?: Fetch): Promise<number> {
-  const body = { email: email.trim() };
-  return (await call(startSchema, url, apiRoutes.emailStart, { method: "POST", body, fetcher }))
-    .data.expiresInSecs;
+type MailStart = { email: string; captcha?: string };
+type MailProof = { email: string; code: string; request: string } | { token: string };
+
+function mailStart(url: string, { email, captcha }: MailStart) {
+  const parsed = emailStartRequestSchema.safeParse({
+    email,
+    captcha,
+    device: mailDevice(url, email),
+  });
+  if (!parsed.success) {
+    throw new AuthError("Enter a valid email address.", 400, "VALIDATION_ERROR", "email");
+  }
+  return parsed.data;
+}
+
+export async function mailCaptcha(url: string, required: boolean): Promise<string | undefined> {
+  if (!required) return undefined;
+  const { verifyMailCaptcha } = await import("@web/sync/mail-captcha");
+  return verifyMailCaptcha(url);
+}
+
+export type MailDelivery = { request: string; sentAt: number; expiresAt: number };
+export const MAIL_RESEND_DELAY = 30_000;
+
+export function trackMail({
+  request,
+  expiresInSecs,
+}: z.output<typeof emailStartBodySchema>["data"]) {
+  const sentAt = Date.now();
+  return { request, sentAt, expiresAt: sentAt + expiresInSecs * 1000 };
+}
+
+/** A device allowance is optional. Its failure must not undo a sign-in or address change. */
+export async function rememberEmailDevice(
+  url: string,
+  { user, token }: Pick<SignIn, "user" | "token">,
+  fetcher?: Fetch
+) {
+  if (!user.email || user.pending || mailDevice(url, user.email)) return;
+  try {
+    const { data } = await call(emailDeviceBodySchema, url, `/api${authRoutes.emailDevice}`, {
+      method: "POST",
+      token,
+      fetcher,
+    });
+    keepMailDevice(url, user.email, data);
+  } catch {
+    // The device can still request mail within the unrecognized-device allowance.
+  }
+}
+
+export async function emailStart(url: string, start: MailStart, fetcher?: Fetch) {
+  return (
+    await call(emailStartBodySchema, url, apiRoutes.emailStart, {
+      method: "POST",
+      body: mailStart(url, start),
+      fetcher,
+    })
+  ).data;
 }
 
 /**
@@ -833,13 +890,20 @@ export async function emailStart(url: string, email: string, fetcher?: Fetch): P
  */
 export async function emailVerify(
   url: string,
-  body: { email: string; code: string } | { token: string },
+  body: MailProof,
   fetcher?: Fetch
 ): Promise<SignIn | MfaStep> {
-  const input =
-    "token" in body ? body : { email: body.email.trim(), code: await mailedCode(url, body.code) };
+  const parsed = emailVerifyRequestSchema.safeParse(
+    "token" in body ? body : { ...body, code: await mailedCode(url, body.code) }
+  );
+  if (!parsed.success)
+    throw new AuthError("Check the sign-in details from your email.", 400, "VALIDATION_ERROR");
   return (
-    await call(outcomeSchema, url, apiRoutes.emailVerify, { method: "POST", body: input, fetcher })
+    await call(outcomeSchema, url, apiRoutes.emailVerify, {
+      method: "POST",
+      body: parsed.data,
+      fetcher,
+    })
   ).data;
 }
 
@@ -901,9 +965,15 @@ export async function confirmCode(
   url: string,
   challenge: string,
   code: string,
-  fetcher?: Fetch
+  fetcher?: Fetch,
+  accessTokens?: AccessTokenChoice
 ): Promise<SignIn> {
-  return finishStep(url, apiRoutes.totpConfirm, { challenge, code: code.trim() }, fetcher);
+  return finishStep(
+    url,
+    apiRoutes.totpConfirm,
+    { challenge, code: code.trim(), accessTokens },
+    fetcher
+  );
 }
 
 /**
@@ -967,18 +1037,9 @@ export async function decideSignup(
   return (await call(decisionSchema, url, apiRoutes.signupDecide, options)).data;
 }
 
-/**
- * Asks the server to mail a recovery code and link to `email`. It answers alike for every
- * address; returns how long the code works, in seconds.
- */
-export async function forgotPassword(url: string, email: string, fetcher?: Fetch): Promise<number> {
+export async function forgotPassword(url: string, start: MailStart, fetcher?: Fetch) {
   const post = recoveryPost(emailStartBodySchema, url, fetcher);
-  try {
-    return (await startPasswordRecovery(post, email)).expiresInSecs;
-  } catch (caught) {
-    if (!(caught instanceof z.ZodError)) throw caught;
-    throw new AuthError("Enter a valid email address.", 400, "VALIDATION_ERROR", "email");
-  }
+  return startPasswordRecovery(post, mailStart(url, start));
 }
 
 /**
@@ -986,13 +1047,8 @@ export async function forgotPassword(url: string, email: string, fetcher?: Fetch
  * account ends, and the answer's enrollment sets the new password with {@link enroll}. The old
  * password works until then.
  */
-export async function resetPassword(
-  url: string,
-  body: { email: string; code: string } | { token: string },
-  fetcher?: Fetch
-) {
-  const input =
-    "token" in body ? body : { email: body.email, code: await mailedCode(url, body.code) };
+export async function resetPassword(url: string, body: MailProof, fetcher?: Fetch) {
+  const input = "token" in body ? body : { ...body, code: await mailedCode(url, body.code) };
   const post = recoveryPost(enrollmentBodySchema, url, fetcher);
   try {
     return await redeemPasswordRecovery(post, input);
@@ -1178,7 +1234,8 @@ export async function confirmMailed(
   fetcher?: Fetch
 ): Promise<void> {
   const options = { method: "POST", body: { code: await mailedCode(url, code) }, token, fetcher };
-  await call(z.unknown(), url, apiRoutes.emailConfirm, options);
+  const { data: user } = await call(meSchema, url, apiRoutes.emailConfirm, options);
+  void rememberEmailDevice(url, { user, token }, fetcher);
 }
 
 /** Whether a call failed with that error code. */
@@ -1253,9 +1310,10 @@ export async function finishTotp(
   url: string,
   token: string,
   code: string,
-  fetcher?: Fetch
+  fetcher?: Fetch,
+  accessTokens?: AccessTokenChoice
 ): Promise<void> {
-  const options = { method: "POST", body: { code: code.trim() }, token, fetcher };
+  const options = { method: "POST", body: { code: code.trim(), accessTokens }, token, fetcher };
   await call(z.unknown(), url, apiRoutes.totpConfirm, options);
 }
 
@@ -1264,9 +1322,10 @@ export async function removeTotp(
   url: string,
   token: string,
   proof: Proof,
-  fetcher?: Fetch
+  fetcher?: Fetch,
+  accessTokens?: AccessTokenChoice
 ): Promise<void> {
-  const options = { method: "DELETE", body: proofBody(proof), token, fetcher };
+  const options = { method: "DELETE", body: { ...proofBody(proof), accessTokens }, token, fetcher };
   await call(z.unknown(), url, apiRoutes.totp, options);
 }
 
@@ -1298,9 +1357,10 @@ export async function addKey(
   token: string,
   credential: Registration,
   label: string,
-  fetcher?: Fetch
+  fetcher?: Fetch,
+  accessTokens?: AccessTokenChoice
 ): Promise<void> {
-  const body = { credential, label: label.trim() || undefined };
+  const body = { credential, label: label.trim() || undefined, accessTokens };
   await call(z.unknown(), url, apiRoutes.webauthnRegisterFinish, {
     method: "POST",
     body,
@@ -1315,10 +1375,12 @@ export async function removeKey(
   token: string,
   id: string,
   proof: Proof,
-  fetcher?: Fetch
+  fetcher?: Fetch,
+  accessTokens?: AccessTokenChoice
 ): Promise<void> {
   const path = `${apiRoutes.passkeys}/${encodeURIComponent(id)}`;
-  await call(z.unknown(), url, path, { method: "DELETE", body: proofBody(proof), token, fetcher });
+  const body = { ...proofBody(proof), accessTokens };
+  await call(z.unknown(), url, path, { method: "DELETE", body, token, fetcher });
 }
 
 /**
@@ -1447,9 +1509,10 @@ export async function addPasskey(
   token: string,
   credential: Registration,
   label: string,
-  fetcher?: Fetch
+  fetcher?: Fetch,
+  accessTokens?: AccessTokenChoice
 ): Promise<void> {
-  const body = { credential, label: label.trim() || undefined, passkey: true };
+  const body = { credential, label: label.trim() || undefined, passkey: true, accessTokens };
   await call(z.unknown(), url, apiRoutes.webauthnRegisterFinish, {
     method: "POST",
     body,

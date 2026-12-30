@@ -1,6 +1,16 @@
+import { EarlierMail } from "@web/components/Accounts/EarlierMail";
 import { CodeServer, describe, Failure, Field } from "@web/components/Accounts/Field";
 import { useNow } from "@web/components/Time/useNow";
-import { AuthError, endedNote, forgotPassword, resetPassword } from "@web/sync/auth";
+import {
+  AuthError,
+  endedNote,
+  forgotPassword,
+  MAIL_RESEND_DELAY,
+  type MailDelivery,
+  mailCaptcha,
+  resetPassword,
+  trackMail,
+} from "@web/sync/auth";
 import { masked } from "@web/sync/email";
 import { finishRecovery, forget, type RecoveryEnrollment, remember } from "@web/sync/recovery";
 import { browserStore } from "@web/sync/signin";
@@ -8,18 +18,16 @@ import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 
 type Problem = { message: string; field?: string } | null;
 
-// Shared recovery screen delay. RSAuth still sets the code lifetime and any retry limit.
-const RESEND_DELAY = 30_000;
-
 type Step =
   | { step: "email" }
-  | { step: "code"; email: string; sentAt: number; expiresAt: number }
+  | { step: "code"; email: string; delivery: MailDelivery; previous?: MailDelivery }
   | { step: "password"; redeemed: RecoveryEnrollment }
   | { step: "done"; username: string; note: string; contentNeedsKey: boolean };
 
 type PasswordRecoveryProps = {
   url: string;
   passwordMinLength: number;
+  emailCaptcha: boolean;
   /** Back to the sign-in form, with the account's username once the password changed. */
   onBack: (username?: string) => void;
   /** Starts on this step (tests). */
@@ -43,11 +51,13 @@ export function RecoveredDataNote({ contentNeedsKey }: { contentNeedsKey: boolea
 export function PasswordRecovery({
   url,
   passwordMinLength,
+  emailCaptcha,
   onBack,
   initial,
 }: PasswordRecoveryProps) {
   const [state, setState] = useState<Step>(initial ?? { step: "email" });
   const [busy, setBusy] = useState(false);
+  const [sending, setSending] = useState(false);
   const [error, setError] = useState<Problem>(null);
   const [waitUntil, setWaitUntil] = useState(0);
 
@@ -78,39 +88,59 @@ export function PasswordRecovery({
 
   const status = { busy: busy || waitUntil > 0, error };
 
-  const sendCode = (address: string) =>
-    attempt(async () => {
+  const sendCode = async (address: string) => {
+    setSending(true);
+    await attempt(async () => {
       const email = address.trim();
-      const ttl = await forgotPassword(url, email);
-      const sentAt = Date.now();
+      const captcha = await mailCaptcha(url, emailCaptcha);
+      const result = await forgotPassword(url, { email, captcha });
+      const delivery = trackMail(result);
       const storage = browserStore("local");
-      if (storage) remember(storage, { server: url, email }, ttl, sentAt);
-      setState({ step: "code", email, sentAt, expiresAt: sentAt + ttl * 1000 });
+      if (storage) remember(storage, { server: url, email }, result.expiresInSecs, delivery.sentAt);
+      setState({
+        step: "code",
+        email,
+        delivery,
+        previous: state.step === "code" && state.email === email ? state.delivery : undefined,
+      });
     });
+    setSending(false);
+  };
+
+  const sendLabel = emailCaptcha ? "Checking and Sending…" : "Sending Email…";
 
   if (state.step === "email") {
-    return <EmailStep {...status} pending={busy} onCancel={() => onBack()} onSend={sendCode} />;
+    return (
+      <EmailStep
+        {...status}
+        pending={busy}
+        sending={sending ? sendLabel : undefined}
+        onCancel={() => onBack()}
+        onSend={sendCode}
+      />
+    );
   }
   if (state.step === "code") {
-    const { email, sentAt, expiresAt } = state;
+    const { email, delivery, previous } = state;
     return (
       <CodeStep
-        key={sentAt}
+        key={delivery.sentAt}
         {...status}
         pending={busy}
         url={url}
         email={email}
-        sentAt={sentAt}
-        expiresAt={expiresAt}
+        delivery={delivery}
+        previous={previous}
+        sending={sending ? sendLabel : undefined}
         onResend={() => sendCode(email)}
         onCancel={() => onBack()}
         onBackStep={() => {
           setError(null);
           setState({ step: "email" });
         }}
-        onVerify={(code) =>
+        onVerify={(code, request) =>
           attempt(async () => {
-            const redeemed = await resetPassword(url, { email, code });
+            const redeemed = await resetPassword(url, { email, code, request });
             const storage = browserStore("local");
             if (storage) forget(storage);
             setState({ step: "password", redeemed });
@@ -161,9 +191,15 @@ function EmailStep({
   pending,
   busy,
   error,
+  sending,
   onSend,
   onCancel,
-}: StepStatus & { pending: boolean; onSend: (email: string) => void; onCancel: () => void }) {
+}: StepStatus & {
+  pending: boolean;
+  sending?: string;
+  onSend: (email: string) => void;
+  onCancel: () => void;
+}) {
   const id = useId();
   const [email, setEmail] = useState("");
   const submit = (event: FormEvent) => {
@@ -195,7 +231,7 @@ function EmailStep({
           Back to Sign In
         </button>
         <button type="submit" className="primary-button" disabled={busy}>
-          Send Recovery Email
+          {sending ?? "Send Recovery Email"}
         </button>
       </div>
     </form>
@@ -205,23 +241,25 @@ function EmailStep({
 function CodeStep({
   url,
   email,
-  sentAt,
-  expiresAt,
+  delivery,
+  previous,
   pending,
   busy,
   onResend,
   error,
+  sending,
   onVerify,
   onBackStep,
   onCancel,
 }: StepStatus & {
   url: string;
   email: string;
-  sentAt: number;
-  expiresAt: number;
+  delivery: MailDelivery;
+  previous?: MailDelivery;
   pending: boolean;
+  sending?: string;
   onResend: () => void;
-  onVerify: (code: string) => void;
+  onVerify: (code: string, request: string) => void;
   onBackStep: () => void;
   onCancel: () => void;
 }) {
@@ -229,15 +267,19 @@ function CodeStep({
   const title = useRef<HTMLHeadingElement>(null);
   useEffect(() => title.current?.focus(), []);
   const [code, setCode] = useState("");
+  const [earlier, setEarlier] = useState(false);
+  const selected = earlier ? (previous ?? delivery) : delivery;
+  const { sentAt } = delivery;
+  const { expiresAt } = selected;
   const clock = Math.max(sentAt, useNow());
-  const resend = Math.max(0, Math.ceil((sentAt + RESEND_DELAY - clock) / 1000));
+  const resend = Math.max(0, Math.ceil((sentAt + MAIL_RESEND_DELAY - clock) / 1000));
   const minutes = Math.max(0, Math.ceil((expiresAt - clock) / 60_000));
   const submit = (event: FormEvent) => {
     event.preventDefault();
     // A background tab may wake up with its timer still showing an old value.
     if (busy || Date.now() >= expiresAt) return;
     setCode("");
-    onVerify(code);
+    onVerify(code, selected.request);
   };
   return (
     <form onSubmit={submit} className="space-y-3" aria-labelledby={id}>
@@ -266,6 +308,7 @@ function CodeStep({
           onChange={(event) => setCode(event.target.value)}
         />
       </Field>
+      {previous && <EarlierMail checked={earlier} disabled={pending} onChange={setEarlier} />}
       <CodeServer url={url} />
       <Failure error={error} />
       <div className="pref-actions">
@@ -286,7 +329,7 @@ function CodeStep({
           onClick={onResend}
           disabled={busy || resend > 0}
         >
-          {resend ? `Resend in ${resend}s` : "Resend Email"}
+          {sending ?? (resend ? `Resend in ${resend}s` : "Resend Email")}
         </button>
         <button type="submit" className="primary-button" disabled={busy || !minutes}>
           Continue

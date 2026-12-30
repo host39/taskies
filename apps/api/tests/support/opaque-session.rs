@@ -15,6 +15,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use axum::http::Method;
 use rsauth::base64url::{decode, encode};
 use rsauth::opaque::Registration;
+use rsauth::ports::HmacHasher;
+use rsauth::testing::solve_captcha;
 use rsauth::vault::{
     Access, Caller, KeyRing, Keys, Memory, Operation, OsRandom, People, Planned, Sharing,
 };
@@ -68,6 +70,17 @@ async fn register(
         return Err(finished.error().into());
     }
     Ok(())
+}
+
+async fn captcha(server: &Server) -> Result<String, Failure> {
+    let response = server
+        .send(Method::GET, "api/auth/email/captcha", None, None)
+        .await?;
+    if !response.ok() {
+        return Err(response.error().into());
+    }
+    let challenge = serde_json::from_value(response.body)?;
+    Ok(solve_captcha(&HmacHasher, &challenge))
 }
 
 /// The unknown-account check happens only after the project has a sharing group.
@@ -124,13 +137,13 @@ async fn group(
     Ok((id, key))
 }
 
-/// Only public ids, ciphertext and the smoke account's session go to the local runner.
 fn fixtures(
     file: &str,
     username: &str,
     token: &str,
     keys: &Keys,
     group: &(String, Keys),
+    [email_captcha, recovery_captcha]: [String; 2],
 ) -> Result<(), Failure> {
     const NOW: i64 = 1_796_376_600_000;
     let (group_id, group_keys) = group;
@@ -186,6 +199,8 @@ fn fixtures(
     writeln!(output, "  projectOwner: {}", owner.sealed)?;
     writeln!(output, "  attachment: {}", attachment.sealed)?;
     writeln!(output, "  fileSize: {}", bytes.len())?;
+    writeln!(output, "  emailCaptcha: {email_captcha}")?;
+    writeln!(output, "  recoveryCaptcha: {recovery_captcha}")?;
     writeln!(output, "}}")?;
     Ok(())
 }
@@ -229,7 +244,8 @@ fn main() -> Result<(), Failure> {
             sync::setup(&server, token, &memory).await?;
             let (keys, _) = sync::follow(&server, token, None, &memory).await?;
             let group = group(&server, token, &session.account, &keys).await?;
-            fixtures(&file, &username, token, &keys, &group)?;
+            let captchas = [captcha(&server).await?, captcha(&server).await?];
+            fixtures(&file, &username, token, &keys, &group, captchas)?;
         } else {
             writeln!(std::io::stdout(), "{username} {token}")?;
         }

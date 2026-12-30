@@ -12,6 +12,11 @@ use zeroize::Zeroizing;
 use crate::api::{Answer, Api};
 use crate::error::{BridgeError, BridgeResult};
 
+#[cfg(feature = "email")]
+mod email;
+#[cfg(feature = "email")]
+pub use email::{EmailRequest, KnownEmailDevice, email, known_email_device, request_email};
+
 /// Binds a sign-in proof to the configured server.
 pub fn bind_to_server(origin: &str, value: &str) -> BridgeResult<String> {
     rsauth::bind_to_server(origin, value).map_err(|error| BridgeError::Usage(error.to_string()))
@@ -25,6 +30,8 @@ pub struct Session {
     pub account: String,
     /// The account waits for an administrator's approval, so it cannot sync yet.
     pub pending: bool,
+    /// The account's verified address, if one is set.
+    pub email: Option<String>,
 }
 
 impl fmt::Debug for Session {
@@ -50,6 +57,7 @@ impl Session {
             token: Zeroizing::new(token.to_owned()),
             account: account.to_owned(),
             pending: data["user"]["pending"].as_bool().unwrap_or_default(),
+            email: data["user"]["email"].as_str().map(str::to_owned),
         })
     }
 }
@@ -162,52 +170,6 @@ pub async fn password_with_code(
         rekey: answer.body["data"]["rekey"].as_str().map(str::to_owned),
         device: answer.body["data"]["device"].as_str().map(str::to_owned),
     })
-}
-
-/// Requests a sign-in code. The same answer covers an address without an account.
-#[cfg(feature = "email")]
-pub async fn request_email(server: &impl Api, email: &str, agent: &str) -> BridgeResult<()> {
-    let body = json!({ "email": email.trim() });
-    let answer = server
-        .send_as(
-            Method::POST,
-            "api/auth/email/start",
-            None,
-            Some(&body),
-            agent,
-        )
-        .await?;
-    if answer.status != 202 {
-        return Err(code_error(answer.status));
-    }
-    Ok(())
-}
-
-/// Checks the whole mailed code against the configured origin before sending its code part.
-#[cfg(feature = "email")]
-pub async fn email(
-    server: &impl Api,
-    email: &str,
-    typed: &str,
-    agent: &str,
-    second: Option<&str>,
-) -> BridgeResult<Session> {
-    let code = rsauth::code_for_server(server.origin(), typed.trim())
-        .map_err(|error| BridgeError::Usage(error.to_string()))?
-        .ok_or_else(|| {
-            BridgeError::Usage("Enter the complete code from the email for this server.".into())
-        })?;
-    let body = json!({ "email": email.trim(), "code": code });
-    let answer = server
-        .send_as(
-            Method::POST,
-            "api/auth/email/verify",
-            None,
-            Some(&body),
-            agent,
-        )
-        .await?;
-    complete(server, &answer, agent, second).await
 }
 
 /// A 202 is only a challenge. Keep the first answer for its device token and rekey grant.

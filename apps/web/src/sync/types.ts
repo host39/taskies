@@ -2,6 +2,7 @@
 // An adapter talks to one kind of backend; the engine owns the outbox, the store and the
 // schedule, so adapters stay free of IndexedDB and React.
 
+import type { ApproveVaultTransferRequest, VaultTransferOffer } from "@rsauth/contracts";
 import type { Account, Attachment } from "@taskies/wasm";
 import type {
   Access,
@@ -31,6 +32,7 @@ export type AccountStatus = {
   status: Status;
   /** The device could not open the saved credentials. This is separate from the account vault. */
   credentialsLocked?: boolean;
+  encryptionSetup?: boolean;
   /** Why the last run failed, or what it skipped (rejected changes). */
   message?: string;
   /** A page that explains the failure (CalDAV CORS). */
@@ -143,6 +145,7 @@ export interface Vault {
   retired(input: VaultInput): Promise<RetiredKey[]>;
   /** The epoch a new vault starts at: above every vault the account had. */
   next(input: VaultInput): Promise<number>;
+  endToEndByDefault(input: VaultInput): Promise<boolean>;
   create(input: VaultInput, vault: NewVault): Promise<VaultHeader>;
   change(input: VaultInput, change: VaultChange): Promise<VaultHeader>;
   /** Replaces the vault's key, and with it the sharing key. */
@@ -154,6 +157,10 @@ export interface Vault {
   ): Promise<void>;
   open(input: VaultInput, deviceKey: string): Promise<string>;
   startOver(input: VaultInput, kid: string): Promise<void>;
+  startTransfer(input: VaultInput, offer: VaultTransferOffer): Promise<void>;
+  transferOffer(input: VaultInput, requestId: string): Promise<VaultTransferOffer>;
+  approveTransfer(input: VaultInput, approval: ApproveVaultTransferRequest): Promise<void>;
+  collectTransfer(input: VaultInput, requestId: string): Promise<string | null>;
   /** Records that a slot unlocked, for its last use. */
   used(input: VaultInput, slot: string): Promise<void>;
 }
@@ -201,6 +208,12 @@ export class UnprovenError extends SyncError {
   ) {
     super(message, "error");
     this.name = "UnprovenError";
+  }
+}
+
+export class EncryptionSetupRequired extends SyncError {
+  constructor() {
+    super("Save a recovery key in Settings, Accounts to start syncing.", "locked");
   }
 }
 

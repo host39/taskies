@@ -1,8 +1,8 @@
 // Email sign-in: the API calls, and what the link page keeps and reads.
 
-import { describe, expect, test } from "@rstest/core";
+import { describe, expect, rstest, test } from "@rstest/core";
 import { read } from "@web/routes/auth/email";
-import { emailStart, emailVerify } from "@web/sync/auth";
+import { emailStart, emailVerify, rememberEmailDevice } from "@web/sync/auth";
 import { EMAIL_KEY, forget, linkToken, mailLink, masked, remember, waiting } from "@web/sync/email";
 
 const SERVER = "https://auth.example";
@@ -46,25 +46,33 @@ const SESSION = {
 };
 
 describe("email API", () => {
-  test("start sends the trimmed address and returns the code's lifetime", async () => {
-    const { calls, fetcher } = recorder(json({ data: { expiresInSecs: 900 } }, 202));
-    expect(await emailStart(SERVER, " jane@example.com ", fetcher)).toBe(900);
+  test("start sends the trimmed address and captcha, then returns the request and lifetime", async () => {
+    const { calls, fetcher } = recorder(
+      json({ data: { expiresInSecs: 900, request: "request-1" } }, 202)
+    );
+    expect(
+      await emailStart(SERVER, { email: " jane@example.com ", captcha: "captcha-answer" }, fetcher)
+    ).toEqual({ expiresInSecs: 900, request: "request-1" });
     expect(calls[0]?.url).toBe(`${SERVER}/api/auth/email/start`);
     expect(calls[0]?.init.method).toBe("POST");
-    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({ email: "jane@example.com" });
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({
+      email: "jane@example.com",
+      captcha: "captcha-answer",
+    });
   });
 
   test("verify sends the code or the token and reads a pending account", async () => {
     const code = recorder(json(SESSION));
     const session = await emailVerify(
       SERVER,
-      { email: "jane@example.com", code: ` ${MAIL_CODE} ` },
+      { email: "jane@example.com", code: ` ${MAIL_CODE} `, request: "request-1" },
       code.fetcher
     );
     expect("user" in session && session.user.pending).toBe(true);
     expect(JSON.parse(String(code.calls[0]?.init.body))).toEqual({
       email: "jane@example.com",
       code: "ABCDEFGH",
+      request: "request-1",
     });
     const link = recorder(json(SESSION));
     await emailVerify(SERVER, { token: "t".repeat(43) }, link.fetcher);
@@ -81,16 +89,59 @@ describe("email API", () => {
     );
     const { fetcher } = recorder(refused);
     await expect(
-      emailVerify(SERVER, { email: "jane@example.com", code: MAIL_CODE }, fetcher)
+      emailVerify(
+        SERVER,
+        { email: "jane@example.com", code: MAIL_CODE, request: "request-1" },
+        fetcher
+      )
     ).rejects.toThrow("invalid or has expired");
   });
 
   test("an incomplete mailed code shows guidance before a request is made", async () => {
     const { calls, fetcher } = recorder(json(SESSION));
     await expect(
-      emailVerify(SERVER, { email: "jane@example.com", code: "ABCD-EFGH" }, fetcher)
+      emailVerify(
+        SERVER,
+        { email: "jane@example.com", code: "ABCD-EFGH", request: "request-1" },
+        fetcher
+      )
     ).rejects.toThrow("Enter the complete code from the email");
     expect(calls).toHaveLength(0);
+  });
+
+  test("a confirmed mail device stays scoped to its own server and address", async () => {
+    rstest.stubGlobal("localStorage", new MapStore());
+    try {
+      const { calls, fetcher } = recorder(
+        json({
+          data: {
+            device: "mail-device",
+            expiresAt: new Date(Date.now() + 60_000).toISOString(),
+          },
+        })
+      );
+      await rememberEmailDevice(
+        SERVER,
+        {
+          token: SESSION.data.token,
+          user: { ...SESSION.data.user, pending: false, email: "jane@example.com" },
+        },
+        fetcher
+      );
+      expect(calls[0]?.url).toBe(`${SERVER}/api/auth/email/device`);
+      expect(new Headers(calls[0]?.init.headers).get("authorization")).toBe("Bearer session-token");
+      for (const [server, email, device] of [
+        [SERVER, " Jane@example.com ", "mail-device"],
+        [SERVER, "other@example.com", undefined],
+        ["https://elsewhere.example", "jane@example.com", undefined],
+      ] as const) {
+        const reply = recorder(json({ data: { expiresInSecs: 900, request: "request-1" } }, 202));
+        await emailStart(server, { email }, reply.fetcher);
+        expect(JSON.parse(String(reply.calls[0]?.init.body)).device).toBe(device);
+      }
+    } finally {
+      rstest.unstubAllGlobals();
+    }
   });
 });
 

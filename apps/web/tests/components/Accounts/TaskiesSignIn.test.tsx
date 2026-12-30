@@ -29,6 +29,9 @@ const SERVER = "https://tasks.example.com";
 
 const ALL: Setup = {
   needsSetup: false,
+  accessTokenChoice: false,
+  emailCaptcha: false,
+  endToEndByDefault: false,
   passwordMinLength: 15,
   registration: "off",
   passwordRecovery: false,
@@ -194,7 +197,11 @@ describe("sign-in screen", () => {
         onSession={async () => undefined}
         onStep={() => undefined}
         onCancel={() => undefined}
-        sentTo="jane@example.com"
+        emailCaptcha={false}
+        initial={{
+          email: "jane@example.com",
+          delivery: { request: "request-1", sentAt: Date.now(), expiresAt: Date.now() + 60_000 },
+        }}
       />
     );
     expect(html).toContain("jane@example.com");
@@ -216,6 +223,7 @@ function second(step: MfaStep, keys: boolean): string {
     return render(
       <SecondStep
         url="https://tasks.example.com"
+        accessTokenChoice={false}
         step={step}
         onSession={async () => undefined}
         onCancel={() => undefined}

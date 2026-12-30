@@ -178,8 +178,11 @@ describe("the shared-list ring", () => {
     addPerson(peer, server.user);
     await reader.read();
     expect(() => reader.writing(group)).toThrow();
+
     await verify(reader, server.user);
-    expect(reader.writing(group).kid).toBe(groups.writing(group).kid);
+    expect((await reader.person(server.user))?.familiarity).toBe("verified");
+    expect(() => reader.writing(group)).toThrow();
+    expect(await reader.invited(invitation)).toBe("Groceries");
   });
 
   test("a stored ring needs one small request", async () => {

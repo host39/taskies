@@ -5,6 +5,7 @@ import { once } from "node:events";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, join } from "node:path";
+import { createChallenge, pbkdf2, verifySolution } from "altcha/lib";
 import { check, withPage } from "../../support/browser.mjs";
 
 const dist = new URL("../../../dist/", import.meta.url);
@@ -13,6 +14,10 @@ const password = "disposable browser fixture password";
 const reset = "/api/auth/password/reset";
 const requests = [];
 const setupRequests = [];
+const captchaSecret = "taskies disposable browser captcha fixture";
+const emailed = [];
+let captchaEnabled = false;
+let captchaResponse = "normal";
 const passwordForm = `document.querySelector('form[aria-label="Choose a New Password"]')`;
 let setup = "enabled";
 const types = {
@@ -28,29 +33,13 @@ const server = createServer(async (request, response) => {
     const { pathname } = new URL(request.url, "http://127.0.0.1");
     response.setHeader("Cache-Control", "no-store");
     if (pathname === "/api/auth/setup" && request.method === "GET") {
-      setupRequests.push(request.url);
-      if (setup === "unavailable") {
-        response.writeHead(503).end();
-        return;
-      }
-      response.writeHead(200, { "Content-Type": "application/json" }).end(
-        JSON.stringify({
-          data: {
-            needsSetup: false,
-            passwordMinLength: 15,
-            registration: "off",
-            methods: ["password"],
-            passwordRecovery: setup === "enabled",
-          },
-        })
-      );
-      return;
+      return replySetup(request, response);
+    }
+    if (pathname === "/api/auth/email/captcha") {
+      return replyCaptcha(request, response);
     }
     if (pathname === "/api/auth/password/forgot" && request.method === "POST") {
-      request.resume();
-      response.writeHead(202, { "Content-Type": "application/json" });
-      response.end(JSON.stringify({ data: { expiresInSecs: 60 } }));
-      return;
+      return replyRecovery(request, response);
     }
     if (pathname === reset && request.method === "POST") {
       let body = "";
@@ -78,6 +67,84 @@ const server = createServer(async (request, response) => {
   }
 });
 
+function replySetup(request, response) {
+  setupRequests.push(request.url);
+  if (setup === "unavailable") {
+    response.writeHead(503).end();
+    return;
+  }
+  response.writeHead(200, { "Content-Type": "application/json" }).end(
+    JSON.stringify({
+      data: {
+        needsSetup: false,
+        passwordMinLength: 15,
+        registration: "off",
+        methods: ["password"],
+        passwordRecovery: setup === "enabled",
+        emailCaptcha: captchaEnabled,
+        accessTokenChoice: false,
+        endToEndByDefault: false,
+        administratorMfaReset: false,
+        administratorPasswordEnrollment: false,
+      },
+    })
+  );
+  return;
+}
+
+async function replyCaptcha(request, response) {
+  assert.equal(request.method, "GET");
+  assert.equal(captchaEnabled, true);
+  if (captchaResponse === "unavailable") {
+    response
+      .writeHead(503, { "Content-Type": "application/json" })
+      .end(JSON.stringify({ error: "The security check is temporarily unavailable." }));
+    return;
+  }
+  const challenge = await createChallenge({
+    algorithm: "PBKDF2/SHA-256",
+    cost: 50,
+    counter: 1,
+    deriveKey: pbkdf2.deriveKey,
+    expiresAt: new Date(Date.now() + 60_000),
+    hmacSignatureSecret: captchaSecret,
+    keyLength: 32,
+    keyPrefixLength: 1,
+  });
+  if (captchaResponse === "excessive") challenge.parameters.cost = 10_000;
+  response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(challenge));
+}
+
+async function replyRecovery(request, response) {
+  if (!(await recordEmail(request))) {
+    response
+      .writeHead(400, { "Content-Type": "application/json" })
+      .end(JSON.stringify({ error: "The security check failed.", code: "INVALID_CAPTCHA" }));
+    return;
+  }
+  response.writeHead(202, { "Content-Type": "application/json" });
+  response.end(JSON.stringify({ data: { expiresInSecs: 60, request: "fixture-mail-request" } }));
+  return;
+}
+
+async function recordEmail(request) {
+  let raw = "";
+  for await (const chunk of request) raw += chunk;
+  const { email, captcha } = JSON.parse(raw);
+  if (captchaEnabled) {
+    const { challenge, solution } = JSON.parse(Buffer.from(captcha, "base64").toString());
+    const result = await verifySolution({
+      challenge,
+      solution,
+      deriveKey: pbkdf2.deriveKey,
+      hmacSignatureSecret: captchaSecret,
+    });
+    if (!result.verified) return false;
+  }
+  emailed.push({ email, checked: Boolean(captcha) });
+  return true;
+}
+
 // Fail on a missing build before starting the browser.
 await readFile(new URL("index.html", dist));
 server.listen(0, "127.0.0.1");
@@ -86,6 +153,7 @@ const origin = `http://127.0.0.1:${server.address().port}`;
 try {
   await withPage(verify);
   await withPage(verifyResize);
+  await withPage(verifyCaptcha);
   await withPage(verifySetupModes);
   await withPage(verifyForeignSender);
 } finally {
@@ -141,6 +209,48 @@ async function openAccount(page, send) {
   await send("Page.navigate", { url: `${origin}/settings/accounts?add=taskies` });
   await type(page, send, 'input[type="url"]', origin);
   await click(page, "Next");
+}
+
+async function verifyCaptcha({ page, send }) {
+  captchaEnabled = true;
+  try {
+    await openAccount(page, send);
+    await click(page, "Forgot password?");
+    await type(page, send, 'input[autocomplete="email"]', "captcha-fixture@example.test");
+    const sent = emailed.length;
+    captchaResponse = "unavailable";
+    await click(page, "Send Recovery Email");
+    await check("the CAPTCHA error is shown", () =>
+      page(
+        `document.querySelector('[role="alert"]')?.textContent.includes('temporarily unavailable')`
+      )
+    );
+    assert.equal(emailed.length, sent);
+    captchaResponse = "excessive";
+    await click(page, "Send Recovery Email");
+    await check("an out-of-bounds challenge is rejected", () =>
+      page(
+        `document.querySelector('[role="alert"]')?.textContent.includes('does not look like a Taskies server')`
+      )
+    );
+    assert.equal(emailed.length, sent);
+    captchaResponse = "normal";
+    await click(page, "Send Recovery Email");
+    await check("recovery advances after a verified CAPTCHA", () =>
+      page(`Boolean(document.querySelector('input[autocomplete="one-time-code"]'))`)
+    );
+    assert.deepEqual(emailed.at(-1), { email: "captcha-fixture@example.test", checked: true });
+    assert.equal(
+      await page(`JSON.stringify(localStorage).includes("fixture-mail-request")`),
+      false
+    );
+    process.stdout.write(
+      "Recovery completed the server's security check before asking for mail.\n"
+    );
+  } finally {
+    captchaEnabled = false;
+    captchaResponse = "normal";
+  }
 }
 
 async function verifySetupModes({ page, send }) {

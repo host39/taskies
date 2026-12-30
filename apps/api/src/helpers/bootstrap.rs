@@ -25,6 +25,7 @@ use crate::{AppDependencies, backup_service, configured_app};
 
 /// How often expired sessions and stale sign-in failures are purged.
 const PURGE_INTERVAL: Duration = Duration::from_secs(60 * 60);
+const GROUP_RENEWAL_INTERVAL: Duration = Duration::from_secs(5 * 60);
 /// How often attachment files whose record is gone are deleted.
 const CLEAN_INTERVAL: Duration = Duration::from_secs(60 * 60);
 /// How often due scheduled backups are looked for.
@@ -77,6 +78,7 @@ impl ApiContext {
         let vars = auth_vars(&env);
         let mut builder = RsAuth::builder()
             .pool(db.clone())
+            .clients_show_recovery_key()
             .config(AuthConfig::parse(&vars)?);
         if let Some(smtp) = SmtpConfig::parse(&vars)? {
             builder = builder.mailer(Arc::new(SmtpMailer::start(&smtp).await?));
@@ -150,6 +152,20 @@ impl ApiContext {
                 hourly.tick().await;
                 if let Err(error) = service.purge().await {
                     tracing::warn!(error = %error, "api.auth.purge-failed");
+                }
+            }
+        });
+    }
+
+    pub fn renew_groups_on_schedule(&self) {
+        let auth = self.auth.clone();
+        tokio::spawn(async move {
+            let mut scheduled = tokio::time::interval(GROUP_RENEWAL_INTERVAL);
+            scheduled.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                scheduled.tick().await;
+                if let Err(error) = auth.renew_shared_groups().await {
+                    tracing::warn!(error = %error, "api.sharing.renew-failed");
                 }
             }
         });

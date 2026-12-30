@@ -75,6 +75,9 @@ describe("passkey sign-in", () => {
   test("the server's methods say whether it offers passkeys", () => {
     const setup: Setup = {
       needsSetup: false,
+      accessTokenChoice: false,
+      emailCaptcha: false,
+      endToEndByDefault: false,
       passwordMinLength: 15,
       registration: "off",
       passwordRecovery: false,

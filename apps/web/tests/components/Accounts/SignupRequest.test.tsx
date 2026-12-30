@@ -83,6 +83,7 @@ describe("password recovery steps", () => {
     return renderToString(
       <PasswordRecovery
         passwordMinLength={18}
+        emailCaptcha={false}
         url={SERVER}
         onBack={() => undefined}
         initial={initial}
@@ -103,8 +104,7 @@ describe("password recovery steps", () => {
     return steps({
       step: "code",
       email: "jane@example.com",
-      sentAt,
-      expiresAt: sentAt + lifetime * 1000,
+      delivery: { request: "request-1", sentAt, expiresAt: sentAt + lifetime * 1000 },
     });
   }
 

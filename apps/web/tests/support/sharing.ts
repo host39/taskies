@@ -124,7 +124,7 @@ export class FakeSharing {
     envelope = true
   ): Response {
     const state = this.state;
-    if (!state) return refusal(404, "SHARING_MISSING");
+    if (!state) return refusal(404, "VAULT_MISSING");
     if (trust && trust.revision !== state.revision) return refusal(409, "SHARING_CONFLICT");
 
     const next = new Map(this.batched);
@@ -268,7 +268,7 @@ export class FakeSharing {
     }
     const path = url.pathname.replace("/api/auth/sharing", "");
     if (path === "" && method === "GET") {
-      return this.state ? Response.json({ data: this.state }) : refusal(404, "SHARING_MISSING");
+      return this.state ? Response.json({ data: this.state }) : refusal(404, "VAULT_MISSING");
     }
     if (path === "" && vault) {
       return this.save(body as SharingUpdate, vault) ?? Response.json({ data: this.state });
@@ -279,11 +279,11 @@ export class FakeSharing {
       return this.personAnswer(body as SharingPeopleRequest);
     }
     const [, route, id, action] = path.split("/");
-    if (route !== "groups") return refusal(404, "SHARING_MISSING");
+    if (route !== "groups") return refusal(404, "ENTITY_NOT_FOUND");
     if (method === "POST" && action === "accept" && this.batched.has(id)) {
       return new Response(null, { status: 204 });
     }
-    if (method !== "GET") return refusal(404, "GROUP_NOT_FOUND");
+    if (method !== "GET") return refusal(404, "ENTITY_NOT_FOUND");
     return this.groupAnswer(url, id, vault);
   }
 
@@ -299,10 +299,10 @@ export class FakeSharing {
   private groupAnswer(url: URL, id?: string, vault?: VaultHeader): Response {
     if (!id) {
       const data = this.page(url.searchParams, vault);
-      return data ? Response.json({ data }) : refusal(404, "SHARING_MISSING");
+      return data ? Response.json({ data }) : refusal(404, "VAULT_MISSING");
     }
     const group = this.batched.get(id);
-    if (!group) return refusal(404, "GROUP_NOT_FOUND");
+    if (!group) return refusal(404, "ENTITY_NOT_FOUND");
     const from = Number(url.searchParams.get("from"));
     return Response.json({ data: this.entry(id, group, vault, from) });
   }

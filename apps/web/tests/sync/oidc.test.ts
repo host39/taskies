@@ -95,6 +95,11 @@ test("refuses a provider shared with a different configured server before naviga
   const setup = {
     data: {
       needsSetup: false,
+      accessTokenChoice: false,
+      emailCaptcha: false,
+      endToEndByDefault: false,
+      administratorMfaReset: false,
+      administratorPasswordEnrollment: false,
       passwordMinLength: 15,
       registration: "off",
       methods: ["oidc"],

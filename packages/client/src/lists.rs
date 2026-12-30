@@ -330,11 +330,7 @@ impl Lists {
             .apply(caller, &mut open.trust, round)
             .map_err(sharing_error)?
         {
-            let path = format!("api/auth/sharing/groups/{id}?from={from}");
-            let state = match get::<GroupState>(server, token, &path).await {
-                Err(BridgeError::Server { status: 404, .. }) => None,
-                result => Some(result?),
-            };
+            let state = read_group(server, token, &id, from).await?;
             answers.push((id, state));
         }
         for (group, error) in open
@@ -345,6 +341,51 @@ impl Lists {
             tracing::warn!(group, %error, "client.lists.group.refused");
         }
         Ok(())
+    }
+}
+
+async fn read_group(
+    server: &impl Api,
+    token: &str,
+    id: &str,
+    from: i64,
+) -> BridgeResult<Option<GroupState>> {
+    let path = format!("api/auth/sharing/groups/{id}?from={from}");
+    let Some(mut group) = group_page(server, token, &path).await? else {
+        return Ok(None);
+    };
+    if group.id != id {
+        return Err(BridgeError::Tampered);
+    }
+    let mut position = (from, 0);
+    while let Some(rest) = group.rest {
+        if rest.from < position.0 || rest.past < position.1 || (rest.from, rest.past) == position {
+            return Err(BridgeError::Tampered);
+        }
+        position = (rest.from, rest.past);
+        let path = format!(
+            "api/auth/sharing/groups/{id}?from={}&past={}",
+            rest.from, rest.past
+        );
+        let Some(next) = group_page(server, token, &path).await? else {
+            return Ok(None);
+        };
+        if next.id != id {
+            return Err(BridgeError::Tampered);
+        }
+        group.extend(next);
+    }
+    Ok(Some(group))
+}
+
+async fn group_page(
+    server: &impl Api,
+    token: &str,
+    path: &str,
+) -> BridgeResult<Option<GroupState>> {
+    match get::<GroupState>(server, token, path).await {
+        Err(BridgeError::Server { status: 404, .. }) => Ok(None),
+        result => result.map(Some),
     }
 }
 

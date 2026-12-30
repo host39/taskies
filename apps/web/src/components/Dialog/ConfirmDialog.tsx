@@ -7,6 +7,7 @@ type ConfirmDialogProps = {
   children: ReactNode;
   /** The confirm button's label ("Delete"). */
   confirm: string;
+  confirmDisabled?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 };
@@ -17,6 +18,7 @@ export function ConfirmDialog({
   title,
   children,
   confirm,
+  confirmDisabled,
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
@@ -34,7 +36,12 @@ export function ConfirmDialog({
           <button type="button" className="secondary-button" onClick={onCancel} data-autofocus>
             Cancel
           </button>
-          <button type="button" className="primary-button" onClick={onConfirm}>
+          <button
+            type="button"
+            className="primary-button"
+            onClick={onConfirm}
+            disabled={confirmDisabled}
+          >
             {confirm}
           </button>
         </div>

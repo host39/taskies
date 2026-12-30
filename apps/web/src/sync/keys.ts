@@ -4,6 +4,16 @@
 
 import type { Account } from "@taskies/wasm";
 import type { Invoke } from "@web/store/native";
+import type { DataKey } from "@web/sync/types";
+
+export function exportedKey({ kid, key }: DataKey): string {
+  return `${kid}.${key}`;
+}
+
+export function cachedKey(stored: string): DataKey | undefined {
+  const [kid, key, extra] = stored.split(".");
+  if (kid && key && extra === undefined) return { kid, key };
+}
 
 /** The system's secret store. Every call rejects when there is none or it stays locked. */
 export interface KeyStore {

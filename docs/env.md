@@ -130,7 +130,7 @@ Sign-in is [rsauth](https://github.com/atb00ker/rsauth) with passwords, OpenID C
 | `AUTH_SETUP_TOKEN` | random, logged once at startup (`rsauth.setup.token-issued`) | Token that makes the first account the administrator (16 or more characters). Set it when several instances run. The sample's value is refused in staging and production |
 | `AUTH_SESSION_TTL_DAYS` | `30` | Sliding session lifetime |
 | `AUTH_SESSION_MAX_DAYS` | `90` | Absolute session lifetime |
-| `AUTH_TRUSTED_PROXIES` | empty | IPs or CIDRs whose `X-Forwarded-For` is trusted; list the reverse proxy, or every client shares its address in the per-IP limits |
+| `AUTH_TRUSTED_PROXIES` | empty | IPs or CIDRs whose `X-Forwarded-For` is trusted. List the addresses of the reverse proxies. RSAuth refuses `/0` ranges |
 | `AUTH_LOCKOUT_THRESHOLD` | `5` | Wrong passwords in a row before the account locks. A device that signed in to the account before counts for itself, so strangers cannot lock it out |
 | `AUTH_LOCKOUT_MINUTES` | `15` | First lockout length (doubles each time) |
 | `AUTH_LOCKOUT_MAX_MINUTES` | `60` | Longest lockout |
@@ -139,7 +139,7 @@ Sign-in is [rsauth](https://github.com/atb00ker/rsauth) with passwords, OpenID C
 
 Startup prepares the schema before rsauth is built: rsauth's `auth` migrations, then Taskies' own. With `AUTO_MIGRATE=false` run `server migrate` first.
 
-Public routes (no token required): `/`, `/health`, `/health/ready`, `/api/health`, `/doc` and `/ui` (only in `local`), and rsauth's public routes (`GET /api/auth/setup`, `POST /api/auth/opaque/register/start` and `/finish`, `POST /api/auth/opaque/login/start` and `/finish`, `POST /api/auth/opaque/enroll/start` and `/finish`, `POST /api/auth/oidc/session`, `POST /api/auth/email/start`, `POST /api/auth/email/verify`, `POST /api/auth/passkey/begin` and `/finish`, `POST /api/auth/password/forgot` and `/reset`, `POST /api/auth/signup/review` and `/decide`), each only while its method or feature is on.
+Public routes (no token required): `/`, `/health`, `/health/ready`, `/api/health`, `/doc` and `/ui` (only in `local`), and rsauth's public routes (`GET /api/auth/setup`, `POST /api/auth/opaque/register/start` and `/finish`, `POST /api/auth/opaque/login/start` and `/finish`, `POST /api/auth/opaque/enroll/start` and `/finish`, `POST /api/auth/oidc/session`, `GET /api/auth/email/captcha`, `POST /api/auth/email/start`, `POST /api/auth/email/verify`, `POST /api/auth/passkey/begin` and `/finish`, `POST /api/auth/password/forgot` and `/reset`, `POST /api/auth/signup/review` and `/decide`), each only while its method or feature is on.
 
 New OpenID Connect and email accounts wait for an administrator's approval by default (`pending`): they can sign in, and the web app keeps their session, but sync answers `403` until an administrator approves them, from the mailed link ([Signup Approval](#signup-approval)) or `POST /api/admin/users/{id}/approve`. On a first run without passwords, the web app asks for the setup token and, after the person signs in with the provider or an email code, calls `POST /api/auth/oidc/setup` or `/api/auth/email/setup`, which makes that account the approved administrator.
 
@@ -169,6 +169,8 @@ A rekey gives the password a new export key, so the app wraps the vault's passwo
 ### Two-Factor Authentication
 
 Off by default. Set `AUTH_MFA=true` and `AUTH_MFA_KEY` (32 random bytes as base64url, `openssl rand -base64 32 | tr '+/' '-_'`, from the secret store) to ask for a second step after password and email sign-in: an authenticator app code or a recovery code. Add `AUTH_MFA_WEBAUTHN=true` with `AUTH_WEBAUTHN_RP_ID` (the web app's host name) and `AUTH_WEBAUTHN_ORIGINS` for security keys and passkeys. The other `AUTH_MFA_*` settings (required roles, lockout) are in the [rsauth integration guide](https://github.com/atb00ker/rsauth/blob/main/docs/integration.md#two-factor-authentication). The web app shows the second step; `taskies-mcp` cannot, so accounts with two-factor sign-in use `--token` there (or sign in at the OpenID Connect provider over [HTTP](./mcp.md#openid-connect)).
+
+Adding or removing an authenticator, security key, or passkey ends other sessions and revokes personal access tokens by default. Programs using those tokens need new ones. Set `AUTH_ACCESS_TOKENS_END_ON_FACTOR_CHANGE=false` to let the account choose whether to revoke its tokens before the change. Removing a passkey or an email address requires another enabled way to sign in.
 
 ### Passkey Sign-In
 
@@ -313,6 +315,7 @@ Add `email` to `AUTH_METHODS` and configure a mailer ([Mail](#mail)); without on
 | `AUTH_EMAIL_TTL_MINUTES` | `15` | How long a code and its link work (1 to 60) |
 | `AUTH_EMAIL_PER_HOUR` | `5` | Mails per address per hour |
 | `AUTH_EMAIL_IP_PER_HOUR` | `30` | Requests for a mail per client IP per hour |
+| `AUTH_EMAIL_CAPTCHA` | `true` | Run RSAuth’s ALTCHA challenge before sending a sign-in or recovery mail. Taskies bundles the widget and contacts the selected Taskies server for the challenge |
 | `AUTH_RECENT_SIGNIN_MINUTES` | `10` | How recent a sign-in must be to change the account's email address or to set up its key vault (turning end-to-end encryption on) (1 to 1440); older sessions get `REAUTH_REQUIRED` and must sign in again. The first second factor and every sign-in passkey need a fresh confirmation too, but there the password or a mailed code is enough |
 
 ### Password Recovery

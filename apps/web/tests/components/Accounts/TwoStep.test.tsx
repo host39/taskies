@@ -5,6 +5,7 @@ import type { Account } from "@taskies/wasm";
 import { qrCode } from "@taskies/wasm/crypto";
 import { FakeKey, fakeBrowser } from "@test/authenticator";
 import { loadTestCrypto, loadTestDomain } from "@test/domain";
+import { FactorTokens } from "@web/components/Accounts/FactorTokens";
 import {
   AppDialog,
   CodesDialog,
@@ -105,6 +106,23 @@ describe("two-step sign-in", () => {
       );
     expect(dialog(true)).toContain("Use it to sign in (passkey)");
     expect(dialog(false)).not.toContain("Use it to sign in");
+  });
+
+  test("a server that lets users choose starts with neither token action selected", () => {
+    const html = renderToString(
+      <KeyDialog
+        open
+        passkeys={false}
+        confirmDisabled
+        tokenPolicy={<FactorTokens asks choice={undefined} onChoice={() => undefined} />}
+        onAdd={async () => undefined}
+        onClose={() => undefined}
+      />
+    );
+    expect(html).toContain("Revoke Existing Tokens");
+    expect(html).toContain("Keep Existing Tokens");
+    expect(html).not.toContain('checked=""');
+    expect(html).toMatch(/type="submit"[^>]*disabled=""/);
   });
 
   test("a required account cannot turn it off, and no codes saved is flagged", () => {

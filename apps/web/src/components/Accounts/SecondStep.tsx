@@ -1,12 +1,15 @@
+import { FactorTokens } from "@web/components/Accounts/FactorTokens";
 import { describe, Failure, Field } from "@web/components/Accounts/Field";
 import { AuthenticatorLink } from "@web/components/Accounts/QrCode";
 import {
+  type AccessTokenChoice,
   AuthError,
   confirmCode,
   expired,
   keyOptions,
   type MfaStep,
   type SignIn,
+  setupStatus,
   startTotp,
   type TotpSetup,
   verifyCode,
@@ -26,6 +29,7 @@ type SecondStepProps = {
   keys?: boolean;
   /** The new authenticator's secret when already known (tests); fetched otherwise. */
   setup?: TotpSetup;
+  accessTokenChoice?: boolean;
 };
 
 type Problem = { message: string } | null;
@@ -37,7 +41,15 @@ const EXPIRED = "This step timed out. Start over and sign in again.";
  * authenticator app, a security key, or a recovery code. An account whose role needs a factor and
  * has none sets up an authenticator app here first.
  */
-export function SecondStep({ url, step, onSession, onCancel, keys, setup }: SecondStepProps) {
+export function SecondStep({
+  url,
+  step,
+  onSession,
+  onCancel,
+  keys,
+  setup,
+  accessTokenChoice,
+}: SecondStepProps) {
   const [error, setError] = useState<Problem>(null);
   const [busy, setBusy] = useState(false);
   const [waitUntil, setWaitUntil] = useState(0);
@@ -76,8 +88,11 @@ export function SecondStep({ url, step, onSession, onCancel, keys, setup }: Seco
         url={url}
         challenge={step.challenge}
         initial={setup}
+        accessTokenChoice={accessTokenChoice}
         onError={setError}
-        onCode={(code) => attempt(() => confirmCode(url, step.challenge, code))}
+        onCode={(code, tokens) =>
+          attempt(() => confirmCode(url, step.challenge, code, undefined, tokens))
+        }
         {...shared}
       />
     );
@@ -206,6 +221,7 @@ export function CodeForm({
   onCode,
   onCancel,
   confirm = false,
+  confirmDisabled = false,
   label = "Second sign-in step",
   cancel = "Start Over",
 }: Shared & {
@@ -213,6 +229,7 @@ export function CodeForm({
   onCode: (code: string) => Promise<void>;
   /** Confirms a new authenticator instead of signing in with one. */
   confirm?: boolean;
+  confirmDisabled?: boolean;
   /** The form's accessible name. */
   label?: string;
   /** The cancel button's text. */
@@ -222,6 +239,7 @@ export function CodeForm({
   const [code, setCode] = useState("");
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    if (blocked || confirmDisabled) return;
     void onCode(code);
   };
   return (
@@ -266,7 +284,7 @@ export function CodeForm({
         <button type="button" className="secondary-button" disabled={blocked} onClick={onCancel}>
           {cancel}
         </button>
-        <button type="submit" className="primary-button" disabled={blocked}>
+        <button type="submit" className="primary-button" disabled={blocked || confirmDisabled}>
           {confirm ? "Confirm" : "Verify"}
         </button>
       </div>
@@ -279,6 +297,7 @@ function Enrollment({
   url,
   challenge,
   initial,
+  accessTokenChoice,
   error,
   blocked,
   onError,
@@ -288,12 +307,31 @@ function Enrollment({
   url: string;
   challenge: string;
   initial?: TotpSetup;
+  accessTokenChoice?: boolean;
   onError: (problem: Problem) => void;
-  onCode: (code: string) => Promise<void>;
+  onCode: (code: string, tokens?: AccessTokenChoice) => Promise<void>;
 }) {
   const [setup, setSetup] = useState<TotpSetup | null>(initial ?? null);
+  const [policy, setPolicy] = useState(accessTokenChoice);
+  const [tokens, setTokens] = useState<AccessTokenChoice>();
   // Each start makes a new secret, so the screen starts one once.
   const started = useRef(initial !== undefined);
+
+  useEffect(() => {
+    if (accessTokenChoice !== undefined) return;
+    let active = true;
+    setupStatus(url).then(
+      (settings) => {
+        if (active) setPolicy(settings.accessTokenChoice);
+      },
+      (error: unknown) => {
+        if (active) onError({ message: describe(error) });
+      }
+    );
+    return () => {
+      active = false;
+    };
+  }, [accessTokenChoice, url, onError]);
 
   useEffect(() => {
     if (started.current) return;
@@ -318,12 +356,16 @@ function Enrollment({
               {grouped(setup.secret)}
             </p>
           </div>
+          {policy !== undefined && (
+            <FactorTokens asks={policy} choice={tokens} onChoice={setTokens} />
+          )}
           <CodeForm
             recovery={false}
             confirm
             error={error}
             blocked={blocked}
-            onCode={onCode}
+            confirmDisabled={policy === undefined || (policy && !tokens)}
+            onCode={(code) => onCode(code, policy ? tokens : undefined)}
             onCancel={onCancel}
           />
         </>

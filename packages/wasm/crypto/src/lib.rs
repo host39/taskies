@@ -15,6 +15,8 @@ mod ring;
 mod sharing;
 mod vault;
 
+pub use ring::combine_group_pages;
+
 use js_sys::Error;
 use rsauth::vault::VaultError;
 use serde::Serialize;
