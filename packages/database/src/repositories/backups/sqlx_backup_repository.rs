@@ -10,6 +10,7 @@ use taskies_core::{
 };
 use uuid::Uuid;
 
+use crate::repositories::query_error;
 use crate::types::DbPool;
 
 /// Unix milliseconds of a `timestamptz` column.
@@ -118,7 +119,7 @@ impl BackupRepository for SqlxBackupRepository {
         .bind(user)
         .fetch_optional(&self.pool)
         .await
-        .map_err(|error| DomainError::internal("database.backups.state.failed", error))?;
+        .map_err(query_error("database.backups.state.failed"))?;
         row.map(|row| {
             Ok(State {
                 settings: Settings::try_from(row.settings)?,
@@ -153,7 +154,7 @@ impl BackupRepository for SqlxBackupRepository {
         .bind(next_at)
         .execute(&self.pool)
         .await
-        .map_err(|error| DomainError::internal("database.backups.save.failed", error))?;
+        .map_err(query_error("database.backups.save.failed"))?;
         Ok(())
     }
 
@@ -167,7 +168,7 @@ impl BackupRepository for SqlxBackupRepository {
         .bind(i64::try_from(limit).unwrap_or(i64::MAX))
         .fetch_all(&self.pool)
         .await
-        .map_err(|error| DomainError::internal("database.backups.due.failed", error))?;
+        .map_err(query_error("database.backups.due.failed"))?;
         rows.into_iter()
             .map(|row| Ok((row.user_id, Settings::try_from(row.settings)?)))
             .collect()
@@ -191,7 +192,7 @@ impl BackupRepository for SqlxBackupRepository {
         .bind(error)
         .execute(&self.pool)
         .await
-        .map_err(|error| DomainError::internal("database.backups.finish.failed", error))?;
+        .map_err(query_error("database.backups.finish.failed"))?;
         Ok(())
     }
 
@@ -204,7 +205,7 @@ impl BackupRepository for SqlxBackupRepository {
         .bind(user)
         .fetch_all(&self.pool)
         .await
-        .map_err(|error| DomainError::internal("database.backups.list.failed", error))?;
+        .map_err(query_error("database.backups.list.failed"))?;
         rows.into_iter().map(Snapshot::try_from).collect()
     }
 
@@ -224,7 +225,7 @@ impl BackupRepository for SqlxBackupRepository {
         .bind(snapshot.trigger.as_str())
         .execute(&self.pool)
         .await
-        .map_err(|error| DomainError::internal("database.backups.add.failed", error))?;
+        .map_err(query_error("database.backups.add.failed"))?;
         Ok(())
     }
 
@@ -234,7 +235,7 @@ impl BackupRepository for SqlxBackupRepository {
             .bind(id)
             .execute(&self.pool)
             .await
-            .map_err(|error| DomainError::internal("database.backups.remove.failed", error))?;
+            .map_err(query_error("database.backups.remove.failed"))?;
         Ok(())
     }
 }

@@ -71,8 +71,8 @@ impl ApiContext {
             level: config.log_level,
         })?;
 
+        migrate::prepare_startup(&config.db, config.auto_migrate).await?;
         let db = taskies_database::create_pool(&config.db);
-        migrate::prepare(&db, config.auto_migrate).await?;
         // rsauth's SMTP mailer (`AUTH_SMTP_*`) sends email sign-in codes, password recovery,
         // and signup approval mail; rsauth fails to start without one while those are on.
         let vars = auth_vars(&env);
