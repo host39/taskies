@@ -4,7 +4,7 @@ use taskies_client::{Answer, Api, BridgeError, BridgeResult, records, records::C
 mod support;
 
 fn task(id: &str) -> Value {
-    json!({"id":id, "title":"Milk", "projectId":"home", "createdAt":1, "updatedAt":2})
+    json!({"id":id, "title":"Milk", "projectId":"inbox", "createdAt":1, "updatedAt":2})
 }
 
 #[test]
@@ -56,15 +56,42 @@ fn encrypted_list_checks_the_same_rows_before_replacing_valid_data() {
     let mut random = |bytes: &mut [u8]| getrandom::fill(bytes).expect("random");
     let keys = Keys::generate(&mut random);
     let mut server = support::Server::new(keys.clone());
-    let group = server.create(true);
+    let group = server.join("home");
+    let private_group = server.create("private", false);
     let group_id = group.id.clone();
     let mut own = task("bread");
     own["projectId"] = json!("private");
     own["labels"] = json!(["mine"]);
-    let private = taskies_crypto::seal(&keys, &mut random, "tasks", "bread", &own).expect("seal");
+    let parts =
+        taskies_domain::sync::split(taskies_domain::sync::Kind::Tasks, &own).expect("split");
+    let private = Shared {
+        list: "private".into(),
+        group: private_group.id,
+        shared: taskies_crypto::seal_part(
+            &private_group.keys,
+            &mut random,
+            Part::Shared,
+            "tasks",
+            "bread",
+            &parts.shared,
+        )
+        .expect("seal"),
+        own: Some(
+            taskies_crypto::seal_part(
+                &keys,
+                &mut random,
+                Part::Own,
+                "tasks",
+                "bread",
+                &Value::Object(parts.own),
+            )
+            .expect("seal"),
+        ),
+    };
     let mut cache = Cache::sealed(keys, vec![], Access::Server);
     server.read(&mut cache).expect("round");
-    let mut row = |id: &str, seq: i64, data: Value| {
+    let mut row = |id: &str, seq: i64, mut data: Value| {
+        data["projectId"] = json!("home");
         let envelope = Shared {
             list: "home".into(),
             group: group_id.clone(),
@@ -89,11 +116,13 @@ fn encrypted_list_checks_the_same_rows_before_replacing_valid_data() {
     }
     rows.push(row("second", 7, task("second")));
     rows.push(json!({"kind":"tasks","id":"bread","seq":8,"data":private}));
-    cache.pull(&json!({"cursor":8,"shares":[{"id":"home","role":"editor","owner":"other","group":group_id}],"pull":rows})).expect("pull");
+    cache.pull(&json!({"cursor":8,"shares":[{"id":"home","role":"editor","owner":support::OWNER,"group":group_id}],"pull":rows})).expect("pull");
     assert_eq!(cache.take_skipped(), 5);
     let received = cache.records();
     assert_eq!(received.len(), 3);
-    assert_eq!(received[0].data, Some(own));
+    let bread = received[0].data.as_ref().expect("private");
+    assert_eq!(bread["projectId"], "private");
+    assert_eq!(bread["labels"], own["labels"]);
     let milk = received[1].data.as_ref().expect("initial milk");
     assert_eq!(milk["title"], "Milk");
     assert_eq!(milk["labels"], json!([]));

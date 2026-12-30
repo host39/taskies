@@ -12,7 +12,8 @@ use serde_json::{Value, json};
 
 use crate::{Answer, Api, BridgeError, BridgeResult, records::Cache};
 
-const ACCOUNT: &str = "01890a5d-ac96-774b-bcce-b302099a8057";
+pub(crate) const OWNER: &str = "018f0000-0000-7000-8000-000000000001";
+pub(crate) const ACCOUNT: &str = "01890a5d-ac96-774b-bcce-b302099a8057";
 
 pub(crate) fn random(bytes: &mut [u8]) {
     getrandom::fill(bytes).expect("random");
@@ -33,6 +34,7 @@ pub(crate) struct Server {
     pub(crate) pull: Mutex<Value>,
     pub(crate) first: Mutex<Option<GroupPage>>,
     ring: KeyRing,
+    created: Mutex<Vec<GroupEdit>>,
 }
 
 impl Server {
@@ -52,6 +54,7 @@ impl Server {
             keys,
             trust: Trust::new(),
             ring: KeyRing::new(),
+            created: Mutex::new(vec![]),
             calls: AtomicUsize::new(0),
             fail: AtomicBool::new(false),
             pull: Mutex::new(Value::Null),
@@ -59,8 +62,8 @@ impl Server {
         }
     }
 
-    pub(crate) fn create(&mut self, shared: bool) -> Group {
-        let group = new_id(&mut random);
+    pub(crate) fn create(&mut self, list: &str, shared: bool) -> Group {
+        let group = taskies_crypto::list_group(ACCOUNT, list);
         let mut operations = vec![Operation::Create {
             group: group.clone(),
             parent: None,
@@ -73,6 +76,67 @@ impl Server {
             });
         }
         self.plan(&operations)
+    }
+
+    /// The caller is a recipient of another account's signed list group.
+    pub(crate) fn join(&mut self, list: &str) -> Group {
+        let owner = Identity::generate(&mut random, OWNER).expect("owner");
+        let keys = Keys::generate(&mut random);
+        let mut trust = Trust::new();
+        trust
+            .accept(ACCOUNT, &self.identity.public(), true)
+            .expect("recipient");
+        self.trust
+            .accept(OWNER, &owner.public(), true)
+            .expect("owner");
+        let caller = Caller {
+            identity: &owner,
+            keys: &keys,
+            access: Access::EndToEnd,
+        };
+        let mut ring = KeyRing::new();
+        ring.begin(caller.access, &trust);
+        let id = taskies_crypto::list_group(OWNER, list);
+        let operations = [
+            Operation::Create {
+                group: id.clone(),
+                parent: None,
+            },
+            Operation::Share {
+                group: id.clone(),
+                people: vec![ACCOUNT.into()],
+                inside: vec![],
+            },
+        ];
+        let people = People::from([(ACCOUNT.into(), Some(self.identity.public()))]);
+        let Planned::Ready(plan) = ring
+            .plan(&mut random, caller, (&trust, 1), &operations, &people)
+            .expect("share")
+        else {
+            panic!("missing grant")
+        };
+        let edit = &plan.request().groups[0];
+        let keys = plan.group(&id).expect("group").keys().clone();
+        let mut group = state(edit, &keys, &self.identity, None);
+        group.own = None;
+        group.grant = Some(
+            edit.grants
+                .iter()
+                .find(|grant| grant.account == ACCOUNT)
+                .expect("grant")
+                .sealed
+                .clone(),
+        );
+        group.members.push(Person {
+            account: OWNER.into(),
+            accepted: true,
+            open: false,
+            signing: owner.public().signing,
+            vouch: None,
+        });
+        self.page.groups.push(group);
+        self.page.position += 1;
+        Group { id, keys }
     }
 
     pub(crate) fn plan(&mut self, operations: &[Operation]) -> Group {
@@ -172,10 +236,10 @@ fn state(
 impl Api for Server {
     async fn send_as(
         &self,
-        _: Method,
+        method: Method,
         path: &str,
         _: Option<&str>,
-        _: Option<&Value>,
+        request: Option<&Value>,
         _: &str,
     ) -> BridgeResult<Answer> {
         self.calls.fetch_add(1, Ordering::Relaxed);
@@ -194,8 +258,52 @@ impl Api for Server {
                 data["revision"] = json!(revision);
                 json!({"data":data})
             }
+            "api/auth/sharing/changes" => {
+                assert_eq!(method, Method::POST);
+                let body = request.expect("change");
+                let groups = body["groups"].as_array().expect("groups");
+                assert!(
+                    groups
+                        .iter()
+                        .all(|edit| edit["new"] == true && edit["own"].is_object())
+                );
+                if groups.iter().any(|edit| {
+                    self.page
+                        .groups
+                        .iter()
+                        .any(|existing| existing.id == edit["id"])
+                }) {
+                    return Ok(Answer {
+                        status: 409,
+                        body: json!({"error":{"code":"SHARING_CONFLICT"}}),
+                    });
+                }
+                *self.created.lock().expect("groups") =
+                    serde_json::from_value(body["groups"].clone()).expect("group edits");
+                let revision = body["trust"]["revision"]
+                    .as_i64()
+                    .map(|revision| revision + 1);
+                json!({"data":{"history":self.page.history,"position":self.page.position+1,"revision":revision}})
+            }
             "api/auth/vault/retired" => json!({"items":[]}),
-            "api/v1/sync" => self.pull.lock().expect("pull").take(),
+            "api/v1/sync" => {
+                if let Some(push) = request.and_then(|body| body["push"].as_array()) {
+                    let created = self.created.lock().expect("groups");
+                    let accepted = push
+                        .iter()
+                        .map(|row| {
+                            let data =
+                                taskies_crypto::parse_shared(&row["data"]).expect("list envelope");
+                            assert_eq!(data.group, taskies_crypto::list_group(ACCOUNT, &data.list));
+                            assert!(created.iter().any(|edit| edit.id == data.group));
+                            json!({"id":row["id"],"kind":row["kind"],"seq":1})
+                        })
+                        .collect::<Vec<_>>();
+                    json!({"accepted":accepted,"cursor":1})
+                } else {
+                    self.pull.lock().expect("pull").take()
+                }
+            }
             path if path.starts_with("api/auth/sharing/groups?since=") => {
                 let mut page = self
                     .first

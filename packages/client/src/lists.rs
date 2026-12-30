@@ -1,6 +1,5 @@
-//! The keys of encrypted lists that are shared (`docs/e2ee.md`, "Shared Lists"): opens the
-//! account's sharing key and the groups of the lists it reads. It accepts no keys, invites nobody
-//! and changes no group: a person does that in an app, where they can compare codes.
+//! Open list keys and create private groups for new projects. Invitations, key acceptance
+//! and membership changes stay in the apps, where a person can compare codes.
 
 use std::fmt;
 
@@ -8,12 +7,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use http::Method;
 use rsauth::vault::{
-    Access, Caller, GroupPage, GroupState, HeldGroup, Identity, KeyRing, Keys, Sharing, Trust,
-    VaultError,
+    Access, Caller, Changed, GroupPage, GroupState, HeldGroup, Identity, KeyRing, Keys, Operation,
+    People, Planned, Sharing, Trust, VaultError,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
+use taskies_crypto::list_group;
 
 use crate::api::Api;
 use crate::error::{BridgeError, BridgeResult};
@@ -34,17 +34,19 @@ struct Open {
     ring: KeyRing,
 }
 
-/// The open groups, and which list each one encrypts.
+/// Keep the owner identity pinned while a list is present. A later sync response may
+/// revoke edit access, but cannot redirect a write to another owner's list.
+struct Membership {
+    owner: String,
+    active: bool,
+    edit: bool,
+}
+
 #[derive(Default)]
 pub struct Lists {
     open: Option<Open>,
-    /// The account's own lists, by what their project records say under the account's key.
-    own: BTreeMap<String, String>,
-    /// Every list of the account's own. The server cannot give one to somebody else, which would
-    /// encrypt it for their group.
     mine: BTreeSet<String>,
-    /// Lists of others, by what the server said when each one came.
-    joined: BTreeMap<String, String>,
+    joined: BTreeMap<String, Membership>,
 }
 
 impl fmt::Debug for Lists {
@@ -52,7 +54,7 @@ impl fmt::Debug for Lists {
         formatter
             .debug_struct("Lists")
             .field("open", &self.open.is_some())
-            .field("owned", &self.own.len())
+            .field("owned", &self.mine.len())
             .field("joined", &self.joined.len())
             .finish_non_exhaustive()
     }
@@ -99,61 +101,156 @@ impl Lists {
         }
     }
 
-    /// The group that encrypts a list.
-    pub fn group(&self, list: &str) -> Option<&str> {
-        let theirs = || self.joined.get(list).filter(|_| !self.mine.contains(list));
-        self.own.get(list).or_else(theirs).map(String::as_str)
+    /// A private group is authenticated under the account key. Shared groups must
+    /// identify the expected owner as a manager in the verified header.
+    pub fn group(&self, list: &str) -> Option<String> {
+        let open = self.open.as_ref()?;
+        let owner = if self.joined(list) {
+            let membership = self.joined.get(list)?;
+            if !membership.active || membership.owner == open.account {
+                return None;
+            }
+            &membership.owner
+        } else {
+            &open.account
+        };
+        let id = list_group(owner, list);
+        let held = open.ring.group(&id)?;
+        if !held.accepted() || held.parent().is_some() {
+            return None;
+        }
+        let verified = match held.header() {
+            None => owner == &open.account,
+            Some(header) => header
+                .member(owner)
+                .is_some_and(|member| member.manager && !member.inherited),
+        };
+        verified.then_some(id)
     }
 
-    /// The group that encrypts a list, and its current key.
-    pub fn seals(&self, account: &Keys, list: &str) -> Option<(&str, Option<&Keys>)> {
+    pub fn seals(&self, account: &Keys, list: &str) -> Option<(String, &Keys)> {
+        let open = self.open.as_ref()?;
+        if self.joined(list) && !self.joined.get(list)?.edit {
+            return None;
+        }
         let group = self.group(list)?;
-        Some((
-            group,
-            self.open
-                .as_ref()
-                .and_then(|open| open.ring.writing(account, &open.trust, group)),
-        ))
+        let keys = open.ring.writing(account, &open.trust, &group)?;
+        Some((group, keys))
     }
 
-    /// Whether somebody else owns the list.
     pub fn joined(&self, list: &str) -> bool {
         !self.mine.contains(list) && self.joined.contains_key(list)
     }
 
-    /// Notes a list with a record that only the account itself can have written.
-    pub fn claim(&mut self, list: &str) {
+    pub(crate) fn claim(&mut self, list: &str) {
         self.mine.insert(list.to_owned());
     }
 
-    /// Takes the group of a list of the account's own from its project record.
-    pub fn set_own(&mut self, list: &str, group: Option<&str>) {
-        self.claim(list);
-        match group {
-            Some(group) => self.own.insert(list.to_owned(), group.to_owned()),
-            None => self.own.remove(list),
-        };
-    }
-
-    /// Takes the lists of others from a sync answer's `shares`. One that is `here` keeps its group:
-    /// with another one, the server could have what is written to it encrypted for other people.
     pub fn set_joined(&mut self, shares: &[Value], here: impl Fn(&str) -> bool) {
-        self.joined.retain(|list, _| here(list));
-        let named: Vec<_> = shares
-            .iter()
-            .filter(|share| share["role"] != "owner")
-            .filter_map(|share| {
-                let list = share["id"].as_str()?.to_owned();
-                Some((list, share["group"].as_str()?.to_owned()))
-            })
-            .collect();
-        for (list, group) in named {
-            self.joined.entry(list).or_insert(group);
+        self.joined.retain(|list, membership| {
+            membership.active = false;
+            here(list)
+        });
+        for share in shares {
+            let (Some(list), Some(owner), Some(role @ ("editor" | "viewer"))) = (
+                share["id"].as_str(),
+                share["owner"].as_str(),
+                share["role"].as_str(),
+            ) else {
+                continue;
+            };
+            let membership = self
+                .joined
+                .entry(list.to_owned())
+                .or_insert_with(|| Membership {
+                    owner: owner.to_owned(),
+                    active: false,
+                    edit: false,
+                });
+            membership.active = membership.owner == owner;
+            membership.edit = role == "editor";
         }
     }
 
+    /// Plan only missing, locally created projects. A competing device may have
+    /// committed the same group, in which case the caller must read its key.
+    pub(crate) async fn create(
+        &mut self,
+        server: &impl Api,
+        token: &str,
+        keys: &Keys,
+        access: Access,
+        lists: &BTreeSet<String>,
+        seen: &mut Option<Seen>,
+    ) -> BridgeResult<()> {
+        for attempt in 0..2 {
+            let open = self.open.as_mut().ok_or(BridgeError::Tampered)?;
+            let operations: Vec<_> = lists
+                .iter()
+                .map(|list| list_group(&open.account, list))
+                .filter(|id| open.ring.group(id).is_none())
+                .map(|group| Operation::Create {
+                    group,
+                    parent: None,
+                })
+                .collect();
+            if operations.is_empty() {
+                break;
+            }
+            let caller = Caller {
+                identity: &open.identity,
+                keys,
+                access,
+            };
+            let Planned::Ready(plan) = open
+                .ring
+                .plan(
+                    &mut |bytes: &mut [u8]| server.fill(bytes),
+                    caller,
+                    (&open.trust, open.revision),
+                    &operations,
+                    &People::new(),
+                )
+                .map_err(sharing_error)?
+            else {
+                return Err(BridgeError::Tampered);
+            };
+            let answer = server
+                .send(
+                    Method::POST,
+                    "api/auth/sharing/changes",
+                    Some(token),
+                    Some(&json!(plan.request())),
+                )
+                .await?;
+            if attempt == 0 && answer.status == 409 && answer.code() == Some("SHARING_CONFLICT") {
+                self.read(server, token, keys, access, seen).await?;
+                continue;
+            }
+            if !answer.ok() {
+                return Err(answer.error());
+            }
+            let changed: Changed = serde_json::from_value(answer.body["data"].clone())
+                .map_err(|_| BridgeError::Tampered)?;
+            if let Some(revision) = changed.revision {
+                if revision <= open.revision {
+                    return Err(BridgeError::Restored);
+                }
+                open.revision = revision;
+                *seen = Some(Seen {
+                    kid: keys.kid().to_string(),
+                    revision,
+                });
+            }
+            open.ring.done(&mut open.trust, *plan, &changed);
+            break;
+        }
+        self.mine.extend(lists.iter().cloned());
+        Ok(())
+    }
+
     /// Drop open group material between hosted tool calls. Keep the list ownership and
-    /// group bindings checked during the grant's previous calls.
+    /// member identities checked during the grant's previous calls.
     pub(crate) fn release_keys(&mut self) {
         self.open = None;
     }

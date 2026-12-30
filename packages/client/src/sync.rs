@@ -247,10 +247,7 @@ pub async fn run(
         ));
     };
     let mut refused = Vec::new();
-    // A key that was replaced since would be refused.
-    if cache.names_group(&puts) {
-        cache.read_keys(server, token).await?;
-    }
+    cache.prepare_keys(server, token, &puts).await?;
     for chunk in puts.chunks(BATCH) {
         let mut random = |bytes: &mut [u8]| server.fill(bytes);
         let changes = cache.changes(chunk, &mut random)?;

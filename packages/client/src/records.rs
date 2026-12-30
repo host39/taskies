@@ -11,7 +11,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use rsauth::vault::{Access, Envelope, Keys, Random, VaultError};
 use serde_json::{Value, json};
 use taskies_crypto::{Part, Shared};
-use taskies_domain::sync::{INBOX_ID, Kind, Parts, join_incoming, list_of, member_view, split};
+use taskies_domain::sync::{
+    INBOX_ID, Kind, Parts, join_incoming, list_of, member_view, shareable, split,
+};
 use taskies_tools::{Put, Record};
 
 use crate::api::Api;
@@ -84,10 +86,8 @@ impl Sealer {
             // The tools use attachment metadata and never open the file.
             data.remove("key");
         }
-        if parsed == Kind::Projects {
-            self.lists.set_own(id, None);
-        } else if let Some(list) = list_of(parsed, &opened) {
-            self.lists.claim(list);
+        if list_of(parsed, &opened).is_some_and(|list| list != INBOX_ID) {
+            return Err(Closed::Refused("list record under the account key"));
         }
         Ok(opened)
     }
@@ -120,15 +120,14 @@ impl Sealer {
                 self.any(|keys| taskies_crypto::open_part(keys, Part::Own, kind, id, envelope))?
             }
         };
-        let mut own = own.as_object_mut().map(std::mem::take).unwrap_or_default();
-        let group = own.remove("group");
+        let own = own.as_object_mut().map(std::mem::take).unwrap_or_default();
         let mut opened = join_incoming(parsed, id, &data.list, Parts { shared, own })
             .map_err(|_| Closed::Invalid)?;
         if parsed == Kind::Projects {
             opened["inbox"] = Value::Bool(false);
         }
         // A join may repeat an old record with a new sequence. Check its shared fields
-        // before letting a project change the list binding.
+        // before replacing an entry under a retired key.
         if outdated {
             let copy = previous
                 .filter(|entry| list_of(parsed, &entry.data) == Some(data.list.as_str()))
@@ -140,22 +139,16 @@ impl Sealer {
                 return Err(Closed::Outdated);
             }
         }
-        if parsed == Kind::Projects
-            && let Some(group) = group
-        {
-            let agreed = (group == data.group.as_str()).then_some(data.group.as_str());
-            self.lists.set_own(&data.list, agreed);
+        if self.lists.group(&data.list).as_deref() != Some(&data.group) {
+            return Err(Closed::Refused("another group"));
         }
-        match self.lists.group(&data.list) {
-            Some(group) if group == data.group => Ok(opened),
-            Some(_) => Err(Closed::Refused("another group")),
-            // The list's project may still come.
-            None => Err(Closed::Waits(data.group.clone())),
+        if !self.lists.joined(&data.list) {
+            self.lists.claim(&data.list);
         }
+        Ok(opened)
     }
 
-    /// The data to push for a write: under the list's group key when it has one, else under the
-    /// account's.
+    /// Only the Inbox and records outside lists may use the account envelope.
     fn seal(
         &self,
         random: &mut dyn Random,
@@ -164,33 +157,31 @@ impl Sealer {
         data: &Value,
     ) -> BridgeResult<Value> {
         let own = &self.keys[0];
-        let parsed = Kind::parse(kind);
-        let list = parsed.and_then(|kind| list_of(kind, data));
-        let sealed = match (
-            parsed,
-            list,
-            list.and_then(|list| self.lists.seals(own, list)),
-        ) {
-            (Some(parsed), Some(list), Some((group, keys))) => {
-                let keys = keys.ok_or_else(|| {
+        let parsed = Kind::parse(kind)
+            .ok_or_else(|| BridgeError::Internal(format!("unknown kind {kind}")))?;
+        let list = list_of(parsed, data);
+        if shareable(parsed) && list.is_none() {
+            return Err(BridgeError::Internal(format!("missing list on {kind}")));
+        }
+        let sealed = match list {
+            Some(list) if list != INBOX_ID => {
+                let (group, keys) = self.lists.seals(own, list).ok_or_else(|| {
                     BridgeError::Refused("The key of this list cannot be used here at the moment. Open Taskies on a device, let it sync, then try again.".into())
                 })?;
-                let mut parts = split(parsed, data)
+                let parts = split(parsed, data)
                     .ok_or_else(|| BridgeError::Internal(format!("a tool wrote a bad {kind}")))?;
-                if parsed == Kind::Projects {
-                    parts.own.insert("group".to_owned(), json!(group));
-                }
                 let mut part = |keys: &Keys, part: Part, data: &Value| {
                     taskies_crypto::seal_part(keys, random, part, kind, id, data).map_err(internal)
                 };
                 let shared = part(keys, Part::Shared, &parts.shared)?;
-                let private = match self.lists.joined(list) {
-                    true => None,
-                    false => Some(part(own, Part::Own, &Value::Object(parts.own))?),
+                let private = if self.lists.joined(list) || parts.own.is_empty() {
+                    None
+                } else {
+                    Some(part(own, Part::Own, &Value::Object(parts.own))?)
                 };
                 serde_json::to_value(Shared {
                     list: list.to_owned(),
-                    group: group.to_owned(),
+                    group,
                     shared,
                     own: private,
                 })
@@ -353,18 +344,58 @@ impl Cache {
     pub(crate) fn names_group(&self, puts: &[Put]) -> bool {
         puts.iter()
             .filter_map(|put| list_of(Kind::parse(&put.kind)?, put.data.as_ref()?))
-            .any(|list| self.sealer.lists.group(list).is_some())
+            .any(|list| list != INBOX_ID)
     }
 
-    /// Read a project's binding before retrying tasks that depend on it.
+    pub(crate) async fn prepare_keys(
+        &mut self,
+        server: &impl Api,
+        token: &str,
+        puts: &[Put],
+    ) -> BridgeResult<()> {
+        if !self.names_group(puts) {
+            return Ok(());
+        }
+        self.read_keys(server, token).await?;
+        let new_lists = puts
+            .iter()
+            .filter(|put| {
+                put.kind == Kind::Projects.as_str()
+                    && put.id != INBOX_ID
+                    && put.data.as_ref().and_then(|row| row["id"].as_str()) == Some(&put.id)
+                    && !self.sealer.lists.joined(&put.id)
+                    && !self
+                        .records
+                        .contains_key(&(put.kind.clone(), put.id.clone()))
+                    && !self
+                        .waiting
+                        .contains_key(&(put.kind.clone(), put.id.clone()))
+            })
+            .map(|put| put.id.clone())
+            .collect::<BTreeSet<_>>();
+        if !new_lists.is_empty() {
+            let Sealer {
+                access,
+                keys,
+                lists,
+            } = &mut self.sealer;
+            lists
+                .create(
+                    server,
+                    token,
+                    &keys[0],
+                    *access,
+                    &new_lists,
+                    &mut self.sharing,
+                )
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Retry waiting rows after the next key round.
     pub fn retry(&mut self) {
-        let mut waited: Vec<Value> = std::mem::take(&mut self.waiting)
-            .into_values()
-            .map(|(_, item)| item)
-            .collect();
-        // A project says which group its list has.
-        waited.sort_by_key(|item| item["kind"] != Kind::Projects.as_str());
-        for item in waited {
+        for (_, item) in std::mem::take(&mut self.waiting).into_values() {
             self.store(&item);
         }
     }
@@ -431,6 +462,11 @@ impl Cache {
                     && let Some(list) = list_of(kind, &entry.data)
                     && self.sealer.lists.joined(list)
                 {
+                    if self.sealer.lists.seals(self.key(), list).is_none() {
+                        return Err(BridgeError::Refused(
+                            "The source list cannot be edited.".into(),
+                        ));
+                    }
                     change["sourceList"] = json!(list);
                 }
                 Ok(change)
@@ -671,52 +707,55 @@ mod tests {
 
     #[test]
     fn shared_lists_use_their_groups_key() {
-        const OWNER: &str = "018f0000-0000-7000-8000-000000000001";
-        let mut random = |bytes: &mut [u8]| getrandom::fill(bytes).expect("random");
-        let mut server = Server::new(keys(9));
-        let group = server.create(true);
-        let id = group.id.clone();
-        let shared = |kind: &str, record: &str, shared: Value, own: Option<Value>| {
-            let mut random = |bytes: &mut [u8]| getrandom::fill(bytes).expect("random");
-            let mut part = |keys: &Keys, part, data: &Value| {
-                taskies_crypto::seal_part(keys, &mut random, part, kind, record, data)
-                    .expect("seal")
-            };
-            json!(Shared {
-                list: "p1".into(),
-                group: id.clone(),
-                shared: part(&group.keys, Part::Shared, &shared),
-                own: own.map(|own| part(&keys(9), Part::Own, &own)),
-            })
-        };
-        let project = json!({ "id": "p1", "name": "Home", "createdAt": 1, "updatedAt": 1 });
-        let task = json!({ "id": "t1", "projectId": "p1", "title": "Milk", "labels": [],
-                           "createdAt": 1, "updatedAt": 1 });
-        let put = |data: &Value| Put {
-            kind: "tasks".into(),
-            id: "t1".into(),
-            data: Some(data.clone()),
-            updated_at: 2,
-        };
-        let pull = |own: bool| {
-            let part = |own_part: Value| own.then_some(own_part);
-            json!({
-                "cursor": 2,
-                "shares": [{ "id": "p1", "role": if own { "owner" } else { "editor" },
-                             "owner": OWNER, "group": id }],
-                "pull": [
-                    { "kind": "projects", "id": "p1", "seq": 1,
-                      "data": shared("projects", "p1", project.clone(), part(json!({ "group": id }))) },
-                    { "kind": "tasks", "id": "t1", "seq": 2,
-                      "data": shared("tasks", "t1", task.clone(), part(json!({ "labels": ["l1"] }))) },
-                    // The server put a record of the list under another one's id.
-                    { "kind": "tasks", "id": "t2", "seq": 2,
-                      "data": shared("tasks", "t2", json!({ "id": "t2", "projectId": "p2" }), None) },
-                ],
-            })
-        };
-
         for own in [true, false] {
+            let mut random = |bytes: &mut [u8]| getrandom::fill(bytes).expect("random");
+            let mut server = Server::new(keys(9));
+            let group = if own {
+                server.create("p1", true)
+            } else {
+                server.join("p1")
+            };
+            let id = group.id.clone();
+            let shared = |kind: &str, record: &str, shared: Value, own: Option<Value>| {
+                let mut random = |bytes: &mut [u8]| getrandom::fill(bytes).expect("random");
+                let mut part = |keys: &Keys, part, data: &Value| {
+                    taskies_crypto::seal_part(keys, &mut random, part, kind, record, data)
+                        .expect("seal")
+                };
+                json!(Shared {
+                    list: "p1".into(),
+                    group: id.clone(),
+                    shared: part(&group.keys, Part::Shared, &shared),
+                    own: own.map(|own| part(&keys(9), Part::Own, &own)),
+                })
+            };
+            let project = json!({ "id": "p1", "name": "Home", "createdAt": 1, "updatedAt": 1 });
+            let task = json!({ "id": "t1", "projectId": "p1", "title": "Milk", "labels": [],
+                           "createdAt": 1, "updatedAt": 1 });
+            let put = |data: &Value| Put {
+                kind: "tasks".into(),
+                id: "t1".into(),
+                data: Some(data.clone()),
+                updated_at: 2,
+            };
+            let pull = |own: bool| {
+                let part = |own_part: Value| own.then_some(own_part);
+                json!({
+                    "cursor": 2,
+                    "shares": [{ "id": "p1", "role": if own { "owner" } else { "editor" },
+                                 "owner": if own {crate::support::ACCOUNT} else {crate::support::OWNER}, "group": id }],
+                    "pull": [
+                        { "kind": "projects", "id": "p1", "seq": 1,
+                          "data": shared("projects", "p1", project.clone(), None) },
+                        { "kind": "tasks", "id": "t1", "seq": 2,
+                          "data": shared("tasks", "t1", task.clone(), part(json!({ "labels": ["l1"] }))) },
+                        // The server put a record of the list under another one's id.
+                        { "kind": "tasks", "id": "t2", "seq": 2,
+                          "data": shared("tasks", "t2", json!({ "id": "t2", "projectId": "p2" }), None) },
+                    ],
+                })
+            };
+
             let mut cache = cache();
             cache.pull(&pull(own)).expect("pull");
             assert!(cache.records().is_empty());
@@ -767,7 +806,7 @@ mod tests {
     #[test]
     fn a_shared_list_only_takes_records_of_its_own_group() {
         let mut server = Server::new(keys(9));
-        let (right, other) = (server.create(true), server.create(true));
+        let (right, other) = (server.join("p1"), server.create("other", true));
         let row = |group: &Group, kind: &str, id: &str, data: Value, seq: i64| {
             let mut random = |bytes: &mut [u8]| getrandom::fill(bytes).expect("random");
             let sealed = Shared {
@@ -787,7 +826,7 @@ mod tests {
             json!({ "kind": kind, "id": id, "seq": seq, "data": sealed })
         };
         let task = |id: &str| json!({ "id": id, "projectId": "p1", "title": id, "createdAt": 1, "updatedAt": 1 });
-        let shares = |group: &Group| json!([{ "id": "p1", "role": "editor", "owner": "o", "group": group.id }]);
+        let shares = |group: &Group| json!([{ "id": "p1", "role": "editor", "owner": crate::support::OWNER, "group": group.id }]);
 
         let mut cache = cache();
         cache
@@ -814,34 +853,30 @@ mod tests {
             updated_at: 4,
         }];
         assert!(cache.names_group(&puts));
-        assert_eq!(cache.sealer.lists.group("p1"), Some(right.id.as_str()));
+        assert_eq!(cache.sealer.lists.group("p1"), Some(right.id));
     }
 
     #[test]
-    fn a_list_of_the_account_cannot_become_somebody_elses() {
+    fn rejects_account_only_records_and_writes_outside_the_inbox() {
         let mut cache = cache();
         let task = json!({ "id": "t1", "projectId": "p1", "title": "Milk", "createdAt": 1, "updatedAt": 1 });
-        cache
-            .pull(&json!({
-                "cursor": 1,
-                "shares": [{ "id": "p1", "role": "editor", "owner": "o", "group": "theirs" }],
-                "pull": [{ "kind": "tasks", "id": "t1", "data": sealed("tasks", "t1", &task), "seq": 1 }],
-            }))
-            .expect("pull");
+        cache.pull(&json!({
+            "cursor": 1,
+            "pull": [{ "kind": "tasks", "id": "t1", "data": sealed("tasks", "t1", &task), "seq": 1 }],
+        })).expect("pull");
+        assert_eq!(cache.take_skipped(), 1);
+        assert!(cache.records().is_empty());
         let puts = [Put {
             kind: "tasks".into(),
             id: "t1".into(),
-            data: Some(task.clone()),
+            data: Some(task),
             updated_at: 2,
         }];
-        assert!(!cache.names_group(&puts));
-        let mut random = |bytes: &mut [u8]| bytes.fill(2);
-        let changes = cache.changes(&puts, &mut random).expect("changes");
-        let envelope = taskies_crypto::parse(&changes[0]["data"]).expect("envelope");
-        assert_eq!(
-            taskies_crypto::open(&keys(9), "tasks", "t1", &envelope).expect("open"),
-            task
-        );
+        assert!(cache.names_group(&puts));
+        assert!(matches!(
+            cache.changes(&puts, &mut crate::support::random),
+            Err(BridgeError::Refused(_))
+        ));
     }
 
     #[test]
