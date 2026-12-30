@@ -1,6 +1,7 @@
 // The sharing routes of one account in memory (rsauth ADR-024): its sharing key, and groups that
 // only it is in.
 
+import { createHash } from "node:crypto";
 import type {
   SharingChangesRequest,
   SharingGroup,
@@ -26,12 +27,23 @@ type BatchGroup = {
   grants: Map<string, string>;
   slot: string | undefined;
 };
-type Member = { account: string; signing: string; inherited: boolean };
+type Member = { account: string; fingerprint: string; signing: string; inherited: boolean };
 
 const parsed = (signed: Signed) =>
   JSON.parse(signed.header) as { group: string; epoch: number; kid: string; members: Member[] };
 
 const PAGE_SIZE = 500;
+
+function fingerprint(account: string, key: SharingPublicKey): string {
+  const hash = createHash("sha256");
+  for (const field of [key.scheme, account, key.encryption, key.signing]) {
+    const bytes = Buffer.from(field);
+    const size = Buffer.alloc(4);
+    size.writeUInt32BE(bytes.length);
+    hash.update(size).update(bytes);
+  }
+  return hash.digest("base64url");
+}
 
 function refusal(status: number, code: string): Response {
   return Response.json({ error: code, code }, { status });
@@ -211,13 +223,15 @@ export class FakeSharing {
       accepted: true,
       members: members
         .filter(({ inherited }) => !inherited)
-        .map(({ account, signing }) => {
+        .map(({ account, fingerprint: previous, signing }) => {
           const self = account === this.user;
           const peer = this.people.get(account);
+          const current = self ? this.state?.publicKey : peer?.publicKey;
           return {
             account,
-            signing: (self ? this.state?.publicKey : peer?.publicKey)?.signing ?? signing,
-            vouch: (self ? this.state?.publicKey : peer?.publicKey)?.vouch,
+            fingerprint: current ? fingerprint(account, current) : previous,
+            signing: current?.signing ?? signing,
+            vouch: current?.vouch,
             accepted: self,
             open: self
               ? (vault?.slots.some(({ kind }) => kind === "server") ?? false)
@@ -262,6 +276,9 @@ export class FakeSharing {
   }
 
   answer(url: URL, method: string, body: unknown, vault?: VaultHeader): Response {
+    if (url.pathname === apiRoutes.listKeys && method === "POST") {
+      return this.changes((body as { keys: SharingChangesRequest }).keys);
+    }
     if (url.pathname === apiRoutes.cleanListKeys && method === "POST") {
       const { keys } = body as CleanListKeysRequest;
       return this.changes(keys as SharingChangesRequest, false);
@@ -273,8 +290,6 @@ export class FakeSharing {
     if (path === "" && vault) {
       return this.save(body as SharingUpdate, vault) ?? Response.json({ data: this.state });
     }
-    if (path === "/changes" && method === "POST")
-      return this.changes(body as SharingChangesRequest);
     if (path === "/people" && method === "POST") {
       return this.personAnswer(body as SharingPeopleRequest);
     }

@@ -3,6 +3,7 @@ import {
   sharingBodySchema,
   sharingChangedBodySchema,
   sharingChangedSchema,
+  sharingChangesRequestSchema,
   sharingGroupBodySchema,
   sharingGroupSchema,
   sharingPageBodySchema,
@@ -108,8 +109,8 @@ export class SharingRoutes extends AuthRoutes {
     return people;
   }
 
-  async changes(input: VaultInput, body: unknown) {
-    const response = await this.send(input, `/api${authRoutes.sharingChanges}`, "POST", body);
+  async changes(input: VaultInput, keys: unknown, lists?: string[]) {
+    const response = await this.send(input, apiRoutes.listKeys, "POST", { keys, lists });
     return (await parsed(response, sharingChangedBodySchema)).data;
   }
 
@@ -258,7 +259,6 @@ export class Groups {
         throw offline;
       throw error;
     }
-    // A failed unseal normally starts a fresh ring, which needs a server round to be useful.
     if (lists.seal() !== ring) {
       lists.free();
       throw offline;
@@ -558,6 +558,7 @@ export class Groups {
     if ([...groups.values()].every((id) => !this.problems.has(id) && this.group(id)?.manages)) {
       return groups;
     }
+    const byGroup = new Map(Array.from(groups, ([list, group]) => [group, list]));
     await this.change(
       () =>
         Array.from(groups.values()).flatMap((group): ListOperation[] => {
@@ -567,7 +568,19 @@ export class Groups {
           if (!current.manages) throw new GroupError(FORGED);
           return [];
         }),
-      false
+      false,
+      (keys) => {
+        if (!keys) return Promise.resolve(undefined);
+        const request = sharingChangesRequestSchema.parse(keys);
+        const created = (request.groups ?? [])
+          .filter((group) => group.new)
+          .map(({ id }) => {
+            const list = byGroup.get(id);
+            if (list === undefined) throw new GroupError(FORGED);
+            return list;
+          });
+        return this.routes.changes(this.input, request, created);
+      }
     );
     return groups;
   }

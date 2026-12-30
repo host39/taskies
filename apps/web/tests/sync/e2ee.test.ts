@@ -36,6 +36,7 @@ import { FakeSharing } from "@test/sharing";
 import { serverPublicKey, testVault } from "@test/vault";
 import { MemoryStore } from "@web/store/memory";
 import { syncKey } from "@web/store/types";
+import { confirmed } from "@web/sync/auth";
 import { Sync } from "@web/sync/engine";
 import type { KeyStore } from "@web/sync/keys";
 import { readState, TaskiesAdapter } from "@web/sync/taskies";
@@ -94,6 +95,7 @@ class Server {
   breaks: { path: string; after: number } | undefined;
   /** The second step is too old to replace the key (`STEP_UP_REQUIRED`). */
   stepUp = false;
+  reauth = false;
   /**
    * The server does not give out its copy of the key. It cannot hand one over here anyway:
    * `taskies.live.test.ts` covers that with a real server.
@@ -124,7 +126,11 @@ class Server {
     if (path.startsWith("/api/auth/vault/transfer")) return this.relay(path, init);
     if (path.startsWith("/api/auth/vault")) return this.keys(target, init);
     if (path === "/api/auth/me") return Response.json({ data: { id: this.sharing.user } });
-    if (path === apiRoutes.cleanListKeys || path.startsWith("/api/auth/sharing")) {
+    if (
+      path === apiRoutes.listKeys ||
+      path === apiRoutes.cleanListKeys ||
+      path.startsWith("/api/auth/sharing")
+    ) {
       const body: unknown = init.body ? JSON.parse(String(init.body)) : undefined;
       return this.sharing.answer(target, init.method ?? "GET", body, this.vault);
     }
@@ -255,6 +261,7 @@ class Server {
     if ((await digest(request.proof)) !== vault.verifier) return refusal(403, "PROOF_INVALID");
     if (this.conflict || request.epoch !== vault.epoch) return refusal(409, "VAULT_CONFLICT");
     if (path === "/api/auth/vault/rotate") {
+      if (this.reauth) return refusal(401, "REAUTH_REQUIRED");
       if (this.stepUp) return refusal(401, "STEP_UP_REQUIRED");
       const {
         retiredSeal,
@@ -494,6 +501,24 @@ describe("end-to-end encryption", () => {
     expect(forms(server)).toEqual([server.vault?.kid]);
     expect(JSON.stringify([...server.records.values()])).not.toContain("Buy a boat");
     expect(laptop.sync.encryption(laptop.id)).toMatchObject({ access: "server", unlocked: true });
+  });
+
+  test("sync waits for retired key history even when the current key has not changed", async () => {
+    const server = new Server();
+    const laptop = await device(server);
+    const task = await laptop.workspace.addTask({ title: "Keep it queued", projectId: "shared" });
+    server.breaks = { path: "/api/auth/vault/retired", after: 0 };
+
+    await laptop.sync.run(laptop.id, true);
+    expect(status(laptop)).toBe("offline");
+    expect(server.record("tasks", task.id)).toBeUndefined();
+    expect((await laptop.store.loadDevice()).outbox.some(({ record }) => record === task.id)).toBe(
+      true
+    );
+
+    await laptop.sync.run(laptop.id, true);
+    expect(status(laptop)).toBe("synced");
+    expect(server.record("tasks", task.id)).toBeDefined();
   });
 
   test("switching to only my devices encrypts again, and a new device must unlock", async () => {
@@ -1352,6 +1377,24 @@ describe("switching rules", () => {
 
 describe("replacing the key", () => {
   const NEW = "a passphrase for the new key";
+
+  test("confirming a stale sign-in retries the same prepared end-to-end encryption key", async () => {
+    const server = new Server();
+    const laptop = await device(server);
+    const before = structuredClone({ vault: server.vault, sharing: server.sharing.state });
+    const made = await laptop.sync.prepareKey(laptop.id, NEW);
+    server.reauth = true;
+    await confirmed(
+      async () => {
+        expect({ vault: server.vault, sharing: server.sharing.state }).toEqual(before);
+        expect(laptop.sync.hasSecret(laptop.id)).toBe(true);
+        server.reauth = false;
+      },
+      () => laptop.sync.replaceKey(laptop.id, made)
+    );
+    expect(server.vault?.kid).toBe(made.replacement.keys.kid);
+    expect(open(server)).toBe("end_to_end");
+  }, 20_000);
 
   test("rotation rewrites records and keeps the original attachment files", async () => {
     const server = new Server();

@@ -1,6 +1,7 @@
 //! Helpers for colocated route tests: the real app on rsauth's in-memory fakes and an in-memory
 //! record store, so no test needs Postgres.
 
+use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -17,21 +18,26 @@ use rsauth::vault::{
     Caller, GroupPage, Identity, KeyRing, Keys, OsRandom, Random, RecoveryKey, Trust, new_id,
 };
 use rsauth::{
-    AuthConfig, AuthMethod, Email, EmailConfig, ForwardConfig, GroupId, MfaConfig, NewAccounts,
-    OidcConfig, RsAuth, SignupConfig, Signups, UserId, VaultStatus, WebAuthnConfig,
+    AuthConfig, AuthMethod, Changed, ChangesInput, Email, EmailConfig, ForwardConfig, GroupId,
+    MfaConfig, NewAccounts, OidcConfig, Principal, RsAuth, SignupConfig, Signups, UserId,
+    VaultStatus, WebAuthnConfig,
 };
 use serde_json::{Value, json};
 use taskies_core::Ports;
+use taskies_core::ShareRepository;
 use taskies_core::testing::sharing::GroupLookup;
 use taskies_core::testing::{MemoryBlobs, MemoryRecords};
 use taskies_core::{DomainError, DomainResult, Environment, LogLevel};
 use taskies_database::{DbConfig, DbSsl};
+use taskies_middleware::HttpError;
+use tokio::sync::Mutex;
 use tower::ServiceExt;
 use uuid::Uuid;
 
 use crate::config::{AndroidConfig, AppConfig, AttachmentConfig, BackupConfig, BackupKey};
+use crate::helpers::groups::ListWrites;
 use crate::helpers::vaults::AuthVaults;
-use crate::{AppDependencies, backup_service, create_app};
+use crate::{AppDependencies, app_with_list_writes, backup_service};
 
 /// A stored record uses either the account envelope or a list envelope.
 pub(crate) fn is_sealed_record(data: &Value) -> bool {
@@ -354,6 +360,47 @@ pub(crate) async fn app_with(config: AppConfig) -> Router {
 
 struct FixtureGroupKeys(RsAuth);
 
+struct FixtureListWrites {
+    auth: RsAuth,
+    records: Arc<MemoryRecords>,
+    reserved: Mutex<HashSet<Uuid>>,
+}
+
+#[async_trait::async_trait]
+impl ListWrites for FixtureListWrites {
+    async fn save(
+        &self,
+        principal: &Principal,
+        changes: &ChangesInput,
+        new: &[(Uuid, String)],
+    ) -> Result<Changed, HttpError> {
+        let mut reserved = self.reserved.lock().await;
+        if new.iter().any(|(id, _)| reserved.contains(id)) {
+            return Err(DomainError::business_rule(
+                "The list key already exists.",
+                "SHARING_CONFLICT",
+            )
+            .into());
+        }
+        let saved = self
+            .auth
+            .sharing()
+            .change_groups(principal, changes)
+            .await?;
+        reserved.extend(new.iter().map(|(id, _)| *id));
+        Ok(saved)
+    }
+
+    async fn decline_all(&self, principal: &Principal) -> Result<(), HttpError> {
+        self.auth.sharing().decline_all(principal).await?;
+        let user = principal.user_id.as_uuid();
+        for invitation in self.records.invitations(user).await? {
+            self.records.decline(user, invitation.id).await?;
+        }
+        Ok(())
+    }
+}
+
 #[async_trait::async_trait]
 impl GroupLookup for FixtureGroupKeys {
     async fn group(&self, user: Uuid, group: &str) -> DomainResult<Option<VaultStatus>> {
@@ -387,15 +434,24 @@ fn app_on(config: AppConfig, auth: RsAuth) -> Router {
             vaults,
         },
     ));
-    create_app(AppDependencies {
-        config,
-        db,
-        auth,
-        shares: records.clone(),
-        records,
-        blobs,
-        backups,
-    })
+    let list_writes = Arc::new(FixtureListWrites {
+        auth: auth.clone(),
+        records: records.clone(),
+        reserved: Mutex::default(),
+    });
+    app_with_list_writes(
+        AppDependencies {
+            config,
+            db,
+            auth,
+            shares: records.clone(),
+            records,
+            blobs,
+            backups,
+        },
+        None,
+        list_writes,
+    )
 }
 
 pub(crate) async fn app() -> Router {

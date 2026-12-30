@@ -43,6 +43,7 @@ import {
   verifyCode,
   verifyKey,
 } from "@web/sync/auth";
+import { keepDevice } from "@web/sync/devices";
 import { registerKey, signInKey } from "@web/sync/webauthn";
 
 const SERVER = "https://tasks.example.com";
@@ -278,7 +279,12 @@ describe("password sign-in", () => {
     const error = await changePassword(
       SERVER,
       "session-token",
-      { current: PASSWORD, next: "a new and longer password", passwordMinLength: 15 },
+      {
+        username: "jane",
+        current: PASSWORD,
+        next: "a new and longer password",
+        passwordMinLength: 15,
+      },
       fetcher
     ).catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(AuthError);
@@ -297,7 +303,7 @@ describe("password sign-in", () => {
     const error = await changePassword(
       SERVER,
       "session-token",
-      { current: PASSWORD, next: "short", passwordMinLength: 18 },
+      { username: "jane", current: PASSWORD, next: "short", passwordMinLength: 18 },
       fetcher
     ).catch((caught: unknown) => caught);
     expect((error as AuthError).field).toBe("password");
@@ -376,12 +382,15 @@ describe("a sign-in made for one server", () => {
     const ended = { passkeysEnded: 2, signInEmail: "jane@example.com", contentNeedsKey: true };
     const start = started({ change: "change-1", registrationResponse: answer });
     const { calls, fetcher } = server(start, json({ data: ended }));
+    keepDevice(SERVER, "jane", "known-device");
     const passwords = {
+      username: "jane",
       current: PASSWORD,
       next: "a new and longer password",
       passwordMinLength: 15,
     };
     const result = await changePassword(SERVER, "session-token", passwords, fetcher);
+    expect(calls[0]?.body.device).toBe("known-device");
     expect(calls[1]?.body.serverProof).toBe(`proof for ${SERVER}`);
     expect(endedNote(result)).toContain("Passkeys no longer sign in");
     expect(endedNote(result)).toContain("jane@example.com can still sign in");

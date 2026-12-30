@@ -22,7 +22,7 @@ const input = {
   secret: "token",
 } as VaultInput;
 const PAGE = "/api/auth/sharing/groups";
-const CHANGES = "/api/auth/sharing/changes";
+const CHANGES = apiRoutes.listKeys;
 const CLEANUP = apiRoutes.cleanListKeys;
 
 async function createGroup(groups: Groups, list: string = crypto.randomUUID()): Promise<string> {
@@ -275,6 +275,14 @@ describe("the shared-list ring", () => {
     });
   });
 
+  test("an unreadable key ring stops sharing instead of dropping saved record checkpoints", async () => {
+    const { groups, keys, load } = await account();
+    await createGroup(groups);
+    await expect(load(keys, "server", groups.seen, "unreadable")).rejects.toMatchObject({
+      name: "Damaged",
+    });
+  });
+
   test("a change is one request", async () => {
     const { groups, server, requests } = await account();
     const peer = addPerson(server);
@@ -349,7 +357,7 @@ describe("the shared-list ring", () => {
     const send = async (keys?: unknown) => {
       sent.push(keys);
       if (sent.length === 1) throw new VaultFailure("Conflict", "error", "SHARING_CONFLICT");
-      const result = server.answer(new URL(CHANGES, input.account.url), "POST", keys);
+      const result = server.answer(new URL(CHANGES, input.account.url), "POST", { keys });
       expect(result.ok).toBe(true);
       return (await result.json()).data;
     };

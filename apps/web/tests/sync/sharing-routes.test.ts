@@ -114,9 +114,9 @@ describe("RSAuth sharing routes", () => {
     const body = { proof: "cHJvb2Y", delete: [crypto.randomUUID()] };
     let conflicted = false;
     const routes = new SharingRoutes(async (url, init) => {
-      expect(url).toBe("https://tasks.example.com/api/auth/sharing/changes");
+      expect(url).toBe("https://tasks.example.com/api/v1/lists/keys");
       expect(init?.method).toBe("POST");
-      expect(JSON.parse(String(init?.body))).toEqual(body);
+      expect(JSON.parse(String(init?.body))).toEqual({ keys: body });
       if (conflicted)
         return Response.json(
           { error: "State changed.", code: "SHARING_CONFLICT" },
@@ -133,6 +133,17 @@ describe("RSAuth sharing routes", () => {
 });
 
 describe("Taskies sharing routes", () => {
+  test("declines all invitations in one authenticated account request", async () => {
+    const sharing = new Sharing(input.account.url, "token", async (url, init) => {
+      expect(new URL(url).pathname).toBe("/api/v1/invitations");
+      expect(init?.method).toBe("DELETE");
+      expect(new Headers(init?.headers).get("authorization")).toBe("Bearer token");
+      return new Response(null, { status: 204 });
+    });
+
+    await expect(sharing.declineAll()).resolves.toBeUndefined();
+  });
+
   test("requires a current membership to authorize comparison of lists", async () => {
     const owner = { id: "owner", name: "Owner", role: "owner", joined: true, you: false };
     const caller = { id: "caller", name: "Caller", role: "viewer", joined: true, you: true };

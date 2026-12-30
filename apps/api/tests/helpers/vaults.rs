@@ -33,9 +33,10 @@ async fn each_job_opens_only_its_requested_private_lists() {
         keys: &keys,
         access: Access::Server,
     };
-    let private = new_id(&mut OsRandom);
-    let shared = new_id(&mut OsRandom);
-    let other = new_id(&mut OsRandom);
+    let list_group = |list| taskies_crypto::list_group(identity.account(), list);
+    let private = list_group("private");
+    let shared = list_group("shared");
+    let other = list_group("other");
     let create = |group: &str| Operation::Create {
         group: group.to_owned(),
         parent: None,
@@ -65,9 +66,9 @@ async fn each_job_opens_only_its_requested_private_lists() {
     let saved = call(
         &app,
         "POST",
-        "/api/auth/sharing/changes",
+        "/api/v1/lists/keys",
         Some(&token),
-        Some(json!(plan.request())),
+        Some(json!({ "keys": plan.request(), "lists": ["private", "shared", "other"] })),
     )
     .await;
     assert_eq!(saved.status, StatusCode::OK, "{}", saved.body);

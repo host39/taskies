@@ -1,5 +1,6 @@
 import type { Account, ListData, Project } from "@taskies/wasm";
 import { isShared } from "@taskies/wasm/crypto";
+import { ConfirmDialog } from "@web/components/Dialog/ConfirmDialog";
 import { KeyCheck } from "@web/components/Sharing/KeyCheck";
 import { KeyNotices } from "@web/components/Sharing/KeyNotices";
 import { useSharing } from "@web/components/Sharing/useSharing";
@@ -12,7 +13,7 @@ import { projectAccounts } from "@web/sync/outbox";
 import { isJoined, type ListInvitation, type ListRole, type Sharing } from "@web/sync/shares";
 import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
 import { listData } from "@web/workspace/workspace";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 /** The lists others invite this device's Taskies accounts to, each to join or decline. */
 export function Invitations() {
@@ -30,6 +31,8 @@ function AccountInvitations({ account }: { account: Account }) {
   const workspace = useWorkspace();
   const [open, setOpen] = useState<ListInvitation[]>([]);
   const [joined, setJoined] = useState<Comparison[]>([]);
+  const [confirmDeclineAll, setConfirmDeclineAll] = useState(false);
+  const invitationRead = useRef(0);
   const syncedAt = status[account.id]?.syncedAt;
   const encrypted = sync?.encryption(account.id).access !== undefined;
 
@@ -37,9 +40,14 @@ function AccountInvitations({ account }: { account: Account }) {
   useEffect(() => {
     if (!client || !syncedAt) return;
     let current = true;
+    const read = ++invitationRead.current;
     client.invitations().then(
       // Without encryption an account cannot join an encrypted list.
-      (items) => current && setOpen(items.filter((item) => encrypted || !item.project)),
+      (items) => {
+        if (current && read === invitationRead.current) {
+          setOpen(items.filter((item) => encrypted || !item.project));
+        }
+      },
       () => undefined
     );
     return () => {
@@ -65,6 +73,15 @@ function AccountInvitations({ account }: { account: Account }) {
   };
 
   const notices = status[account.id]?.sharing?.notices;
+  const declineAll = () => {
+    if (!client) return;
+    setConfirmDeclineAll(false);
+    return run(async () => {
+      await client.declineAll();
+      invitationRead.current++;
+      setOpen([]);
+    });
+  };
   return (
     <>
       {client && notices?.length && sync?.encryption(account.id).unlocked ? (
@@ -82,6 +99,24 @@ function AccountInvitations({ account }: { account: Account }) {
             }
           />
         ))}
+      {open.length > 1 && (
+        <button
+          type="button"
+          className="outline-button h-8 px-3 pointer-coarse:h-11"
+          onClick={() => setConfirmDeclineAll(true)}
+        >
+          Decline All Invitations
+        </button>
+      )}
+      <ConfirmDialog
+        open={confirmDeclineAll}
+        title="Decline All Invitations?"
+        confirm="Decline All"
+        onCancel={() => setConfirmDeclineAll(false)}
+        onConfirm={declineAll}
+      >
+        All pending invitations for {account.name} will be declined. Lists you joined will stay.
+      </ConfirmDialog>
       {open.length > 0 && (
         <ul aria-label={`Invitations for ${account.name}`} className="space-y-2 py-1">
           {open.map((invitation) => {

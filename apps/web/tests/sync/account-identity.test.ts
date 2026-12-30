@@ -3,7 +3,7 @@ import { apiRoutes } from "@taskies/contracts";
 import { loadTestDomain } from "@test/domain";
 import { MemoryStore } from "@web/store/memory";
 import type { DeviceChange } from "@web/store/types";
-import { identityKey } from "@web/sync/account-identity";
+import { identityKey, readIdentity } from "@web/sync/account-identity";
 import { Sync } from "@web/sync/engine";
 import { complete } from "@web/sync/signin";
 import type { Adapter } from "@web/sync/types";
@@ -101,6 +101,29 @@ test("remembers the signed-in person and lets the same person reconnect after re
   expect(restarted.identityName(account.id)).toBe("Alice Updated");
   expect(restarted.account(account.id)?.state).toEqual({ cursor: 87 });
   expect(pulls.at(-1)?.token).toBe("renewed");
+  expect((await store.loadDevice()).accounts).toHaveLength(1);
+});
+
+test("keeps the typed vault place when the server profile or sidebar label changes", async () => {
+  const { sync, store } = await fixture();
+  const { id } = await sync.connectTaskies(input, "original", {
+    method: "password",
+    username: " Alice ",
+  });
+  await sync.renameAccount(id, "Home");
+  await sync.setSecret(id, "renewed", URL);
+  const row = (await store.loadDevice()).secrets.find(({ id: key }) => key === identityKey(id));
+  expect(readIdentity(row?.secret)).toMatchObject({ name: "Alice Updated", vaultName: "alice" });
+});
+
+test("two tabs cannot claim the same named provider place for different accounts", async () => {
+  const { sync, store, open } = await fixture();
+  const other = (await open()).sync;
+  const claims = await Promise.allSettled([
+    sync.connectTaskies(input, "original", { method: "oidc" }),
+    other.connectTaskies(input, "other", { method: "oidc" }),
+  ]);
+  expect(claims.filter(({ status }) => status === "fulfilled")).toHaveLength(1);
   expect((await store.loadDevice()).accounts).toHaveLength(1);
 });
 

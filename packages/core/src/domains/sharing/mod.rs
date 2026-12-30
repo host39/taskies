@@ -17,3 +17,4 @@ pub use crate::domains::sharing::limit::INVITE_LIMITED;
 pub use crate::domains::sharing::private::{group_of, list_of, member_change, member_view};
 pub use crate::domains::sharing::repository::{Joined, NewMember, ShareRepository};
 pub use crate::domains::sharing::service::SharingService;
+pub use taskies_crypto::list_group;

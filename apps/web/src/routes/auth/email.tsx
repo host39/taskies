@@ -69,6 +69,7 @@ export default function EmailLinkPage() {
       intent: found.intent,
       session,
       method: "email",
+      username: found.email,
     });
     if (outcome.pending) {
       setState({ step: "pending", server: outcome.server, token: outcome.token });

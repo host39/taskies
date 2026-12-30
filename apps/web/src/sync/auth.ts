@@ -632,7 +632,7 @@ export async function register(
 export async function changePassword(
   url: string,
   token: string,
-  passwords: { current: string; next: string; passwordMinLength?: number },
+  passwords: { username: string; current: string; next: string; passwordMinLength?: number },
   fetcher?: Fetch
 ): Promise<PasswordSet & { exportKey: Uint8Array }> {
   const minimum =
@@ -646,7 +646,11 @@ export async function changePassword(
     login.close();
     throw caught;
   }
-  const body = { credentialRequest: login.request, registrationRequest: registration.request };
+  const body = {
+    credentialRequest: login.request,
+    registrationRequest: registration.request,
+    device: deviceToken(url, passwords.username),
+  };
   const started = await first(login, () =>
     first(registration, async () => {
       const options = { method: "POST", body, token, fetcher };

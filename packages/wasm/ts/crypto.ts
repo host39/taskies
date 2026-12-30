@@ -421,16 +421,16 @@ export function isVaultError(error: unknown, name: VaultErrorName | CryptoErrorN
 }
 
 /**
- * The vault of an account's first sign-in, made without asking anything: a new data key and
- * sharing key, sealed to the server's public key, for the start epoch `start`
- * (`GET /auth/vault/next`).
+ * A server-readable vault at the start epoch from `GET /auth/vault/next`. When the device still
+ * holds the data key, reuse it so records encrypted under it remain readable.
  */
 export function createVault(
   account: string,
   serverKey: string,
-  start: number
+  start: number,
+  held?: VaultKeys
 ): { vault: NewVault; keys: VaultKeys } {
-  return wasm.createVault(account, serverKey, start);
+  return wasm.createVault(account, serverKey, start, held);
 }
 
 export function createPrivateVault(account: string): {

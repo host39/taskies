@@ -417,9 +417,9 @@ async fn private_list(
     let saved = call(
         app,
         "POST",
-        "/api/auth/sharing/changes",
+        "/api/v1/lists/keys",
         Some(token),
-        Some(json!(plan.request())),
+        Some(json!({ "keys": plan.request(), "lists": [list] })),
     )
     .await;
     assert_eq!(saved.status, StatusCode::OK, "{}", saved.body);

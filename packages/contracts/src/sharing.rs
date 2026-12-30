@@ -7,6 +7,8 @@ use serde_json::Value;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::sync::StoredJson;
+
 /// A shared list in a sync answer: one the caller joined, or one of their own with other people
 /// in it or invited to it, or encrypted for a group.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
@@ -78,7 +80,7 @@ pub struct InviteMemberRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Object)]
     #[cfg_attr(test, ts(type = "unknown"))]
-    pub keys: Option<Value>,
+    pub keys: Option<StoredJson>,
 }
 
 impl fmt::Debug for InviteMemberRequest {
@@ -106,7 +108,7 @@ pub struct RemoveMemberRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Object)]
     #[cfg_attr(test, ts(type = "unknown"))]
-    pub keys: Option<Value>,
+    pub keys: Option<StoredJson>,
 }
 
 impl fmt::Debug for RemoveMemberRequest {
@@ -136,7 +138,7 @@ pub struct CleanListKeysRequest {
     pub absent: Vec<AbsentListMembers>,
     #[schema(value_type = Object)]
     #[cfg_attr(test, ts(type = "unknown"))]
-    pub keys: Value,
+    pub keys: StoredJson,
 }
 
 impl fmt::Debug for CleanListKeysRequest {

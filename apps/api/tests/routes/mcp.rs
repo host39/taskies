@@ -254,9 +254,9 @@ async fn quick_add_uses_own_list_names_and_requires_a_choice_on_ties() {
     let created = call(
         &app,
         "POST",
-        "/api/auth/sharing/changes",
+        "/api/v1/lists/keys",
         Some(&owner),
-        Some(json!(plan.request())),
+        Some(json!({ "keys": plan.request(), "lists": ["a-shared"] })),
     )
     .await;
     assert_eq!(created.status, StatusCode::OK, "{}", created.body);
@@ -408,9 +408,12 @@ async fn quick_add_uses_own_list_names_and_requires_a_choice_on_ties() {
     let created = call(
         &app,
         "POST",
-        "/api/auth/sharing/changes",
+        "/api/v1/lists/keys",
         Some(&member),
-        Some(json!(private.request())),
+        Some(json!({
+            "keys": private.request(),
+            "lists": private_lists.each_ref().map(|row| &row.id),
+        })),
     )
     .await;
     assert_eq!(created.status, StatusCode::OK, "{}", created.body);

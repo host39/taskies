@@ -212,15 +212,19 @@ impl Lists {
     ) -> BridgeResult<()> {
         for attempt in 0..2 {
             let open = self.open.as_mut().ok_or(BridgeError::Tampered)?;
-            let operations: Vec<_> = lists
+            let (new_lists, operations): (Vec<_>, Vec<_>) = lists
                 .iter()
-                .map(|list| list_group(&open.account, list))
-                .filter(|id| open.ring.group(id).is_none())
-                .map(|group| Operation::Create {
-                    group,
-                    parent: None,
+                .filter_map(|list| {
+                    let group = list_group(&open.account, list);
+                    open.ring.group(&group).is_none().then_some((
+                        list,
+                        Operation::Create {
+                            group,
+                            parent: None,
+                        },
+                    ))
                 })
-                .collect();
+                .unzip();
             if operations.is_empty() {
                 break;
             }
@@ -245,9 +249,9 @@ impl Lists {
             let answer = server
                 .send(
                     Method::POST,
-                    "api/auth/sharing/changes",
+                    "api/v1/lists/keys",
                     Some(token),
-                    Some(&json!(plan.request())),
+                    Some(&json!({"keys": plan.request(), "lists": new_lists})),
                 )
                 .await?;
             if attempt == 0 && answer.status == 409 && answer.code() == Some("SHARING_CONFLICT") {

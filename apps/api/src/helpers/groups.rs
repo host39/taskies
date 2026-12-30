@@ -3,14 +3,91 @@
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
+use rsauth::contracts::SharingChangesRequest;
 use rsauth::{AuthError, Changed, ChangesInput, GroupId, Principal, RsAuth};
-use serde_json::Value;
 use sqlx::PgConnection;
 use taskies_contracts::SavedKeys;
+use taskies_contracts::sync::StoredJson;
 use taskies_core::domains::sharing::KeyStep;
 use taskies_core::{DomainError, DomainResult};
-use taskies_database::repositories::groups::GroupStep;
+use taskies_database::repositories::groups::{GroupStep, reserve_list_groups};
+use taskies_database::{DbPool, SqlxShareRepository};
 use taskies_middleware::HttpError;
+use uuid::Uuid;
+
+#[async_trait]
+pub(crate) trait ListWrites: Send + Sync {
+    async fn save(
+        &self,
+        principal: &Principal,
+        changes: &ChangesInput,
+        reserved: &[(Uuid, String)],
+    ) -> Result<Changed, HttpError>;
+
+    async fn decline_all(&self, principal: &Principal) -> Result<(), HttpError>;
+}
+
+pub(crate) struct PostgresListWrites {
+    pub auth: RsAuth,
+    pub db: DbPool,
+}
+
+#[async_trait]
+impl ListWrites for PostgresListWrites {
+    async fn save(
+        &self,
+        principal: &Principal,
+        changes: &ChangesInput,
+        reserved: &[(Uuid, String)],
+    ) -> Result<Changed, HttpError> {
+        let mut transaction = self.db.begin().await.map_err(write_failed)?;
+        let saved = self
+            .auth
+            .sharing_on(&mut transaction)
+            .change_groups(principal, changes)
+            .await?;
+        reserve_list_groups(&mut transaction, principal.user_id.as_uuid(), reserved).await?;
+        transaction.commit().await.map_err(write_failed)?;
+        Ok(saved)
+    }
+
+    async fn decline_all(&self, principal: &Principal) -> Result<(), HttpError> {
+        let user = principal.user_id.as_uuid();
+        let mut transaction = SqlxShareRepository::new(self.db.clone())
+            .begin_invitations(user)
+            .await?;
+        self.auth
+            .sharing_on(&mut transaction)
+            .decline_all(principal)
+            .await?;
+        SqlxShareRepository::decline_all_in(&mut transaction, user).await?;
+        transaction.commit().await.map_err(write_failed)?;
+        Ok(())
+    }
+}
+
+fn write_failed(error: sqlx::Error) -> DomainError {
+    if matches!(error, sqlx::Error::PoolTimedOut) {
+        return DomainError::business_rule(
+            "The database is busy. Try again shortly.",
+            "DATABASE_BUSY",
+        );
+    }
+    match error
+        .as_database_error()
+        .and_then(sqlx::error::DatabaseError::code)
+        .as_deref()
+    {
+        Some("40P01" | "40001") => DomainError::business_rule(
+            "The group keys changed. Read the list again.",
+            "SHARING_CONFLICT",
+        ),
+        Some("57014") => {
+            DomainError::business_rule("The database is busy. Try again shortly.", "DATABASE_BUSY")
+        }
+        _ => DomainError::internal("api.sharing.lists.write.failed", error),
+    }
+}
 
 pub(crate) enum Change {
     Save(ChangesInput),
@@ -46,12 +123,19 @@ struct RsAuthStep {
 }
 
 impl Change {
-    pub(crate) fn parse(keys: Option<Value>) -> DomainResult<Option<Self>> {
+    pub(crate) fn parse(keys: Option<StoredJson>) -> DomainResult<Option<Self>> {
         keys.map(|keys| {
-            let changes = serde_json::from_value(keys).map_err(|_| {
-                DomainError::validation("The group key change is invalid.").with_field("keys")
-            })?;
-            Ok(Self::Save(rsauth::vault::to_changes(changes)))
+            let changes: SharingChangesRequest =
+                serde_json::from_str(keys.0.get()).map_err(|_| {
+                    DomainError::validation("The group key change is invalid.").with_field("keys")
+                })?;
+            if changes.groups.iter().any(|group| group.new) || !changes.delete.is_empty() {
+                return Err(DomainError::validation(
+                    "This list operation cannot create or delete keys.",
+                )
+                .with_field("keys"));
+            }
+            Ok(Self::Save(changes.into()))
         })
         .transpose()
     }

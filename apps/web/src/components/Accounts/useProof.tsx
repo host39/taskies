@@ -1,5 +1,5 @@
 import { ProofDialog } from "@web/components/Accounts/TwoStep";
-import { type Ask, mfaStatus, type Proof, stepUpOptions } from "@web/sync/auth";
+import { mfaStatus, type Proof, stepUpOptions } from "@web/sync/auth";
 import { signInKey, signInKeysFor } from "@web/sync/webauthn";
 import { type ReactNode, useState } from "react";
 
@@ -8,7 +8,7 @@ type Asking = {
   again: boolean;
   code: boolean;
   recovery: boolean;
-  key: boolean;
+  key?: () => Promise<Proof>;
   resolve: (proof: Proof) => void;
   reject: (error: Error) => void;
 };
@@ -23,18 +23,28 @@ function cancelled(): Error {
  * Asks for whichever second factor the account has and this device can give: `ask` for `stepped`,
  * and the `dialog` to render. A cancelled prompt fails as `Cancelled`.
  */
-export function useProof(url: string, token: string): { ask: Ask; dialog: ReactNode } {
+export function useProof(
+  url: string,
+  token: string
+): {
+  ask: (again: boolean, session?: string) => Promise<Proof>;
+  dialog: ReactNode;
+} {
   const [asking, setAsking] = useState<Asking | null>(null);
-  const ask: Ask = async (again) => {
-    const status = await mfaStatus(url, token);
+  const ask = async (again: boolean, session = token) => {
+    const status = await mfaStatus(url, session);
     const factors = status?.factors ?? [];
     const codes = status?.recoveryCodes ?? 0;
+    const key =
+      factors.includes("webauthn") && signInKeysFor(url)
+        ? async () => ({ credential: await signInKey(await stepUpOptions(url, session)) })
+        : undefined;
     return new Promise<Proof>((resolve, reject) =>
       setAsking({
         again,
         code: factors.includes("totp") || codes > 0,
         recovery: codes > 0,
-        key: factors.includes("webauthn") && signInKeysFor(url),
+        key,
         resolve,
         reject,
       })
@@ -46,11 +56,7 @@ export function useProof(url: string, token: string): { ask: Ask; dialog: ReactN
       again={asking.again}
       code={asking.code}
       recovery={asking.recovery}
-      onKey={
-        asking.key
-          ? async () => ({ credential: await signInKey(await stepUpOptions(url, token)) })
-          : undefined
-      }
+      onKey={asking.key}
       onProof={(proof) => {
         setAsking(null);
         asking.resolve(proof);

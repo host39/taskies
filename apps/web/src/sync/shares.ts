@@ -175,6 +175,10 @@ export class Sharing {
     return this.send("DELETE", `${apiRoutes.invitations}/${invitation}`);
   }
 
+  declineAll(): Promise<void> {
+    return this.send("DELETE", apiRoutes.invitations);
+  }
+
   private people(list: string): string {
     return `${apiRoutes.lists}/${encodeURIComponent(list)}/members`;
   }

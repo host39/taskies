@@ -51,7 +51,7 @@ For sign-in set `AUTH_PUBLIC_URL` to the address the apps reach the API at (`htt
 - Serve the web app with `index.html` for `/auth/callback`, `/auth/email`, and `/auth/captcha` like for its other routes.
 - **TLS:** the API's own connections (Postgres, S3, SMTP) prefer the hybrid post-quantum key exchange X25519MLKEM768. Inbound HTTPS is the reverse proxy's job: let it offer X25519MLKEM768 too (Caddy 2.10 or later, nginx with OpenSSL 3.5 or later), and run Postgres on OpenSSL 3.5 or later to agree on it. See [privacy.md](./privacy.md#transport-security).
 
-For a reverse proxy running on the host, publish the HTTP port on loopback. Allow request bodies up to 15 MiB on `/api/auth/vault/rotate` and 12 MiB on `/api/auth/sharing/changes` so clients can rotate keys for large accounts.
+For a reverse proxy running on the host, publish the HTTP port on loopback. Allow request bodies up to 15 MiB on `/api/auth/vault/rotate` and 12 MiB on `/api/v1/lists/keys` so clients can rotate keys for large accounts.
 
 ```bash
 docker run -d --name taskies-api --read-only \

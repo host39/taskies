@@ -7,6 +7,7 @@ import { SignupRequest } from "@web/components/Accounts/SignupRequest";
 import { useUi } from "@web/components/Shell/ui";
 import { StatusNotice } from "@web/components/Status/StatusNotice";
 import { isNative } from "@web/native";
+import type { VaultSignIn } from "@web/sync/account-identity";
 import {
   AuthError,
   type ExportKeys,
@@ -48,7 +49,7 @@ type TaskiesSignInProps = {
    * rekey, rsauth ADR-017, they also wrap the password slot again). The callee zeroes them once
    * used.
    */
-  onToken: (token: string, keys?: ExportKeys) => Promise<void>;
+  onToken: (token: string, keys?: ExportKeys, signIn?: VaultSignIn) => Promise<void>;
   onCancel: () => void;
   /** Sign-in only (an account that was signed out, a linked app): no sign-up. */
   again?: boolean;
@@ -61,9 +62,6 @@ type TaskiesSignInProps = {
   /** Whether this device can use passkeys; checked when left out (tests). */
   keys?: boolean;
 };
-
-/** How the account signed in. */
-type Sign = "password" | "email" | "passkey" | "forward";
 
 type Problem = { message: string; field?: string } | null;
 
@@ -136,7 +134,7 @@ function SignInForm({
   const { run } = useUi();
   const [setupToken, setSetupToken] = useState("");
   const [error, setError] = useState<Problem>(null);
-  const [pending, setPending] = useState<{ token: string; method: Sign } | null>(null);
+  const [pending, setPending] = useState<{ token: string; signIn: VaultSignIn } | null>(null);
   const [recovering, setRecovering] = useState(false);
   const [returning, setReturning] = useState("");
   const id = useId();
@@ -159,15 +157,20 @@ function SignInForm({
    * Hands the session on, after showing that a new account waits for approval. A pending account
    * cannot use the key vault, so the export keys of its password are zeroed then.
    */
-  const finish = async (session: SignIn, claimed: boolean, method: Sign, keys?: ExportKeys) => {
+  const finish = async (
+    session: SignIn,
+    claimed: boolean,
+    signIn: VaultSignIn,
+    keys?: ExportKeys
+  ) => {
     const waits = session.user.pending && !claimed;
     if (waits) {
       if (keys) wipe(keys);
-      setPending({ token: session.token, method });
+      setPending({ token: session.token, signIn });
       return;
     }
     await run(async () => {
-      await onToken(session.token, keys);
+      await onToken(session.token, keys, signIn);
       void rememberEmailDevice(url, session);
     });
   };
@@ -184,10 +187,14 @@ function SignInForm({
       <SignupRequest
         server={url}
         token={pending.token}
-        method={pending.method}
+        method={pending.signIn.method}
         action={
           // A linked app's account signs in again once approved.
-          <ContinueButton onContinue={app ? onCancel : () => run(() => onToken(pending.token))} />
+          <ContinueButton
+            onContinue={
+              app ? onCancel : () => run(() => onToken(pending.token, undefined, pending.signIn))
+            }
+          />
         }
       />
     );
@@ -258,7 +265,7 @@ function SignInForm({
         <PasskeySignIn
           url={url}
           autofill={form === "password"}
-          onSession={(session) => finish(session, false, "passkey")}
+          onSession={(session) => finish(session, false, { method: "passkey" })}
         />
       )}
       {provider && (
@@ -275,7 +282,7 @@ function SignInForm({
         <ForwardButton
           url={url}
           claim={claim}
-          onSession={(session) => finish(session, firstRun, "forward")}
+          onSession={(session) => finish(session, firstRun, { method: "forward" })}
           onError={setError}
         />
       )}
@@ -292,7 +299,9 @@ function SignInForm({
           initialUsername={returning}
           passkeys={passkeys}
           onForgot={() => setRecovering(true)}
-          onSession={(session, keys) => finish(session, false, "password", keys)}
+          onSession={(session, keys, username) =>
+            finish(session, false, { method: "password", username }, keys)
+          }
           onStep={onStep}
           onCancel={onCancel}
           otherMethods={otherMethods}
@@ -304,7 +313,9 @@ function SignInForm({
           emailCaptcha={setup.emailCaptcha}
           intent={intent}
           setupToken={claim}
-          onSession={(session, claimed) => finish(session, claimed, "email")}
+          onSession={(session, claimed, username) =>
+            finish(session, claimed, { method: "email", username })
+          }
           onStep={onStep}
           onCancel={onCancel}
         />
@@ -584,7 +595,7 @@ function PasswordSignIn({
   passkeys: boolean;
   onForgot: () => void;
   /** The session, with the export keys of the password (zeroed by whoever uses them). */
-  onSession: (session: SignIn, keys: ExportKeys) => Promise<void>;
+  onSession: (session: SignIn, keys: ExportKeys, username: string) => Promise<void>;
   /** The account needs a second step after the password. */
   onStep: OnStep;
   onCancel: () => void;
@@ -627,13 +638,13 @@ function PasswordSignIn({
         onStep(
           outcome,
           async (session) =>
-            onSession(session, { exportKey, next: await rekey?.run(session.token) }),
+            onSession(session, { exportKey, next: await rekey?.run(session.token) }, username),
           () => {
             exportKey.fill(0);
             rekey?.drop();
           }
         );
-      } else await onSession(outcome, { exportKey, next });
+      } else await onSession(outcome, { exportKey, next }, username);
     } catch (caught) {
       setError({ message: describe(caught), field: (caught as AuthError).field });
       if (caught instanceof AuthError && caught.wait) setWaitUntil(Date.now() + caught.wait * 1000);

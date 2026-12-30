@@ -89,10 +89,11 @@ export async function complete(
     intent: Intent;
     session: SignIn;
     method: "password" | "oidc" | "email";
+    username?: string;
     setupToken?: string;
   }
 ): Promise<Outcome> {
-  const { server, intent, session, method, setupToken } = input;
+  const { server, intent, session, method, username, setupToken } = input;
   let pending = session.user.pending;
   if (intent.kind !== "again" && setupToken && method !== "password") {
     await claimSetup(server, method, session.token, setupToken);
@@ -105,7 +106,8 @@ export async function complete(
   } else {
     await sync.connectTaskies(
       { name: intent.name || host(server), url: server, order: 0 },
-      session.token
+      session.token,
+      method === "oidc" ? { method } : username ? { method, username } : undefined
     );
   }
   if (!pending)

@@ -6,6 +6,7 @@ use taskies_core::{AttachmentService, BackupService, SharingService, SyncService
 use taskies_database::DbPool;
 
 use crate::config::AppConfig;
+use crate::helpers::groups::ListWrites;
 
 /// Shared state handed to every handler via `State<AppState>`.
 #[derive(Clone)]
@@ -16,6 +17,7 @@ pub struct AppState {
     pub auth: RsAuth,
     pub sync: Arc<SyncService>,
     pub sharing: Arc<SharingService>,
+    pub(crate) list_writes: Arc<dyn ListWrites>,
     pub attachments: Arc<AttachmentService>,
     pub backups: Arc<BackupService>,
 }
