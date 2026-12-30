@@ -82,10 +82,25 @@ export function dropOnProject(tasks: Task[], id: string, projectId: string): Pla
   return placement(spot, orderLast(siblings(tasks, spot), id));
 }
 
-/** The visible siblings of a task in its list: open ones, or all when it is completed. */
-function level(tasks: Task[], task: Task): Task[] {
-  const all = sorted(siblings(tasks, task));
-  return task.completedAt === null ? all.filter((item) => item.completedAt === null) : all;
+const predecessors = new WeakMap<Task[], Map<string, Task>>();
+
+/** Open rows indent under another open sibling. Completed rows can use any sibling. */
+export function indentTargets(tasks: Task[]): ReadonlyMap<string, Task> {
+  const cached = predecessors.get(tasks);
+  if (cached) return cached;
+  const last = new Map<string, Task>();
+  const lastOpen = new Map<string, Task>();
+  const targets = new Map<string, Task>();
+  for (const task of sorted(tasks)) {
+    const level = JSON.stringify([task.projectId, task.sectionId, task.parentId]);
+    const open = task.completedAt === null;
+    const above = (open ? lastOpen : last).get(level);
+    if (above) targets.set(task.id, above);
+    last.set(level, task);
+    if (open) lastOpen.set(level, task);
+  }
+  predecessors.set(tasks, targets);
+  return targets;
 }
 
 /**
@@ -93,10 +108,7 @@ function level(tasks: Task[], task: Task): Task[] {
  * level. `null` when there is no task above.
  */
 export function indent(tasks: Task[], id: string): Placement | null {
-  const task = tasks.find((item) => item.id === id);
-  if (!task) return null;
-  const list = level(tasks, task);
-  const above = list[list.findIndex((item) => item.id === id) - 1];
+  const above = indentTargets(tasks).get(id);
   if (!above) return null;
   const spot = { projectId: above.projectId, sectionId: above.sectionId, parentId: above.id };
   return placement(spot, orderLast(siblings(tasks, spot), id));

@@ -3,9 +3,9 @@
 
 import type { LinkApp, Task } from "@taskies/wasm";
 import type { Sync, SyncState } from "@web/sync/engine";
-import { useSync, useSyncState } from "@web/sync/hooks";
+import { useSync, useSyncValue } from "@web/sync/hooks";
 import { projectAccounts } from "@web/sync/outbox";
-import { useWorkspace } from "@web/workspace/hooks";
+import { useWorkspaceValue } from "@web/workspace/hooks";
 import { LuFlame, LuGoal } from "react-icons/lu";
 
 type Source = Exclude<LinkApp, "taskies">;
@@ -37,12 +37,11 @@ export function SourceTag({ app }: { app: Source }) {
  * syncs normally a change waits for seconds only, so nothing shows then.
  */
 export function useWaiting(task: Task): boolean {
-  const workspace = useWorkspace();
   const sync = useSync();
-  const { status } = useSyncState();
-  if (!sync) return false;
-  const account = projectAccounts(workspace.getState().projects).get(task.projectId);
-  return waiting(sync, status, account, task.id);
+  const account = useWorkspaceValue(({ projects }) =>
+    projectAccounts(projects).get(task.projectId)
+  );
+  return useSyncValue(({ status }) => sync !== null && waiting(sync, status, account, task.id));
 }
 
 /** `useWaiting` for a task of a known account. */

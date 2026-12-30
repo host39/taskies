@@ -1,7 +1,7 @@
 import type { Task } from "@taskies/wasm";
-import { useTotals } from "@web/components/Time/useTotals";
+import { useSpentTime } from "@web/components/Time/useSpentTime";
 import { estimateLabel, runningEntry, spentLabel } from "@web/views/time";
-import { useWorkspaceState } from "@web/workspace/hooks";
+import { useWorkspaceValue } from "@web/workspace/hooks";
 import { LuTimer } from "react-icons/lu";
 
 /**
@@ -9,13 +9,10 @@ import { LuTimer } from "react-icons/lu";
  * "1h 05m / 2h". Nothing when no time is logged, no estimate is set, and no timer runs.
  */
 export function SpentMark({ task }: { task: Task }) {
-  const totals = useTotals();
-  const { timeEntries } = useWorkspaceState();
-  const shown = useSpentShown(task);
-  const spent = totals[task.id]?.total ?? 0;
+  const spent = useSpentTime(task.id);
   const estimate = task.estimateMinutes;
-  const running = runningEntry(timeEntries, task.id);
-  if (!shown) return null;
+  const running = useWorkspaceValue(({ timeEntries }) => runningEntry(timeEntries, task.id));
+  if (!spent && estimate === undefined && !running) return null;
   const over = estimate !== undefined && spent > estimate * 60_000;
   const tone = running && running.pausedAt === null ? "text-accent-text" : "text-muted";
   return (
@@ -36,11 +33,9 @@ export function SpentMark({ task }: { task: Task }) {
 
 /** Whether `SpentMark` shows anything for the task: time logged, an estimate, or a timer. */
 export function useSpentShown(task: Task): boolean {
-  const totals = useTotals();
-  const { timeEntries } = useWorkspaceState();
-  return (
-    (totals[task.id]?.total ?? 0) > 0 ||
-    task.estimateMinutes !== undefined ||
-    runningEntry(timeEntries, task.id) !== undefined
+  const spent = useSpentTime(task.id);
+  const running = useWorkspaceValue(
+    ({ timeEntries }) => runningEntry(timeEntries, task.id) !== undefined
   );
+  return spent > 0 || task.estimateMinutes !== undefined || running;
 }

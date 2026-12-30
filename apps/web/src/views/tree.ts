@@ -44,32 +44,50 @@ export function flatten(
   return rows;
 }
 
-/** Ids of a task's subtasks at every level, from all tasks. Excludes `id` itself. */
-export function descendants(tasks: Task[], id: string): string[] {
-  const found: string[] = [];
+const childrenBySnapshot = new WeakMap<Task[], Map<string, Task[]>>();
+const NO_CHILDREN: readonly Task[] = [];
+
+export function subtasks(tasks: Task[], id: string): readonly Task[] {
+  let index = childrenBySnapshot.get(tasks);
+  if (!index) {
+    index = new Map();
+    for (const task of tasks) {
+      if (!task.parentId) continue;
+      const children = index.get(task.parentId);
+      if (children) children.push(task);
+      else index.set(task.parentId, [task]);
+    }
+    childrenBySnapshot.set(tasks, index);
+  }
+  return index.get(id) ?? NO_CHILDREN;
+}
+
+export function descendantTasks(tasks: Task[], id: string): Task[] {
+  const found: Task[] = [];
   const queue = [id];
   const seen = new Set(queue);
-  while (queue.length) {
-    const current = queue.shift() as string;
-    for (const task of tasks) {
-      if (task.parentId === current && !seen.has(task.id)) {
-        seen.add(task.id);
-        found.push(task.id);
-        queue.push(task.id);
-      }
+  for (const current of queue) {
+    for (const task of subtasks(tasks, current)) {
+      if (seen.has(task.id)) continue;
+      seen.add(task.id);
+      found.push(task);
+      queue.push(task.id);
     }
   }
   return found;
 }
 
+/** Ids of a task's subtasks at every level, from all tasks. Excludes `id` itself. */
+export function descendants(tasks: Task[], id: string): string[] {
+  return descendantTasks(tasks, id).map((task) => task.id);
+}
+
 /** How many direct subtasks a task has, and how many of them are completed ("2/5"). */
 export function progress(tasks: Task[], id: string): { done: number; total: number } {
+  const children = subtasks(tasks, id);
   let done = 0;
-  let total = 0;
-  for (const task of tasks) {
-    if (task.parentId !== id) continue;
-    total += 1;
+  for (const task of children) {
     if (task.completedAt !== null) done += 1;
   }
-  return { done, total };
+  return { done, total: children.length };
 }

@@ -355,6 +355,15 @@ body {
     animation: tick 0.3s ease-out both;
   }
 
+  /* Paint containment would clip the grip and subtask toggle in browsers without a clip margin. */
+  @supports (overflow-clip-margin: 2rem) {
+    .task-rows-large > li {
+      content-visibility: auto;
+      contain-intrinsic-block-size: auto 3rem;
+      overflow-clip-margin: 2rem;
+    }
+  }
+
   /* Task rows: chips and touch sizes */
   .task-row {
     @apply border-b border-line px-2.5 transition-colors;

@@ -9,7 +9,7 @@ import { SectionHeader } from "@web/components/Section/SectionHeader";
 import { useCollapsed } from "@web/components/Shell/collapsed";
 import { useUi } from "@web/components/Shell/ui";
 import { ProjectMenu } from "@web/components/Sidebar/ProjectMenu";
-import { groupStrategy, rowIds, TaskRows, treeRows } from "@web/components/TaskList/TaskList";
+import { TaskRows, treeRows, useTaskSorting } from "@web/components/TaskList/TaskList";
 import { DensityContext } from "@web/components/TaskRow/density";
 import { EmptyState } from "@web/components/View/EmptyState";
 import { FilterBar } from "@web/components/View/FilterBar";
@@ -137,8 +137,7 @@ function Groups({
   }, [tasks, listed, options.flat, own, keys, draggedId]);
 
   const shown = movingSection ? [] : groups.filter((group) => !group.collapsed);
-  const ids = shown.flatMap((group) => rowIds(group.rows));
-  const strategy = groupStrategy(shown.map((group) => group.rows));
+  const { items, strategy, large } = useTaskSorting(shown.map((group) => group.rows));
   const sectionIds = own.map((section) => dragId("section", section.id));
   const empty = groups.every((group) => group.tasks.length === 0);
   const [loose, ...named] = groups;
@@ -147,8 +146,8 @@ function Groups({
     <>
       {loose && !movingSection && (
         <div>
-          <SortableContext id={TASKS} items={ids} strategy={strategy}>
-            <TaskRows rows={loose.rows} label={project.name} sortable />
+          <SortableContext id={TASKS} items={items} strategy={strategy}>
+            <TaskRows rows={loose.rows} label={project.name} sortable large={large} />
           </SortableContext>
           {draggedId && loose.rows.length === 0 && own.length > 0 && (
             <EmptyDrop projectId={project.id} sectionId={null} label="No Section" />
@@ -196,8 +195,8 @@ function Groups({
             </SortableContext>
             {!group.collapsed && !movingSection && (
               <div id={listId}>
-                <SortableContext id={TASKS} items={ids} strategy={strategy}>
-                  <TaskRows rows={group.rows} label={section.name} sortable />
+                <SortableContext id={TASKS} items={items} strategy={strategy}>
+                  <TaskRows rows={group.rows} label={section.name} sortable large={large} />
                 </SortableContext>
                 {draggedId && group.rows.length === 0 && (
                   <EmptyDrop projectId={project.id} sectionId={section.id} label={section.name} />
