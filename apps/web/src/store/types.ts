@@ -227,6 +227,8 @@ export interface Store {
     expectedTasks?: Rows<Task>,
     blobs?: BlobRow[]
   ): Promise<void>;
+  /** Stores the secret only if its ID is unused, and reports whether it was created. */
+  createSecret(row: Secret): Promise<boolean>;
   /** An attachment's bytes, or `undefined` when they are not on this device. */
   getBlob(id: string): Promise<Blob | undefined>;
   putBlob(row: BlobRow, expectedChecksum?: string): Promise<boolean>;

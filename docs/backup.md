@@ -176,7 +176,7 @@ Every app (web, desktop, Android) can write backup files on a schedule (issue #5
 | Backups to keep | 1 to 50; the oldest go first, never the newest |
 | Include attachment files | On by default; files a Taskies account never downloaded to this device are left out |
 | Backup folder | Desktop apps and Chromium browsers: a folder the person picks, with "Use default" to go back. Elsewhere the app's own storage |
-| Encrypt | A generated password (24 letters and digits in four groups), kept in the device's secret store (`secrets`, the same store as account credentials), shown when turned on and on request. A downloaded encrypted backup opens only with it. When setting up a schedule, the app offers to encrypt it first |
+| Encrypt New Backups | A generated password, kept in the device's secret store and shown when first created and on request. Changing the switch affects future backups. Existing archives and their saved password stay available |
 
 - The app looks for a due backup when it starts and every minute while it runs (the desktop app keeps running in the tray). A backup missed while the app was closed runs once at the next chance, not once per missed slot. A failure is kept for the settings page ("Last backup failed at ...") and logged as `web.backups.write.failed`.
 - Files are named `taskies-backup-<ms>.zip` or `.zip.age`; only such files are listed, read, or deleted, so a picked folder can hold other files. Each listed backup can be downloaded. Where they live (`Shelf` in `apps/web/src/backups/shelf.ts`):
@@ -185,7 +185,7 @@ Every app (web, desktop, Android) can write backup files on a schedule (issue #5
   - Chromium browsers (`BrowserShelf`, `apps/web/src/backups/browser.ts`): the origin private file system (OPFS), or a folder picked through the File System Access API. The browser keeps the folder's handle in IndexedDB (`taskies-backup-folder`) and may ask again for access after a restart; a scheduled backup cannot ask, so it fails with "Choose it again" until the person picks the folder again.
   - Other browsers: OPFS, folder `backups/`. Clearing the app's data deletes them.
 - Android also runs due backups while the app is closed: the app saves its settings and status to `app-backups.json` in its data folder, and `BackupWorker.kt` (WorkManager, about every hour, when battery and storage are not low, skipped while the app is on screen) calls the Rust run in `packages/native/src/backups/run.rs` through JNI (`apps/apk/src/background.rs`). It writes the backup with the same format code (`taskies-backup`) from the SQLite store, prunes past the count, and records the outcome; the app takes the later outcome when it opens and plans the next slot in local time again. Android decides the exact time, so a backup can come later than its slot. Until the app opens again, a slot moves by whole days, so daylight saving can shift it by an hour.
-- A restore is the import above in replace mode, as one step the app can undo; synced accounts then push the change like any other.
+- A restore is the import above in replace mode, as one step the app can undo; synced accounts then push the change like any other. If a retained archive needs a different password, enter that archive's password in the restore dialog.
 
 ## Server Backups
 

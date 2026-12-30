@@ -37,6 +37,7 @@
     "deep-link:default",
     "allow-store-load",
     "allow-store-load-device",
+    "allow-store-create-secret",
     "allow-store-write",
     "allow-blob-get",
     "allow-blob-put",

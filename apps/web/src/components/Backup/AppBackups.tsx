@@ -1,6 +1,18 @@
-import { type AppBackupSettings, MAX_KEEP, type Schedule } from "@web/backups/app";
+import {
+  type AppBackupSettings,
+  type AppBackupStatus,
+  type AppBackups as BackupManager,
+  BackupPasswordRequired,
+  MAX_KEEP,
+  type Schedule,
+} from "@web/backups/app";
 import { useAppBackupState, useAppBackups } from "@web/backups/hooks";
-import { type BackupFolder, canPick, type StoredBackup } from "@web/backups/shelf";
+import {
+  type BackupFolder,
+  canPick,
+  type FolderShelf,
+  type StoredBackup,
+} from "@web/backups/shelf";
 import { download, formatSize } from "@web/components/Backup/backup";
 import { ConfirmDialog } from "@web/components/Dialog/ConfirmDialog";
 import { Dialog } from "@web/components/Dialog/Dialog";
@@ -38,6 +50,14 @@ function when(at: number): string {
   return new Date(at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
 
+function backupStatus(schedule: Schedule, status: AppBackupStatus): string {
+  if (status.failedAt) {
+    return `Last backup failed at ${when(status.failedAt)}: ${status.error ?? "unknown error"}`;
+  }
+  const last = status.lastAt ? `Last ${when(status.lastAt)}` : "No backup yet";
+  return schedule !== "off" && status.nextAt ? `${last}, next ${when(status.nextAt)}` : last;
+}
+
 /**
  * "Automatic backups": backup files of this device's data on a schedule, kept on the device
  * while the app runs, with "Back up now", a list, download, and restore (`docs/backup.md`,
@@ -49,23 +69,14 @@ export function AppBackups() {
   const { run } = useUi();
   const [list, setList] = useState<StoredBackup[]>([]);
   const [shown, setShown] = useState<string>();
-  const [picked, setPicked] = useState<StoredBackup>();
   const [scheduled, setScheduled] = useState<Exclude<Schedule, "off">>();
   const [configuring, setConfiguring] = useState(false);
-  const [folder, setFolder] = useState<BackupFolder>();
   const shelf = backups?.shelf;
   const pickable = shelf && canPick(shelf) ? shelf : undefined;
 
   const refresh = useCallback(async () => {
     if (backups) setList(await backups.shelf.list());
   }, [backups]);
-
-  useEffect(() => {
-    pickable
-      ?.folder()
-      .then(setFolder)
-      .catch(() => undefined);
-  }, [pickable]);
 
   // The list changes with every backup, scheduled or not.
   useEffect(() => {
@@ -97,54 +108,15 @@ export function AppBackups() {
     }
   };
   const keeps = [1, 3, 7, 14, 30, MAX_KEEP];
-  const line = status.failedAt
-    ? `Last backup failed at ${when(status.failedAt)}: ${status.error ?? "unknown error"}`
-    : [
-        status.lastAt ? `Last ${when(status.lastAt)}` : "No backup yet",
-        settings.schedule !== "off" && status.nextAt ? `next ${when(status.nextAt)}` : undefined,
-      ]
-        .filter(Boolean)
-        .join(", ");
-
   return (
     <PrefGroup title="Automatic Backups">
-      {pickable && (
-        <PrefButton
-          icon={<LuFolderOpen aria-hidden size={24} />}
-          title="Backup Folder"
-          summary={folder?.path ?? "…"}
-          aria-description="Choose the backup folder"
-          onClick={() =>
-            run(async () => {
-              const chosen = await pickable.pick();
-              if (chosen) setFolder(chosen);
-              await refresh();
-            })
-          }
-          action={
-            folder && !folder.default ? (
-              <button
-                type="button"
-                className="pref-text-button"
-                onClick={() =>
-                  run(async () => {
-                    setFolder(await pickable.reset());
-                    await refresh();
-                  })
-                }
-              >
-                Use Default
-              </button>
-            ) : undefined
-          }
-        />
-      )}
+      {pickable && <BackupFolderSetting shelf={pickable} refresh={refresh} />}
       <PrefChoice
         icon={<LuCalendarClock aria-hidden size={24} />}
         title="Schedule"
         value={settings.schedule}
         choices={SCHEDULES}
-        summary={`${SCHEDULES.find((choice) => choice.value === settings.schedule)?.label} · ${line}`}
+        summary={`${SCHEDULES.find((choice) => choice.value === settings.schedule)?.label} · ${backupStatus(settings.schedule, status)}`}
         onChange={changeSchedule}
       />
       {settings.schedule !== "off" && (
@@ -176,21 +148,27 @@ export function AppBackups() {
       />
       <PrefSwitch
         icon={<LuLock aria-hidden size={24} />}
-        title="Encrypt"
+        title="Encrypt New Backups"
         summary={
           settings.encrypt
-            ? "With a password kept on this device"
-            : "Anyone with a backup file can read it"
+            ? "New backups use the password kept on this device"
+            : "New backups are readable without a password. Existing backups stay as saved."
         }
         checked={settings.encrypt}
         onChange={(encrypt) => save({ encrypt })}
       />
-      {settings.encrypt && (
+      {(settings.encrypt || list.some((backup) => backup.encrypted)) && (
         <PrefButton
           icon={<LuKeyRound aria-hidden size={24} />}
           title="Show the Backup Password"
           summary="Write it down: a downloaded backup opens only with it"
-          onClick={() => run(async () => setShown(await backups.password()))}
+          onClick={() =>
+            run(async () => {
+              const saved = await backups.password();
+              if (!saved) throw new Error("This device has no saved backup password.");
+              setShown(saved);
+            })
+          }
         />
       )}
       {shown && (
@@ -216,34 +194,7 @@ export function AppBackups() {
           })
         }
       />
-      {list.map((backup) => (
-        <PrefButton
-          key={backup.name}
-          icon={<LuArchiveRestore aria-hidden size={24} />}
-          title={when(backup.createdAt)}
-          summary={`${formatSize(backup.size)}${backup.encrypted ? " · encrypted" : ""}`}
-          aria-label={`Restore the backup of ${when(backup.createdAt)}`}
-          onClick={() => setPicked(backup)}
-          action={
-            <button
-              type="button"
-              className="pref-icon-button"
-              aria-label={`Download the backup of ${when(backup.createdAt)}`}
-              onClick={() =>
-                run(async () =>
-                  download(
-                    await backups.shelf.read(backup.name),
-                    backup.name,
-                    backup.encrypted ? "application/octet-stream" : "application/zip"
-                  )
-                )
-              }
-            >
-              <LuDownload aria-hidden size={20} />
-            </button>
-          }
-        />
-      ))}
+      <StoredBackups backups={backups} list={list} />
       <Dialog
         open={scheduled !== undefined}
         onClose={() => {
@@ -255,8 +206,8 @@ export function AppBackups() {
         <div className="space-y-3 p-5">
           <h2 className="text-base font-bold">Set Up Automatic Backups</h2>
           <p className="text-sm text-muted">
-            A password protects the contents of the backup. Taskies will generate one for you to
-            save.
+            A password protects the contents of each new backup. Taskies keeps it on this device and
+            shows it when first created.
           </p>
           <div className="flex flex-wrap justify-end gap-2 pt-2">
             <button
@@ -287,15 +238,131 @@ export function AppBackups() {
           </div>
         </div>
       </Dialog>
+    </PrefGroup>
+  );
+}
+
+function BackupFolderSetting({
+  shelf,
+  refresh,
+}: {
+  shelf: FolderShelf;
+  refresh: () => Promise<void>;
+}) {
+  const { run } = useUi();
+  const [folder, setFolder] = useState<BackupFolder>();
+
+  useEffect(() => {
+    shelf
+      .folder()
+      .then(setFolder)
+      .catch(() => undefined);
+  }, [shelf]);
+
+  return (
+    <PrefButton
+      icon={<LuFolderOpen aria-hidden size={24} />}
+      title="Backup Folder"
+      summary={folder?.path ?? "…"}
+      aria-description="Choose the backup folder"
+      onClick={() =>
+        run(async () => {
+          const chosen = await shelf.pick();
+          if (chosen) setFolder(chosen);
+          await refresh();
+        })
+      }
+      action={
+        folder && !folder.default ? (
+          <button
+            type="button"
+            className="pref-text-button"
+            onClick={() =>
+              run(async () => {
+                setFolder(await shelf.reset());
+                await refresh();
+              })
+            }
+          >
+            Use Default
+          </button>
+        ) : undefined
+      }
+    />
+  );
+}
+
+function StoredBackups({ backups, list }: { backups: BackupManager; list: StoredBackup[] }) {
+  const { run } = useUi();
+  const [picked, setPicked] = useState<StoredBackup>();
+  const [locked, setLocked] = useState<{ backup: StoredBackup; message: string }>();
+  const [password, setPassword] = useState("");
+  const [restoring, setRestoring] = useState(false);
+  const restore = async (chosen: StoredBackup, archivePassword?: string) => {
+    setPicked(undefined);
+    setRestoring(true);
+    setPassword("");
+    try {
+      await run(async () => {
+        try {
+          await backups.restore(chosen.name, archivePassword);
+          setLocked(undefined);
+        } catch (error) {
+          if (!(error instanceof BackupPasswordRequired)) {
+            setLocked(undefined);
+            throw error;
+          }
+          setLocked({ backup: chosen, message: error.message });
+        }
+      });
+    } finally {
+      setRestoring(false);
+    }
+  };
+  const closePassword = () => {
+    if (restoring) return;
+    setPassword("");
+    setLocked(undefined);
+  };
+
+  return (
+    <>
+      {list.map((backup) => (
+        <PrefButton
+          key={backup.name}
+          icon={<LuArchiveRestore aria-hidden size={24} />}
+          title={when(backup.createdAt)}
+          summary={`${formatSize(backup.size)}${backup.encrypted ? " · encrypted" : ""}`}
+          aria-label={`Restore the backup of ${when(backup.createdAt)}`}
+          disabled={restoring}
+          onClick={() => setPicked(backup)}
+          action={
+            <button
+              type="button"
+              className="pref-icon-button"
+              aria-label={`Download the backup of ${when(backup.createdAt)}`}
+              onClick={() =>
+                run(async () =>
+                  download(
+                    await backups.shelf.read(backup.name),
+                    backup.name,
+                    backup.encrypted ? "application/octet-stream" : "application/zip"
+                  )
+                )
+              }
+            >
+              <LuDownload aria-hidden size={20} />
+            </button>
+          }
+        />
+      ))}
       <ConfirmDialog
         open={picked !== undefined}
         title="Restore This Backup?"
         confirm="Restore"
         onCancel={() => setPicked(undefined)}
         onConfirm={() => {
-          const chosen = picked;
-          setPicked(undefined);
-          if (chosen) run(async () => backups.restore(chosen.name));
+          if (picked) void restore(picked);
         }}
       >
         {picked && (
@@ -305,6 +372,50 @@ export function AppBackups() {
           </p>
         )}
       </ConfirmDialog>
-    </PrefGroup>
+      <Dialog
+        open={locked !== undefined}
+        onClose={closePassword}
+        label="Enter Backup Password"
+        className="md:w-[min(26rem,calc(100vw-2rem))]"
+      >
+        <form
+          className="space-y-3 p-5"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (locked && password && !restoring) void restore(locked.backup, password);
+          }}
+        >
+          <h2 className="text-base font-bold">Enter Backup Password</h2>
+          <p className="text-sm text-muted" role="status">
+            {locked?.message}
+          </p>
+          <label className="block">
+            <span className="field-label">Password</span>
+            <input
+              className="text-field"
+              type="password"
+              autoComplete="current-password"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              disabled={restoring}
+              data-autofocus
+            />
+          </label>
+          <div className="sheet-actions pt-2">
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={restoring}
+              onClick={closePassword}
+            >
+              Cancel
+            </button>
+            <button type="submit" className="primary-button" disabled={!password || restoring}>
+              {restoring ? "Restoring…" : "Restore"}
+            </button>
+          </div>
+        </form>
+      </Dialog>
+    </>
   );
 }

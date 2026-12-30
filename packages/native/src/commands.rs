@@ -47,6 +47,19 @@ pub async fn store_load_device(store: State<'_, Store>) -> Result<DeviceRecords,
 }
 
 #[tauri::command]
+pub async fn store_create_secret(
+    store: State<'_, Store>,
+    id: String,
+    secret: String,
+) -> Result<bool, StoreError> {
+    let store = store.inner().clone();
+    let result = tauri::async_runtime::spawn_blocking(move || store.create_secret(&id, &secret))
+        .await
+        .map_err(|_| StoreError::Interrupted)?;
+    logged(result, "native.store.secret-create.failed")
+}
+
+#[tauri::command]
 pub async fn store_write(
     store: State<'_, Store>,
     change: Change,

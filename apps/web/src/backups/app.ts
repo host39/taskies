@@ -32,6 +32,8 @@ export type AppBackupStatus = {
 
 export type AppBackupState = { settings: AppBackupSettings; status: AppBackupStatus };
 
+export class BackupPasswordRequired extends Error {}
+
 /** The most backups kept on a device. */
 export const MAX_KEEP = 50;
 
@@ -100,7 +102,7 @@ export class AppBackups {
 
   constructor(
     private readonly workspace: Workspace,
-    private readonly store: Pick<Store, "loadDevice" | "write">,
+    private readonly store: Pick<Store, "loadDevice" | "createSecret">,
     readonly shelf: Shelf,
     private readonly storage: Pick<Storage, "getItem" | "setItem"> = localStorage,
     private readonly now: () => number = Date.now,
@@ -158,22 +160,12 @@ export class AppBackups {
 
   getState = (): AppBackupState => this.state;
 
-  /**
-   * Saves the settings and plans the next run. Turning encryption on makes a password and
-   * returns it, to show once; it stays in the device's secret store.
-   */
+  /** Returns a newly created password so the user can save a copy. */
   async configure(settings: AppBackupSettings): Promise<string | undefined> {
     if (settings.keep < 1 || settings.keep > MAX_KEEP) {
       throw new Error(`Keep between 1 and ${MAX_KEEP} backups.`);
     }
-    let shown: string | undefined;
-    if (settings.encrypt && !this.state.settings.encrypt) {
-      shown = generatePassword();
-      await this.store.write({}, { secrets: { put: [{ id: SECRET, secret: shown }] } });
-    }
-    if (!settings.encrypt && this.state.settings.encrypt) {
-      await this.store.write({}, { secrets: { delete: [SECRET] } });
-    }
+    const shown = settings.encrypt ? await this.ensurePassword() : undefined;
     this.set({
       settings,
       status: { ...this.state.status, nextAt: nextSlot(settings, this.now()) },
@@ -182,10 +174,15 @@ export class AppBackups {
     return shown;
   }
 
-  /** The backup password, while encryption is on. */
   async password(): Promise<string | undefined> {
     const device = await this.store.loadDevice();
     return device.secrets.find((secret) => secret.id === SECRET)?.secret;
+  }
+
+  private async ensurePassword(): Promise<string | undefined> {
+    if (await this.password()) return;
+    const password = generatePassword();
+    if (await this.store.createSecret({ id: SECRET, secret: password })) return password;
   }
 
   /** Looks for a due backup now and every minute while the app runs. */
@@ -282,15 +279,28 @@ export class AppBackups {
    * Returns this device to a backup (replace, after the same checks as an import). The import
    * is one step the app can undo.
    */
-  async restore(name: string): Promise<void> {
+  async restore(name: string, archivePassword?: string): Promise<void> {
     const backup = await this.loadModule();
     const bytes = await this.shelf.read(name);
-    const password = backup.isEncryptedBackup(bytes) ? await this.password() : undefined;
-    if (backup.isEncryptedBackup(bytes) && !password) {
-      throw new Error("This backup is encrypted and its password is not on this device.");
+    const encrypted = backup.isEncryptedBackup(bytes);
+    const password = encrypted ? (archivePassword ?? (await this.password())) : undefined;
+    if (encrypted && !password) {
+      throw new BackupPasswordRequired("Enter the password used to encrypt this backup.");
     }
     await nextFrame();
-    const opened = backup.openBackup(bytes, password);
+    let opened: ReturnType<typeof backup.openBackup>;
+    try {
+      opened = backup.openBackup(bytes, password);
+    } catch (error) {
+      if (
+        encrypted &&
+        error instanceof Error &&
+        error.message === "The password is wrong, or the backup is damaged."
+      ) {
+        throw new BackupPasswordRequired(error.message);
+      }
+      throw error;
+    }
     const plan = backup.planImport(opened.data, this.workspace.snapshot(), {
       mode: "replace",
       now: this.now(),

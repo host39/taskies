@@ -1,14 +1,17 @@
-import { beforeAll, beforeEach, describe, expect, test } from "@rstest/core";
+import "fake-indexeddb/auto";
+import { beforeAll, beforeEach, describe, expect, rstest, test } from "@rstest/core";
 import { loadTestBackup, loadTestDomain } from "@test/domain";
 import {
   type AppBackupState,
   AppBackups,
+  BackupPasswordRequired,
   DEFAULTS,
   generatePassword,
   nextSlot,
   SECRET,
 } from "@web/backups/app";
 import { MemoryShelf, shelfName } from "@web/backups/shelf";
+import { IndexedDbStore } from "@web/store/indexeddb";
 import { MemoryStore } from "@web/store/memory";
 import { Workspace } from "@web/workspace/workspace";
 
@@ -38,19 +41,21 @@ let shelf: MemoryShelf;
 let clock: number;
 let backups: AppBackups;
 
+async function loadBackup() {
+  const backup = await import("@taskies/wasm/backup");
+  return {
+    ...backup,
+    exportBackup: (...[data, options, files]: Parameters<typeof backup.exportBackup>) =>
+      backup.exportBackup(data, { ...options, workFactor: 10 }, files),
+  };
+}
+
 beforeEach(async () => {
   store = new MemoryStore();
   workspace = await Workspace.open(store);
   shelf = new MemoryShelf();
   clock = MONDAY;
-  backups = new AppBackups(
-    workspace,
-    store,
-    shelf,
-    new MapStorage(),
-    () => clock,
-    async () => import("@taskies/wasm/backup")
-  );
+  backups = new AppBackups(workspace, store, shelf, new MapStorage(), () => clock, loadBackup);
 });
 
 describe("app backup schedule", () => {
@@ -156,7 +161,125 @@ describe("app backups", () => {
     const device = await store.loadDevice();
     expect(device.secrets.map((secret) => secret.id)).toContain(SECRET);
     await backups.configure({ ...DEFAULTS, encrypt: false });
-    expect(await backups.password()).toBeUndefined();
+    expect(await backups.password()).toBe(password);
+    await expect(backups.configure({ ...DEFAULTS, encrypt: true })).resolves.toBeUndefined();
+    expect(await backups.password()).toBe(password);
     expect(generatePassword()).not.toBe(generatePassword());
+  });
+
+  test("a second workspace cannot replace the first backup password after both saw an empty store", async () => {
+    rstest.stubGlobal("navigator", {});
+    const first = await IndexedDbStore.open("concurrent-backup-password");
+    const second = await IndexedDbStore.open("concurrent-backup-password");
+    let readStarted = () => {};
+    let resume = () => {};
+    const initialRead = new Promise<void>((resolve) => {
+      readStarted = () => resolve();
+    });
+    const paused = new Promise<void>((resolve) => {
+      resume = () => resolve();
+    });
+    const secondLoad = second.loadDevice.bind(second);
+    second.loadDevice = async () => {
+      const device = await secondLoad();
+      second.loadDevice = secondLoad;
+      readStarted();
+      await paused;
+      return device;
+    };
+
+    try {
+      const firstWorkspace = await Workspace.open(first);
+      await firstWorkspace.addTask({ title: "First encrypted backup" });
+      const secondWorkspace = await Workspace.open(second);
+      const one = new AppBackups(
+        firstWorkspace,
+        first,
+        shelf,
+        new MapStorage(),
+        () => clock,
+        loadBackup
+      );
+      const two = new AppBackups(
+        secondWorkspace,
+        second,
+        shelf,
+        new MapStorage(),
+        () => clock,
+        loadBackup
+      );
+      const settings = { ...DEFAULTS, encrypt: true };
+      const later = two.configure(settings);
+      await initialRead;
+      const password = await one.configure(settings);
+      const archive = await one.backUp();
+      resume();
+      await expect(later).resolves.toBeUndefined();
+
+      expect(await two.password()).toBe(password);
+      await secondWorkspace.addTask({ title: "Later local task" });
+      await two.restore(archive.name);
+      expect(secondWorkspace.snapshot().tasks.map(({ title }) => title)).toEqual([
+        "First encrypted backup",
+      ]);
+    } finally {
+      resume();
+      first.close();
+      second.close();
+      rstest.unstubAllGlobals();
+    }
+  });
+
+  test("restores encrypted tasks and files after disabling encryption and enabling it again", async () => {
+    const task = await workspace.addTask({ title: "Archived task" });
+    const bytes = new Uint8Array([0, 10, 255]);
+    const file = await workspace.addAttachment(task.id, {
+      name: "archive.bin",
+      type: "application/octet-stream",
+      bytes: bytes.buffer,
+    });
+    await backups.configure({ ...DEFAULTS, encrypt: true });
+    const archived = await backups.backUp();
+    expect(archived.encrypted).toBe(true);
+
+    await backups.configure({ ...DEFAULTS, encrypt: false });
+    await workspace.deleteAttachment(file.id);
+    await store.deleteBlobs([file.id]);
+    await workspace.addTask({ title: "Created later" });
+    clock += HOUR;
+    expect((await backups.backUp()).encrypted).toBe(false);
+    await backups.configure({ ...DEFAULTS, encrypt: true });
+
+    await backups.restore(archived.name);
+    expect(workspace.snapshot().tasks.map((row) => row.title)).toEqual(["Archived task"]);
+    expect(workspace.attachment(file.id)?.name).toBe("archive.bin");
+    expect(await (await workspace.blob(file.id))?.arrayBuffer()).toEqual(bytes.buffer);
+  });
+
+  test("accepts a retained archive's password without changing the saved password", async () => {
+    const backup = await import("@taskies/wasm/backup");
+    await workspace.addTask({ title: "Older task" });
+    const name = shelfName(MONDAY, true);
+    await shelf.write(
+      name,
+      backup.exportBackup(workspace.snapshot(), {
+        app: "0.0.0",
+        now: MONDAY,
+        password: "previous password",
+        workFactor: 10,
+      })
+    );
+    await workspace.addTask({ title: "Current task" });
+    await expect(backups.restore(name)).rejects.toBeInstanceOf(BackupPasswordRequired);
+    const currentPassword = await backups.configure({ ...DEFAULTS, encrypt: true });
+    await expect(backups.restore(name)).rejects.toBeInstanceOf(BackupPasswordRequired);
+    await expect(backups.restore(name, "wrong password")).rejects.toBeInstanceOf(
+      BackupPasswordRequired
+    );
+    expect(workspace.snapshot().tasks).toHaveLength(2);
+
+    await backups.restore(name, "previous password");
+    expect(workspace.snapshot().tasks.map((row) => row.title)).toEqual(["Older task"]);
+    expect(await backups.password()).toBe(currentPassword);
   });
 });

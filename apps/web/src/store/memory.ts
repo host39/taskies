@@ -11,6 +11,7 @@ import {
   emptySnapshot,
   KINDS,
   type Rows,
+  type Secret,
   type Snapshot,
   type Store,
 } from "@web/store/types";
@@ -62,6 +63,13 @@ export class MemoryStore implements Store {
     }
     for (const [kind, table] of staged) this.data.set(kind, table);
     for (const blob of blobs) this.blobs.set(blob.id, blob.bytes);
+  }
+
+  async createSecret(row: Secret): Promise<boolean> {
+    const secrets = this.data.get("secrets");
+    if (!secrets || secrets.has(row.id)) return false;
+    secrets.set(row.id, { ...row });
+    return true;
   }
 
   private blobs = new Map<string, Blob>();

@@ -218,6 +218,15 @@ export class IndexedDbStore implements Store {
     return (await this.database.get("blobs", id))?.bytes;
   }
 
+  async createSecret(row: Secret): Promise<boolean> {
+    const transaction = this.database.transaction("secrets", "readwrite");
+    transaction.done.catch(() => undefined);
+    const missing = (await transaction.store.getKey(row.id)) === undefined;
+    if (missing) await transaction.store.add(row);
+    await transaction.done;
+    return missing;
+  }
+
   async putBlob(row: BlobRow, expectedChecksum?: string): Promise<boolean> {
     if (expectedChecksum === undefined) {
       await this.database.put("blobs", row);
