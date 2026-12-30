@@ -572,10 +572,13 @@ fn admit_record(
     (kind, id, data): (Kind, &str, &Value),
 ) -> Result<(), Refusal> {
     match group_of(data) {
-        None if current.is_some() && kind == Kind::Projects && id != INBOX_ID => {
-            Err(Refusal::OtherKey)
+        None => {
+            admit(current, key_id(data))?;
+            if kind == Kind::Projects && id != INBOX_ID {
+                return Err(Refusal::OtherKey);
+            }
+            Ok(())
         }
-        None => admit(current, key_id(data)),
         Some(_) if current.is_none() => Err(Refusal::NoVault),
         Some(_) if !lists.fits(user, kind, data) => Err(Refusal::OtherKey),
         Some(group) => match groups.get(group) {

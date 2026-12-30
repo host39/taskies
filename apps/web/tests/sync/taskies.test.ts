@@ -474,7 +474,10 @@ describe("Taskies adapter", () => {
   });
 
   test("pages while more is true; its own accepted records come back as no-ops", async () => {
-    const mine = { ...createTask({ title: "Mine", projectId: LIST }, "t1", 1), updatedAt: 9 };
+    const mine = {
+      ...createTask({ title: "Mine", projectId: LIST, notes: "", due: null, order: 0 }, "t1", 1),
+      updatedAt: 9,
+    };
     const { calls, adapter } = server(
       sync({
         cursor: 45,
