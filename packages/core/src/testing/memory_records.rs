@@ -483,7 +483,7 @@ impl RecordTransaction for MemoryTransaction {
                     .map(|member| member.user)
                     .collect(),
             })
-            .filter(|share| share.group.is_some() || !share.people.is_empty());
+            .filter(|share| !share.people.is_empty());
         let mut shares: Vec<Share> = joined.chain(owned).collect();
         shares.sort_by(|first, second| first.list.cmp(&second.list));
         Ok(shares)

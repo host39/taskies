@@ -22,6 +22,7 @@ import {
   ListKeys,
   type ListOperation,
   type ListProblem,
+  listGroup,
   openPart,
   type PublicKey,
   type Replacement,
@@ -467,7 +468,9 @@ export class Groups {
     owner,
   }: Pick<ListInvitation, "list" | "project" | "owner">): Promise<string> {
     const problem = new GroupError("This invitation cannot be read.");
-    if (!isShared(project) || project.list !== list) throw problem;
+    if (!isShared(project) || project.list !== list || project.group !== listGroup(owner, list)) {
+      throw problem;
+    }
     const group = this.requireGroup(project.group);
     if (!group.people.some((person) => person.manager && person.account === owner)) throw problem;
     try {
@@ -517,10 +520,23 @@ export class Groups {
     return people.filter((person) => !current.has(person) || changed.has(person));
   }
 
-  async create(): Promise<string> {
-    const group = crypto.randomUUID();
-    await this.change(() => [{ kind: "create", group }], false);
-    return group;
+  async ensureOwnedLists(lists: Iterable<string>): Promise<Map<string, string>> {
+    const groups = new Map(Array.from(lists, (list) => [list, listGroup(this.user, list)]));
+    if ([...groups.values()].every((id) => !this.problems.has(id) && this.group(id)?.manages)) {
+      return groups;
+    }
+    await this.change(
+      () =>
+        Array.from(groups.values()).flatMap((group): ListOperation[] => {
+          if (this.problems.has(group)) throw new GroupError(FORGED);
+          const current = this.group(group);
+          if (!current) return [{ kind: "create", group }];
+          if (!current.manages) throw new GroupError(FORGED);
+          return [];
+        }),
+      false
+    );
+    return groups;
   }
 
   async people(ids: string[]): Promise<Map<string, PersonKey>> {

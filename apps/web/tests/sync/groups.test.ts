@@ -25,6 +25,12 @@ const PAGE = "/api/auth/sharing/groups";
 const CHANGES = "/api/auth/sharing/changes";
 const CLEANUP = apiRoutes.cleanListKeys;
 
+async function createGroup(groups: Groups, list = crypto.randomUUID()): Promise<string> {
+  const group = (await groups.ensureOwnedLists([list])).get(list);
+  if (!group) throw new Error("Missing test list group");
+  return group;
+}
+
 async function account(user?: string) {
   const server = new FakeSharing(user);
   const { vault, keys } = createVault(server.user, serverPublicKey(), 1);
@@ -113,14 +119,23 @@ function listRequests(requests: string[]): string[] {
 }
 
 describe("the shared-list ring", () => {
+  test("two devices make one private key group per list", async () => {
+    const { groups, load, requests } = await account();
+    const peer = await load();
+    const first = await createGroup(groups, "home");
+    expect(await createGroup(peer, "home")).toBe(first);
+    expect(groups.writing(first).kid).toBe(peer.writing(first).kid);
+    expect(requests.filter((request) => request === `POST ${CHANGES}`)).toHaveLength(1);
+  });
+
   test("accepting the owner immediately opens only their invitation", async () => {
     const { groups, server } = await account();
     const member = crypto.randomUUID();
     const vault = testVault(1, member);
     server.people.set(member, { publicKey: vault.sharing.publicKey, open: false });
-    const group = await groups.create();
-    await groups.admit(group, member);
     const list = crypto.randomUUID();
+    const group = await createGroup(groups, list);
+    await groups.admit(group, member);
     const shared = sealPart(groups.writing(group), "shared", "projects", list, {
       id: list,
       name: "Groceries",
@@ -157,7 +172,7 @@ describe("the shared-list ring", () => {
 
   test("a stored ring needs one small request", async () => {
     const { groups, load, keys, server, pages, requests } = await account();
-    const id = await groups.create();
+    const id = await createGroup(groups);
     await groups.read();
     const reopened = await load(keys, "server", groups.seen, groups.seal());
     requests.length = 0;
@@ -171,7 +186,7 @@ describe("the shared-list ring", () => {
 
   test("a ring without a connection opens a list", async () => {
     const { groups, keys } = await account();
-    const id = await groups.create();
+    const id = await createGroup(groups);
     const kid = groups.writing(id).kid;
     const state = structuredClone({ vault: keys.kid, sharing: groups.seen, ring: groups.seal() });
     groups.free();
@@ -209,7 +224,7 @@ describe("the shared-list ring", () => {
 
   test("an offline ring requires the same account, key and authenticated cache", async () => {
     const { groups, keys } = await account();
-    await groups.create();
+    await createGroup(groups);
     const sharing = groups.seen;
     const ring = groups.seal();
     groups.free();
@@ -246,8 +261,8 @@ describe("the shared-list ring", () => {
   test("a change is one request", async () => {
     const { groups, server, requests } = await account();
     const peer = addPerson(server);
-    const first = await groups.create();
-    const second = await groups.create();
+    const first = await createGroup(groups);
+    const second = await createGroup(groups);
     await groups.admit(first, peer);
     await groups.admit(second, peer);
     groups.beforeRecords([first, second]);
@@ -272,7 +287,7 @@ describe("the shared-list ring", () => {
     "cleanup keeps a later invitation even after refreshing before settle (%s)",
     async (refresh) => {
       const { groups, load, server, conflictOnce } = await account();
-      const id = await groups.create();
+      const id = await createGroup(groups);
       const departed = addPerson(server);
       const invited = addPerson(server);
       await groups.admit(id, departed);
@@ -297,7 +312,7 @@ describe("the shared-list ring", () => {
     const { groups, requests, server, conflictOnce } = await account();
     requests.length = 0;
     conflictOnce();
-    const id = await groups.create();
+    const id = await createGroup(groups);
     expect(listRequests(requests)).toEqual([
       `GET ${PAGE}`,
       `POST ${CHANGES}`,
@@ -311,7 +326,7 @@ describe("the shared-list ring", () => {
   test("the first invitation needs no comparison and replans after a conflict", async () => {
     const { load, replace, requests, server } = await account();
     const owner = await load(await replace(), "end_to_end");
-    const group = await owner.create();
+    const group = await createGroup(owner);
     const peer = addPerson(server);
     const sent: unknown[] = [];
     const send = async (keys?: unknown) => {
@@ -341,7 +356,7 @@ describe("the shared-list ring", () => {
 
   test("a former member is invited without keys only when RSAuth asks for consent", async () => {
     const { groups, server } = await account();
-    const group = await groups.create();
+    const group = await createGroup(groups);
     const peer = addPerson(server);
     const sent: unknown[] = [];
 
@@ -373,7 +388,7 @@ describe("the shared-list ring", () => {
 
   test("a removal can proceed when a fresh group read is temporarily unavailable", async () => {
     const { groups, failGroupReads } = await account();
-    const group = await groups.create();
+    const group = await createGroup(groups);
     const peer = crypto.randomUUID();
     const sent: unknown[] = [];
     const send = async (keys?: unknown) => {
@@ -392,7 +407,7 @@ describe("the shared-list ring", () => {
 
   test("a failed atomic removal does not send a second request without keys", async () => {
     const { groups, server } = await account();
-    const group = await groups.create();
+    const group = await createGroup(groups);
     const peer = addPerson(server);
     await groups.admit(group, peer);
     const sent: unknown[] = [];
@@ -410,7 +425,7 @@ describe("the shared-list ring", () => {
     const { load, replace, server, rejectNextSave } = await account();
     const key = await replace();
     const owner = await load(key, "end_to_end");
-    const group = await owner.create();
+    const group = await createGroup(owner);
     const peer = addPerson(server);
     await owner.admit(group, peer);
     await verify(owner, peer);
@@ -446,7 +461,7 @@ describe("the shared-list ring", () => {
     const key = await replace();
     const owner = await load(key, "end_to_end");
     const second = await load(key, "end_to_end");
-    const group = await owner.create();
+    const group = await createGroup(owner);
     const peer = addPerson(server);
     rejectNextSave();
     await expect(owner.stopOnChange(true)).rejects.toThrow();
@@ -491,10 +506,10 @@ describe("the shared-list ring", () => {
     const second = addPerson(server);
     await verify(owner, first);
     await verify(owner, second);
-    const id = await owner.create();
+    const id = await createGroup(owner);
     await owner.admit(id, first);
     await owner.admit(id, second);
-    const other = await owner.create();
+    const other = await createGroup(owner);
 
     addPerson(server, second);
     expect(await owner.person(second)).toMatchObject({ familiarity: "changed" });
@@ -517,7 +532,7 @@ describe("the shared-list ring", () => {
     owner.server.people.set(id, { publicKey: initial, open: true });
     const groups = await owner.load(await owner.replace(), "end_to_end");
     await verify(groups, id);
-    const group = await groups.create();
+    const group = await createGroup(groups);
     await groups.admit(group, id);
     await contact.replace();
     const rotated = contact.server.state?.publicKey;
@@ -537,7 +552,7 @@ describe("the shared-list ring", () => {
 
   test("an account key that another device replaced is noticed", async () => {
     const { groups, load, replace, server } = await account();
-    const id = await groups.create();
+    const id = await createGroup(groups);
     const listKey = groups.writing(id).kid;
     const priorSharing = server.state;
     const next = await replace();
@@ -573,7 +588,7 @@ describe("the shared-list ring", () => {
 
   test("old keys remain available after the ring reads the new key", async () => {
     const { server, groups } = await account();
-    const id = await groups.create();
+    const id = await createGroup(groups);
     const peer = addPerson(server);
     await groups.admit(id, peer);
     const older = groups.writing(id).kid;

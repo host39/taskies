@@ -88,8 +88,7 @@ function People({ account, project, onClose, onLeft }: Omit<ShareDialogProps, "o
 
   const load = useCallback(async () => {
     if (!client) return;
-    const group = groupId();
-    // Before it has a group, the server cannot tell an encrypted list from any other record.
+    const group = await groupId();
     const people = !encrypted || group ? await client.members(project.id) : [];
     setMembers(people);
     setKeys(undefined);
@@ -142,7 +141,7 @@ function People({ account, project, onClose, onLeft }: Omit<ShareDialogProps, "o
   };
 
   const admit = async (target: ListMember) => {
-    const group = groupId();
+    const group = await groupId();
     if (!sync || !group) return;
     const groups = await sync.groups(account.id);
     await share(
@@ -154,7 +153,7 @@ function People({ account, project, onClose, onLeft }: Omit<ShareDialogProps, "o
   };
 
   const give = async (groups: Groups, target: FoundPerson, role: ListRole) => {
-    const group = groupId();
+    const group = await groupId();
     if (!group || !client) throw new Error("This account has no key for a shared list.");
     await groups.give(
       group,
@@ -172,7 +171,7 @@ function People({ account, project, onClose, onLeft }: Omit<ShareDialogProps, "o
         await client.invite(project.id, { id, account: name, role });
         return;
       }
-      await sync.encryptList(account.id, project.id);
+      if (sync.pending(account.id)) await sync.runAccount(account.id, true);
       const target = await client.find(project.id, name);
       const groups = await sync.groups(account.id);
       await share(
@@ -205,7 +204,7 @@ function People({ account, project, onClose, onLeft }: Omit<ShareDialogProps, "o
       if (!client) return;
       const send = async (keys?: unknown) =>
         (await client.remove(project.id, member.id, keys)).keys;
-      const group = groupId();
+      const group = await groupId();
       if (!encrypted || locked || !group || !sync) {
         await send();
         return;

@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 use taskies_crypto::{Refusal, VaultStatus, admit};
+use taskies_domain::sync::INBOX_ID;
 use uuid::Uuid;
 
 use crate::domains::sharing::{Share, group_of};
@@ -356,7 +357,7 @@ impl SyncService {
                 Some(data)
                     if self.vaults.is_some() && !route.as_ref().is_some_and(Route::refused) =>
                 {
-                    admit_record(&lists, vault, &groups, (kind, data), current)
+                    admit_record(&lists, vault, &groups, user, (kind, &change.id, data))
                 }
                 _ => Ok(()),
             };
@@ -562,33 +563,26 @@ fn judge_own_record(kind: Kind, change: &mut Change, current: Option<&Record>) -
 }
 
 /// Whether a record may be stored: every account is encrypted, so data is an envelope under the
-/// account's key, `current`, or for a record of a shared list under its group's.
+/// account's key, `current`, or under the group key of its list.
 fn admit_record(
     lists: &SharedLists,
     current: Option<&VaultStatus>,
     groups: &HashMap<String, VaultStatus>,
-    (kind, data): (Kind, &Value),
-    stored: Option<&Record>,
+    user: Uuid,
+    (kind, id, data): (Kind, &str, &Value),
 ) -> Result<(), Refusal> {
     match group_of(data) {
-        None if current.is_some() && keeps_group(kind, stored) => Err(Refusal::OtherKey),
+        None if current.is_some() && kind == Kind::Projects && id != INBOX_ID => {
+            Err(Refusal::OtherKey)
+        }
         None => admit(current, key_id(data)),
         Some(_) if current.is_none() => Err(Refusal::NoVault),
-        Some(_) if !lists.fits(kind, data) => Err(Refusal::OtherKey),
+        Some(_) if !lists.fits(user, kind, data) => Err(Refusal::OtherKey),
         Some(group) => match groups.get(group) {
             Some(key) => admit(Some(key), key_id(data)),
             None => Err(Refusal::OtherKey),
         },
     }
-}
-
-/// Whether the stored record is a list encrypted for a group. A device that does not know so yet
-/// must not take the group away with an edit: that would end the sharing.
-fn keeps_group(kind: Kind, stored: Option<&Record>) -> bool {
-    kind == Kind::Projects
-        && stored
-            .and_then(|record| record.data.as_ref())
-            .is_some_and(|data| group_of(data).is_some())
 }
 
 fn changed_groups(changes: &[(Kind, Change, bool)]) -> Vec<String> {

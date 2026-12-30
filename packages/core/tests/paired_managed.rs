@@ -208,14 +208,14 @@ struct List {
 impl List {
     fn new(shared: bool) -> Self {
         let owner = Uuid::new_v4();
-        let group = Uuid::new_v4().to_string();
+        let group = taskies_crypto::list_group(&owner.to_string(), "work");
         let vault = FixedVault::managed_list(owner, &group, shared);
         Self::with_vault(owner, group, vault)
     }
 
     fn waiting_for_renewal() -> (Self, FixedVault) {
         let owner = Uuid::new_v4();
-        let group = Uuid::new_v4().to_string();
+        let group = taskies_crypto::list_group(&owner.to_string(), "work");
         let (due, renewed) = FixedVault::rotated_list(owner, &group);
         (Self::with_vault(owner, group, due), renewed)
     }

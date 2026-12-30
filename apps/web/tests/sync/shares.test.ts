@@ -1,21 +1,26 @@
-import { describe, expect, test } from "@rstest/core";
+import { beforeAll, describe, expect, test } from "@rstest/core";
 import type { Account, Project, Task } from "@taskies/wasm";
+import { listGroup } from "@taskies/wasm/crypto";
+import { loadTestCrypto } from "@test/domain";
+import { testVault, USER } from "@test/vault";
 import type { Change, Snapshot } from "@web/store/types";
 import { groupOf, type ListRole, refusals, roleOf, without } from "@web/sync/shares";
 
 const VIEW = "You can only view this list.";
 const OWNER = "Only the owner can change a shared list.";
 
+beforeAll(loadTestCrypto);
+
 const account = {
   id: "work",
   kind: "taskies",
+  url: "https://taskies.example.test",
   state: {
     shares: {
       edit: { role: "editor", owner: "u2", group: "theirs" },
       mine: { role: "owner", owner: "u1", people: [], group: "claimed" },
       view: { role: "viewer", owner: "u2" },
     },
-    groups: { mine: "ours" },
     joined: { edit: "theirs" },
   },
 } as unknown as Account;
@@ -33,12 +38,19 @@ const refused = (change: Change) =>
   refusals([account], before, change).map(({ id, message }) => [id, message]);
 
 describe("shared lists on the device", () => {
-  test("the group of an own list comes from its record, never from the server", () => {
-    expect(["edit", "mine", "view"].map((id) => groupOf(account, id))).toEqual([
-      "theirs",
-      "ours",
-      undefined,
-    ]);
+  test("the group of an own list comes from its owner and list IDs", async () => {
+    const { state, url, id } = account;
+    const { sharing } = testVault();
+    const confirmed = {
+      ...account,
+      state: {
+        ...(state as object),
+        sharing: { ...sharing, snapshot: { account: id, url, user: USER, sharing } },
+      },
+    };
+    await expect(
+      Promise.all(["edit", "mine", "view"].map((list) => groupOf(confirmed, list)))
+    ).resolves.toEqual(["theirs", listGroup(USER, "mine"), undefined]);
     const unread = {
       ...account,
       state: {
@@ -49,8 +61,8 @@ describe("shared lists on the device", () => {
         joined: { edit: "theirs" },
       },
     };
-    expect(groupOf(unread, "mine")).toBeUndefined();
-    expect(groupOf(unread, "edit")).toBe("theirs");
+    await expect(groupOf(unread, "mine")).resolves.toBeUndefined();
+    await expect(groupOf(unread, "edit")).resolves.toBe("theirs");
   });
 
   test("a role comes from the list's own account", () => {

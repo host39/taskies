@@ -1880,26 +1880,6 @@ export class Sync {
   }
 
   /**
-   * Encrypts a list of an encrypted account with a key of its own, so its owner can give that
-   * key to others. Nobody else gets it here.
-   */
-  async encryptList(id: string, list: string): Promise<void> {
-    const groups = await this.groups(id);
-    const made = readState(this.account(id)?.state);
-    if (made.groups?.[list] && made.form) return;
-    const group = made.groups?.[list] ?? (await groups.create());
-    await this.idle(id);
-    const { account, state } = this.unlocked(id);
-    // Without `form` the next run looks at every record, and writes the list's ones again.
-    const { form: _, ...rest } = state;
-    const next = { ...rest, groups: { ...state.groups, [list]: group } };
-    await this.saveKeys(account, next, undefined);
-    if (readState(this.account(id)?.state).form) return;
-    const reason = this.state.status[id]?.message ?? "";
-    throw new Error(`The list is not ready to share yet. ${reason}`.trim());
-  }
-
-  /**
    * An account that only the person's devices can open is not mirrored to a server that reads it.
    */
   private requireNoPlaintext(): void {

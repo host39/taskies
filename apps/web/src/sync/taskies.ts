@@ -9,10 +9,8 @@
 // written back under the current one, whichever device finds it; after the key changed, a run
 // reads the account from the start to find them all.
 //
-// The records of a shared list are encrypted with the key of the list's group instead
-// (`groups.ts`), with the owner's private fields in a part of their own under the account's key.
-// The account's own lists that have a group are in `state.groups`; a record of one in any other
-// form is written back like the rest. The cryptography is `@taskies/wasm/crypto`.
+// Every list outside the Inbox has its own group key (`groups.ts`). Private fields and the
+// project owner's proof are sealed under the account's key. The cryptography is `@taskies/wasm/crypto`.
 
 import {
   apiRoutes,
@@ -34,6 +32,7 @@ import {
   isEnvelope,
   isShared,
   isVaultError,
+  listGroup,
   loadCrypto,
   type Memory,
   newFileKey,
@@ -97,9 +96,7 @@ import { z } from "zod";
  * What a Taskies account keeps in `state`: the cursor; `vault`, the key id of the account's key
  * vault; `form`, the key id under which this device found every record and file of the account,
  * so while it differs from `vault` a run reads all of them. `shares` are the shared lists the
- * account can reach. `groups` are the account's own lists that are encrypted for a group, by
- * list; only a project record that names its group under the account's key puts one there, never
- * the server. `joined` are the groups of lists somebody else shares, by list; the server names
+ * account can reach. `joined` are the groups of lists somebody else shares, by list; the server names
  * one once, and cannot swap it while the list is on this device. `unread` are groups whose
  * records this device skipped, and `sharing` is the last sharing key it saw.
  * `ring` keeps verified sharing keys and record checkpoints sealed to this account.
@@ -110,7 +107,6 @@ export type TaskiesState = {
   vault?: string;
   form?: string;
   shares?: Record<string, Share>;
-  groups?: Record<string, string>;
   joined?: Record<string, string>;
   unread?: string[];
   sharing?: SharingSeen;
@@ -143,8 +139,6 @@ export function readState(state: unknown): TaskiesState {
   if (typeof value.form === "string" && value.form) result.form = value.form;
   const shares = z.record(z.string(), shareSchema).safeParse(value.shares).data;
   if (shares) result.shares = shares;
-  const groups = groupsSchema.safeParse(value.groups).data;
-  if (groups) result.groups = groups;
   const joined = groupsSchema.safeParse(value.joined).data;
   if (joined) result.joined = joined;
   const unread = z.array(z.string()).safeParse(value.unread).data;
@@ -414,8 +408,6 @@ class Run {
   /** A record could not be written back: the next run looks again. */
   incomplete = false;
   followUp = false;
-  /** Another list of the account turned out to have a group: its records are looked at again. */
-  regrouped = false;
   /** A record was refused because its group is not the one of its list. */
   misplaced = false;
   /** The account's sharing keys, once the run needs them. */
@@ -507,8 +499,8 @@ class Run {
       return undefined;
     }
     const list = listOf(kind, opened as object);
-    if (list !== undefined) this.claim(list);
-    return { data: opened, current: key === this.target && !this.groupOf(list) };
+    if (list !== undefined && list !== INBOX) return this.damaged(kind);
+    return { data: opened, current: key === this.target };
   }
 
   /** Leaves out a record that anybody could have written. */
@@ -555,8 +547,24 @@ class Run {
 
   /** The group that encrypts a list of the account, or one somebody shares with it. */
   private groupOf(list: string | undefined): string | undefined {
-    if (list === undefined) return undefined;
-    return this.state.groups?.[list] ?? (this.joined(list) ? this.state.joined?.[list] : undefined);
+    if (list === undefined || list === INBOX) return undefined;
+    if (this.joined(list)) return this.state.joined?.[list];
+    return this.groups && listGroup(this.groups.user, list);
+  }
+
+  ownedGroups(): Map<string, string> {
+    return new Map(
+      [...this.mine].flatMap<[string, string]>((list) => {
+        const group = this.groupOf(list);
+        return group ? [[list, group]] : [];
+      })
+    );
+  }
+
+  async prepareOwnedGroups(): Promise<void> {
+    if (this.groups) {
+      await this.groups.ensureOwnedLists([...this.mine].filter((list) => list !== INBOX));
+    }
   }
 
   private shareOf(list: string): Share | undefined {
@@ -586,7 +594,7 @@ class Run {
       if (!parts) return undefined;
       const { record, claims } = parts;
       if (outdated && this.refuseOutdated(kind, id, { data, record })) return undefined;
-      if (claims) this.regroup(id, data.group);
+      if (claims) this.claim(id);
       return {
         data: kind === "projects" ? { ...record, inbox: false } : record,
         current: this.inForm(data, own),
@@ -615,10 +623,10 @@ class Run {
         this.invalidRecord(kind, data.list);
         return undefined;
       }
-      const claims = kind === "projects" && group === data.group && id === data.list;
-      // Whoever has a group's key can write for any list. An own list whose project comes later is
-      // read again then.
-      if (!claims && this.groupOf(data.list) !== data.group) {
+      const expected = this.groupOf(data.list);
+      const claims =
+        kind === "projects" && !this.joined(id) && group === expected && id === data.list;
+      if (expected !== data.group || (kind === "projects" && !this.joined(id) && !claims)) {
         this.misplaced = true;
         return undefined;
       }
@@ -700,7 +708,7 @@ class Run {
   private inForm({ list, group, shared }: SharedEnvelope, own: DataKey | undefined): boolean {
     // Its owner's devices take care of a list somebody else shares.
     if (this.joined(list)) return true;
-    if (!this.target || this.state.groups?.[list] !== group) return false;
+    if (!this.target || this.groupOf(list) !== group) return false;
     if (this.state.restored) {
       try {
         if (shared.kid !== this.groups?.writing(group).kid) return false;
@@ -712,20 +720,18 @@ class Run {
     return !own || own === this.target;
   }
 
-  /** The account's own project names its group: from now on the list is written for it. */
-  private regroup(list: string, group: string): void {
-    this.claim(list);
-    if (this.state.groups?.[list] === group) return;
-    this.state.groups = { ...this.state.groups, [list]: group };
-    this.regrouped = true;
-  }
-
   /** Keeps the group of each list somebody else shares, as the server names it the first time. */
   private pin(): void {
     const joined = { ...this.state.joined };
     for (const list of Object.keys(joined)) if (!this.present.has(list)) delete joined[list];
-    for (const [list, { group }] of Object.entries(this.state.shares ?? {})) {
+    for (const [list, { group, owner }] of Object.entries(this.state.shares ?? {})) {
       if (!group || !this.joined(list)) continue;
+      if (group !== listGroup(owner, list)) {
+        this.warn(
+          "The server gave a shared list a key group that does not match its owner and ID."
+        );
+        continue;
+      }
       joined[list] ??= group;
       this.present.add(list);
       if (joined[list] === group) continue;
@@ -938,8 +944,8 @@ class Run {
 
   reviewRestoredMembers(): void {
     if (this.memory?.access !== "end_to_end" || this.state.restoreReview) return;
-    const lists = { ...this.state.groups, ...this.state.joined };
-    this.state.restoreReview = Object.entries(lists).flatMap(([list, id]) => {
+    const lists = new Map([...Object.entries(this.state.joined ?? {}), ...this.ownedGroups()]);
+    this.state.restoreReview = [...lists].flatMap(([list, id]) => {
       const group = this.groups?.group(id);
       if (!group?.accepted || group.private) return [];
       return [
@@ -972,7 +978,8 @@ class Run {
       const { key: _, ...metadata } = data as Attachment & { key?: unknown };
       data = await this.withFileKey(id, metadata, key, isNew);
     }
-    if (!list || !group) return sealRecord(key, kind, id, data) as PushChange["data"];
+    if (!list || list === INBOX) return sealRecord(key, kind, id, data) as PushChange["data"];
+    if (!group) return undefined;
     let held: DataKey;
     try {
       if (!this.groups) throw new GroupError("The keys of shared lists cannot be read now.");
@@ -991,7 +998,7 @@ class Run {
     if (this.joined(list)) {
       // Private fields stay with a list's owner, so this device does not keep its own either.
       if (Object.keys(own).length) this.views.set(syncKey(this.account, kind, id), shared);
-    } else {
+    } else if (kind === "projects" || Object.keys(own).length) {
       const mine = kind === "projects" ? { ...own, group } : own;
       sealed.own = sealPart(key, "own", kind, id, mine);
     }
@@ -1115,16 +1122,12 @@ export class TaskiesAdapter implements Adapter {
     await this.keepServerCopy(input, run);
     await this.readListKeys(input, run);
     if (run.locked) return run.output();
-    const owned = state.groups;
-    run.groups?.beforeRecords(Object.values(owned ?? {}));
+    await run.prepareOwnedGroups();
+    const owned = [...run.ownedGroups().values()];
+    run.groups?.beforeRecords(owned);
     if (state.databaseRestore || state.restored || (state.vault && state.form !== state.vault))
       this.reread(run);
     await this.exchange(input, run, await this.changes(input, run));
-    while (run.regrouped && !run.locked) {
-      // Records this run saw before it knew the group may be in another form.
-      this.reread(run);
-      await this.exchange(input, run, []);
-    }
     if (!run.locked) await this.repair(input, run);
     if (state.databaseRestore && !run.locked && !run.incomplete && !run.formChanged) {
       run.reviewRestoredMembers();
@@ -1136,7 +1139,7 @@ export class TaskiesAdapter implements Adapter {
     run.incomplete ||= this.groupRewritePending(run, owned);
     if (!run.locked && !run.incomplete && !run.formChanged) {
       const unread = new Set(state.unread);
-      const readable = this.readableLists(state, run.groups);
+      const readable = this.readableLists(state, run.ownedGroups(), run.groups);
       run.groups?.afterRecords(readable.filter((id) => !unread.has(id)));
       delete state.restored;
       delete state.databaseRestore;
@@ -1151,19 +1154,22 @@ export class TaskiesAdapter implements Adapter {
     return run.output();
   }
 
-  private readableLists(state: TaskiesState, groups?: Groups): string[] {
-    const owned = Object.values(state.groups ?? {});
+  private readableLists(
+    state: TaskiesState,
+    owned: Map<string, string>,
+    groups?: Groups
+  ): string[] {
     // An invitation can expose a key before Taskies makes its records visible.
     const joined = Object.entries(state.joined ?? {}).flatMap(([list, id]) =>
       state.shares?.[list] && state.shares[list].role !== "owner" ? [id] : []
     );
-    return [...new Set([...owned, ...joined])].filter((id) => groups?.group(id)?.accepted);
+    return [...new Set([...owned.values(), ...joined])].filter((id) => groups?.group(id)?.accepted);
   }
 
-  private groupRewritePending(run: Run, owned: TaskiesState["groups"]): boolean {
+  private groupRewritePending(run: Run, owned: string[]): boolean {
     if (!run.state.restored && run.settled) return false;
     const unread = new Set(run.state.unread);
-    return Object.values(owned ?? {}).some((id) => unread.has(id) || !run.groups?.available(id));
+    return owned.some((id) => unread.has(id) || !run.groups?.available(id));
   }
 
   /** Forgets the open sharing keys of an account, which this device locks or removes. */
@@ -1181,7 +1187,6 @@ export class TaskiesAdapter implements Adapter {
   }
 
   private reread(run: Run): void {
-    run.regrouped = false;
     run.misplaced = false;
     run.state.cursor = 0;
   }
@@ -1312,7 +1317,11 @@ export class TaskiesAdapter implements Adapter {
         isVaultError(error, "Forged") ||
         isVaultError(error, "Damaged")
       ) {
-        if (state.groups || state.unread) run.warn(message(error));
+        if (
+          input.snapshot.projects.some(({ account }) => account === input.account.id) ||
+          state.unread
+        )
+          run.warn(message(error));
       } else {
         throw error;
       }
@@ -1470,9 +1479,9 @@ export class TaskiesAdapter implements Adapter {
     const { groups, state } = run;
     if (!groups || !run.target) return;
     const peopleByGroup = new Map<string, Set<string>>();
-    for (const [list, { role, people }] of Object.entries(state.shares ?? {})) {
-      const group = state.groups?.[list];
-      if (role === "owner" && group) peopleByGroup.set(group, new Set(people ?? []));
+    for (const [list, group] of run.ownedGroups()) {
+      const share = state.shares?.[list];
+      peopleByGroup.set(group, new Set(share?.role === "owner" ? (share.people ?? []) : []));
     }
     try {
       const changed = await groups.settle(peopleByGroup);
@@ -1542,7 +1551,6 @@ export class TaskiesAdapter implements Adapter {
     const replaced = retired.some((ended) => ended.kid === state.vault && ended.nextKid);
     // Only a holder of the key can replace it, so what it said about the lists still holds.
     if (header.kid !== state.vault && !replaced) {
-      delete state.groups;
       delete state.sharing;
       delete state.ring;
     }

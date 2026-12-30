@@ -7,7 +7,8 @@ use std::collections::{HashMap, HashSet};
 use serde_json::Value;
 use uuid::Uuid;
 
-use taskies_domain::sync::shareable;
+use taskies_crypto::list_group;
+use taskies_domain::sync::{INBOX_ID, shareable};
 
 use crate::domains::sharing::{Role, Share, group_of, list_of, member_change, member_view};
 use crate::domains::sync::entities::{Change, Kind, Record, Verdict, Write, judge};
@@ -39,8 +40,6 @@ pub(super) fn seen(record: Record) -> Record {
 /// The lists the caller joined, with the stored records a push touches in them.
 pub(super) struct SharedLists {
     joined: HashMap<String, Share>,
-    /// The groups of the encrypted lists the caller can reach, by list.
-    groups: HashMap<String, String>,
     records: HashMap<Key, (Uuid, Record)>,
     departed: HashSet<String>,
 }
@@ -56,10 +55,6 @@ impl SharedLists {
             .iter()
             .filter(|share| share.role != Role::Owner)
             .map(|share| (share.list.clone(), share.clone()))
-            .collect();
-        let groups = shares
-            .iter()
-            .filter_map(|share| Some((share.list.clone(), share.group.clone()?)))
             .collect();
         // A live record of the caller's own always wins over a shared one with the same id, so
         // nobody can slip a record in front of it.
@@ -97,22 +92,17 @@ impl SharedLists {
         };
         Ok(Self {
             joined,
-            groups,
             records,
             departed,
         })
     }
 
-    /// Whether `data` may name the group it names. A list keeps its group, and only its owner's
-    /// first record under one gives it a group.
-    pub(super) fn fits(&self, kind: Kind, data: &Value) -> bool {
-        let Some(list) = list_of(kind, data) else {
-            return true;
-        };
-        match self.groups.get(list) {
-            Some(group) => group_of(data) == Some(group),
-            None => group_of(data).is_none() || !self.joined.contains_key(list),
-        }
+    pub(super) fn fits(&self, caller: Uuid, kind: Kind, data: &Value) -> bool {
+        list_of(kind, data).is_some_and(|list| {
+            let owner = self.joined.get(list).map_or(caller, |share| share.owner);
+            list != INBOX_ID
+                && group_of(data) == Some(list_group(&owner.to_string(), list).as_str())
+        })
     }
 
     /// What to do with a change that touches a shared list; `None` for one that stays within the

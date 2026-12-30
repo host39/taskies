@@ -11,6 +11,7 @@ import {
   isEnvelope,
   isSealedFile,
   isShared,
+  listGroup,
   type NewVault,
   openFile,
   openRecord,
@@ -1466,15 +1467,12 @@ describe("replacing the key", () => {
     const list = await laptop.workspace.addProject({ name: "Private", account: laptop.id });
     const task = await laptop.workspace.addTask({ title: "Keep this task", projectId: list.id });
     await enable(laptop);
-    await laptop.sync.encryptList(laptop.id, list.id);
-    const group = readState(laptop.sync.account(laptop.id)?.state).groups?.[list.id];
-    if (!group) throw new Error("Missing private list group");
+    const group = listGroup(server.sharing.user, list.id);
     const kid = server.sharing.kid(group);
     expect(kid).toBeTruthy();
 
     const next = "another passphrase to keep the list";
     await replace(laptop, next);
-    expect(readState(laptop.sync.account(laptop.id)?.state).groups?.[list.id]).toBe(group);
     expect(server.sharing.kid(group)).toBeTruthy();
     const phone = await device(server);
     await phone.sync.unlock(phone.id, next);
@@ -1527,9 +1525,7 @@ describe("a server that lies", () => {
     const keys = testKeys();
     const laptop = await device(live(server), keys);
     await enable(laptop);
-    await laptop.sync.encryptList(laptop.id, "shared");
-    const group = readState(laptop.sync.account(laptop.id)?.state).groups?.shared;
-    if (!group) throw new Error("Missing private list group");
+    const group = listGroup(server.sharing.user, "shared");
     const kid = (await laptop.sync.groups(laptop.id)).writing(group).kid;
 
     laptop.sync.stop();
@@ -1542,7 +1538,7 @@ describe("a server that lies", () => {
       const groups = await reopened.sync.groups(reopened.id, true);
       expect(groups.keyFor(group, kid).kid).toBe(kid);
       expect(() => groups.writing(group)).toThrow("cannot be reached");
-      await expect(groups.create()).rejects.toThrow("cannot be reached");
+      await expect(groups.ensureOwnedLists(["new-list"])).rejects.toThrow("cannot be reached");
     } finally {
       server.fetch = fetch;
     }
@@ -1554,7 +1550,6 @@ describe("a server that lies", () => {
     const list = await laptop.workspace.addProject({ name: "Private", account: laptop.id });
     const task = await laptop.workspace.addTask({ title: "Keep this task", projectId: list.id });
     await enable(laptop);
-    await laptop.sync.encryptList(laptop.id, list.id);
     const original = sharedTask(server, task.id);
 
     const fetch = server.fetch;
@@ -1719,7 +1714,6 @@ describe("a server that lies", () => {
     const list = await laptop.workspace.addProject({ name: "Private", account: laptop.id });
     const task = await laptop.workspace.addTask({ title: "Keep this task", projectId: list.id });
     await enable(laptop);
-    await laptop.sync.encryptList(laptop.id, list.id);
     expect(readState(laptop.sync.account(laptop.id)?.state).ring).toBeTruthy();
 
     server.sharing.history = crypto.randomUUID();
@@ -1741,9 +1735,7 @@ describe("a server that lies", () => {
     const laptop = await device(live(server));
     await laptop.workspace.renameProject("shared", "Shared Test List");
     await enable(laptop);
-    await laptop.sync.encryptList(laptop.id, "shared");
-    const group = readState(laptop.sync.account(laptop.id)?.state).groups?.shared;
-    if (!group) throw new Error("Missing shared list group");
+    const group = listGroup(server.sharing.user, "shared");
     const peer = crypto.randomUUID();
     const { vault } = createVault(peer, serverPublicKey(), 1);
     server.sharing.people.set(peer, { publicKey: vault.sharing.publicKey, open: false });
@@ -1762,8 +1754,7 @@ describe("a server that lies", () => {
     const { sync, workspace, id } = laptop;
     const list = await workspace.addProject({ name: "Mine", account: id });
     await sync.run(id);
-    const group = readState(sync.account(id)?.state).groups?.shared;
-    if (!group) throw new Error("Missing shared list group");
+    const group = listGroup(server.sharing.user, "shared");
     const [peer] = server.sharePeople;
     const people = async () =>
       (await sync.groups(id)).group(group)?.people.map(({ account }) => account);
