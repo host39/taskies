@@ -156,6 +156,13 @@ impl SharedLists {
         if kind == Kind::Projects {
             return Some(Route::refuse(kind, current(), OWNER_ONLY));
         }
+        if change.base == Some(0) {
+            return Some(Route::refuse(
+                kind,
+                current(),
+                "Only records you own can be restored.",
+            ));
+        }
         let from = source.map(|list| {
             self.joined
                 .get(list)

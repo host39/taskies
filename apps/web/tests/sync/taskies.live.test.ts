@@ -3,6 +3,9 @@
 // is set; `tests/support/taskies-server.sh` (`make test-sync`) starts a server on a database of
 // its own. Every test registers its own user.
 
+import { existsSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
+import { setTimeout as pause } from "node:timers/promises";
 import { beforeAll, describe, expect, test } from "@rstest/core";
 import { type SyncRequest, syncResponseSchema } from "@taskies/contracts";
 import type { Account, Task } from "@taskies/wasm";
@@ -12,7 +15,7 @@ import { loadTestBackup, loadTestCaldav, loadTestCrypto, loadTestDomain } from "
 import { Reminders } from "@web/reminders/reminders";
 import { MemoryStore } from "@web/store/memory";
 import { KINDS } from "@web/store/types";
-import { register, wipe } from "@web/sync/auth";
+import { isStep, register, signedInUser, signIn, wipe } from "@web/sync/auth";
 import {
   CaldavAdapter,
   calendarProjects,
@@ -48,8 +51,11 @@ function newName(): string {
 }
 
 /** Registers a user and returns the session token. */
-async function user(setupToken = NO_SETUP, username = newName()): Promise<string> {
-  const password = crypto.randomUUID();
+async function user(
+  setupToken = NO_SETUP,
+  username = newName(),
+  password = crypto.randomUUID()
+): Promise<string> {
   const signed = await register(SERVER, { username, displayName: username, password, setupToken });
   wipe(signed);
   return signed.outcome.token;
@@ -245,9 +251,9 @@ async function fill(device: Device) {
 }
 
 /** The devices of an owner and a member who joined the owner's list "Home" with a role. */
-async function sharing(role: "editor" | "viewer") {
+async function sharing(role: "editor" | "viewer", password?: string) {
   const [ownerToken, name] = [await user(), newName()];
-  const memberToken = await user(NO_SETUP, name);
+  const memberToken = await user(NO_SETUP, name, password);
   const owner = await Device.open(ownerToken);
   const member = await Device.open(memberToken);
   const list = await owner.workspace.addProject({ name: "Home", account: owner.account });
@@ -278,7 +284,7 @@ async function sharing(role: "editor" | "viewer") {
   await own.accept(invitation.id);
   await member.synced();
   const [, joined] = await people.members(list.id);
-  return { owner, ownerToken, member, memberToken, list, milk, people, joined };
+  return { owner, ownerToken, member, memberToken, memberName: name, list, milk, people, joined };
 }
 
 async function closeToServer({ sync, account }: Device): Promise<void> {
@@ -330,11 +336,94 @@ async function sealed(
   return { owner, member, memberToken, lists, people, own, name };
 }
 
+// Only taskies-server.sh --restore supplies this temporary directory. The test
+// controls timing, while the script owns both disposable databases and the API.
+const restoreDir = process.env.TASKIES_TEST_RESTORE_DIR;
+
+async function database(phase: "snapshot" | "restore") {
+  const path = `${restoreDir}/${phase}`;
+  await writeFile(path, "", { flag: "wx" });
+  for (let attempt = 0; attempt < 600; attempt++) {
+    if (existsSync(`${path}.ready`)) return;
+    await pause(100);
+  }
+  throw new Error(`The disposable server did not finish the database ${phase}.`);
+}
+
+async function serverTasks(token: string) {
+  const response = await fetch(`${SERVER}/api/v1/sync`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify({ cursor: 0 }),
+  });
+  expect(response.ok).toBe(true);
+  const { pull, more } = syncResponseSchema.parse(await response.json());
+  expect(more).toBe(false);
+  return new Map(pull.filter(({ kind }) => kind === "tasks").map((row) => [row.id, row]));
+}
+
 (SERVER ? describe : describe.skip)("Taskies devices against a real API", () => {
   beforeAll(async () => {
     await Promise.all([loadTestDomain(), loadTestCrypto(), loadTestBackup()]);
     await user(process.env.TASKIES_TEST_SETUP_TOKEN);
   });
+
+  test.skipIf(!restoreDir)(
+    "a PostgreSQL restore recovers only missing confirmed tasks the device owns",
+    async () => {
+      const password = crypto.randomUUID();
+      const { owner, member, memberToken, memberName, list } = await sharing("editor", password);
+      const { workspace, account } = member;
+      const own = await workspace.addProject({ name: "Mine", account });
+      const add = (title: string) => workspace.addTask({ projectId: own.id, title });
+      const survivor = await add("Original");
+      const deleted = await add("Deleted");
+      await member.synced();
+      await workspace.updateTask(survivor.id, { title: "Surviving edit" });
+      await workspace.deleteTask(deleted.id);
+      await member.synced();
+      const backup = await serverTasks(memberToken);
+      expect(backup.get(deleted.id)?.data).toBeNull();
+      expect(backup.get(survivor.id)?.data).toBeTruthy();
+      await database("snapshot");
+
+      await workspace.undo();
+      await workspace.updateTask(survivor.id, { title: "Later edit" });
+      const missing = await add("Confirmed after backup");
+      const joined = await owner.workspace.addTask({ projectId: list.id, title: "Someone else's" });
+      await owner.synced();
+      await member.synced();
+      const confirmed = await serverTasks(memberToken);
+      for (const task of [deleted, missing, joined]) {
+        expect(confirmed.get(task.id)?.data).toBeTruthy();
+        expect(member.task(task.id)?.title).toBe(task.title);
+      }
+      expect(readState(member.row.state).ring).toBeTruthy();
+      await database("restore");
+      await expect(signedInUser(SERVER, memberToken)).rejects.toMatchObject({ status: 401 });
+      const signed = await signIn(SERVER, { username: memberName, password });
+      wipe(signed);
+      if (isStep(signed.outcome)) throw new Error("Unexpected second step after the restore.");
+      const restoredToken = signed.outcome.token;
+      expect(await serverTasks(restoredToken)).toEqual(backup);
+
+      await member.sync.setSecret(account, restoredToken);
+      await member.synced();
+      const after = await serverTasks(restoredToken);
+      expect(after.get(deleted.id)).toEqual(backup.get(deleted.id));
+      expect(after.get(survivor.id)).toEqual(backup.get(survivor.id));
+      expect(after.has(joined.id)).toBe(false);
+      expect(after.get(missing.id)?.data).toBeTruthy();
+
+      const fresh = await Device.open(restoredToken);
+      await fresh.synced();
+      expect(fresh.task(missing.id)).toMatchObject({ title: missing.title, projectId: own.id });
+      expect(fresh.task(survivor.id)?.title).toBe("Surviving edit");
+      expect(fresh.task(deleted.id)).toBeUndefined();
+      expect(fresh.task(joined.id)).toBeUndefined();
+    },
+    180_000
+  );
 
   test("a shared list is the same for its owner and an editor", async () => {
     const { owner, member, list, milk, people, joined } = await sharing("editor");

@@ -11,12 +11,14 @@ import { ConfirmDialog } from "@web/components/Dialog/ConfirmDialog";
 import { Dialog } from "@web/components/Dialog/Dialog";
 import { PrefButton, PrefGroup, PrefItem, PrefSwitch } from "@web/components/Settings/Pref";
 import { KeyCode } from "@web/components/Sharing/KeyCheck";
+import { useSharing } from "@web/components/Sharing/useSharing";
 import { useUi } from "@web/components/Shell/ui";
 import { StatusNotice } from "@web/components/Status/StatusNotice";
 import { isWindows } from "@web/native";
 import { latest, passwordKey, setupStatus, stepped } from "@web/sync/auth";
 import { type PreparedKey, STALE_PASSWORD } from "@web/sync/engine";
 import { useSync, useSyncState } from "@web/sync/hooks";
+import { type RestoreReview, readState } from "@web/sync/taskies";
 import type { Progress } from "@web/sync/types";
 import { keyPath, keySupport, knownSupport, rpId } from "@web/sync/webauthn";
 import { type FormEvent, type ReactNode, useEffect, useId, useState } from "react";
@@ -157,6 +159,7 @@ export function Encryption({ account }: { account: Account }) {
   const personal = access === "end_to_end";
   const header = sync.vault(account.id);
   const state = status[account.id];
+  const review = readState(account.state).restoreReview;
   const close = () => setMode(null);
 
   return (
@@ -173,7 +176,8 @@ export function Encryption({ account }: { account: Account }) {
         disabled={locked || !unlocked}
         onChange={(checked) => setMode(checked ? "close" : "open")}
       />
-      {state?.unproven && <Unproven account={account} />}
+      {state?.unproven && <Unproven account={account} databaseRestored={state.databaseRestored} />}
+      {review?.length ? <RestoredMembers account={account} lists={review} /> : null}
       {!locked && pending && <Rewriting progress={state?.progress} />}
       {personal && <Stale account={account} />}
       {locked && !state?.unproven && (
@@ -254,6 +258,64 @@ export function Encryption({ account }: { account: Account }) {
   );
 }
 
+function RestoredMembers({ account, lists }: { account: Account; lists: RestoreReview[] }) {
+  const sync = useSync();
+  const client = useSharing(account);
+  const { run } = useUi();
+  const [open, setOpen] = useState(true);
+  const [names, setNames] = useState<ReadonlyMap<string, string>>(new Map());
+  useEffect(() => {
+    if (!open || !client) return;
+    let active = true;
+    void Promise.allSettled(lists.map(({ list }) => client.members(list))).then((answers) => {
+      if (!active) return;
+      setNames(
+        new Map(
+          answers.flatMap((answer) =>
+            answer.status === "fulfilled"
+              ? answer.value.map(({ id, name }) => [id, name] as const)
+              : []
+          )
+        )
+      );
+    });
+    return () => {
+      active = false;
+    };
+  }, [client, lists, open]);
+  return (
+    <>
+      <PrefButton title="Review Restored Sharing" onClick={() => setOpen(true)} />
+      <ConfirmDialog
+        open={open}
+        title="Review Restored Sharing"
+        confirm="Done"
+        onCancel={() => setOpen(false)}
+        onConfirm={() => {
+          if (sync) void run(() => sync.dismissRestoreReview(account.id));
+        }}
+      >
+        <p>
+          Review who has access to each list after the restore. The backup can include people you
+          removed later.
+        </p>
+        <ul>
+          {lists.map(({ list, name, members }) => (
+            <li key={list}>
+              <strong>{name}</strong>
+              <ul>
+                {members.map((id) => (
+                  <li key={id}>{names.get(id) ?? id}</li>
+                ))}
+              </ul>
+            </li>
+          ))}
+        </ul>
+      </ConfirmDialog>
+    </>
+  );
+}
+
 /** The code people compare before they share a list with this account. */
 function SharingCode({ account }: { account: Account }) {
   const sync = useSync();
@@ -314,7 +376,7 @@ function Rewriting({ progress }: { progress?: Progress }) {
 }
 
 /** The key ended by what the server says, without proof: only the person can tell. */
-function Unproven({ account }: { account: Account }) {
+function Unproven({ account, databaseRestored }: { account: Account; databaseRestored?: boolean }) {
   const sync = useSync();
   const { run } = useUi();
   const [open, setOpen] = useState(false);
@@ -328,19 +390,28 @@ function Unproven({ account }: { account: Account }) {
       <PrefButton
         tone="danger"
         icon={<LuTriangleAlert aria-hidden size={24} />}
-        title="Encryption Changed Elsewhere?"
-        summary="The server says this account has a new key or was started over. It could be wrong, so nothing syncs until you confirm."
+        title={databaseRestored ? "Confirm Server Restore" : "Encryption Changed Elsewhere?"}
+        summary={
+          databaseRestored
+            ? "This server returned an earlier sync history. Confirm the restore if you expected it."
+            : "The server says this account has a new key or was started over. It could be wrong, so nothing syncs until you confirm."
+        }
         onClick={() => setOpen(true)}
       />
       <ConfirmDialog
         open={open}
-        title="Did you change this account on another device?"
-        confirm="Yes, I did"
+        title={
+          databaseRestored
+            ? "Was This Server Restored?"
+            : "Did you change this account on another device?"
+        }
+        confirm={databaseRestored ? "Confirm Restore" : "Yes, I did"}
         onConfirm={confirm}
         onCancel={() => setOpen(false)}
       >
-        Confirm it only if you replaced the key or started over yourself. If you did not, do not:
-        the server may be misbehaving. After you confirm, this device follows the server.
+        {databaseRestored
+          ? "Confirm only if you know the server was restored from a backup. You will need to unlock your account again before sync resumes."
+          : "Confirm it only if you replaced the key or started over yourself. If you did not, do not: the server may be misbehaving. After you confirm, this device follows the server."}
       </ConfirmDialog>
     </>
   );

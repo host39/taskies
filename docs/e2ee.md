@@ -116,3 +116,7 @@ Back up the server's `AUTH_ENCRYPTION_KEY` separately from the database, and kee
 ## Server Backups
 
 Backups of an encrypted account hold sealed records and file bytes. Restoring those contents requires access to the corresponding account vault. Protect database dumps, backup files and the vault key separately. Local backup exports have their own [password option](backup.md).
+
+After a PostgreSQL restore changes the server's sync history, Taskies reads the full restored history. It sends previously confirmed records that are still on this device, belong to the account, and are absent from the restored database. Existing records and tombstones take precedence. Attachment files with verified local bytes can upload again when their records are recovered.
+
+With end-to-end encryption enabled, confirm the restore and unlock the device again. Review the restored members of shared lists afterwards, since a backup can contain people removed later.

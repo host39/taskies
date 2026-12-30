@@ -89,6 +89,7 @@ import { changeVault, newKeys, unlockPassphrase } from "@web/sync/passphrase/str
 import { isJoined, refusals, roleOf, without } from "@web/sync/shares";
 import {
   encrypted,
+  joinedLists,
   readState,
   same,
   seenEpoch,
@@ -765,6 +766,7 @@ export class Sync {
       const memory = adapter.vault ? await this.memory(account) : undefined;
       const home = this.homeRead(account, entries);
       const changes = home.changes;
+      const before = this.workspace.getState();
       const output = await adapter.run(
         {
           account: home.account,
@@ -775,6 +777,21 @@ export class Sync {
           meta: home.meta,
           attachmentRecords: this.attachmentRecords,
           snapshot: this.workspace.snapshot(),
+          stillRestorable: (kind, row) =>
+            !held(kind, row.id) &&
+            !this.outbox.has(syncKey(account.id, kind, row.id)) &&
+            (this.workspace.getState() === before ||
+              same(
+                this.workspace.getState()[kind].find(({ id }) => id === row.id),
+                row
+              )),
+          restoreFileAvailable: async (attachment) => {
+            const file = await this.workspace.blob(attachment.id);
+            return (
+              file !== undefined &&
+              (await this.canUpload(account.id, attachment, file).catch(() => false))
+            );
+          },
           now: this.now(),
           progress: (progress) =>
             this.setStatus(account.id, {
@@ -860,6 +877,15 @@ export class Sync {
     const next: Account = { ...current, state: output.state, updatedAt: this.now() };
     const gone = deletedFiles(account.id, changes, incoming);
     const meta = confirmedUploads(account.id, changes, done, output, this.meta);
+    const revisions = new Map(output.meta.map(({ id, seq }) => [id, seq]));
+    for (const id of output.restoredAttachments ?? []) {
+      const record = syncKey(account.id, "attachments", id);
+      const seq = revisions.get(record);
+      if (seq && !changed(record)) {
+        gone.push(blobKey(account.id, id));
+        meta.push({ id: uploadKey(account.id, id), seq });
+      }
+    }
     const global = output.remote;
     if (
       canVerify(account) &&
@@ -1029,6 +1055,7 @@ export class Sync {
         progress: undefined,
         unproven: error instanceof UnprovenError,
         startedOver: error instanceof UnprovenError && error.startedOver,
+        databaseRestored: error instanceof UnprovenError && error.databaseRestored,
       });
       return;
     }
@@ -2117,18 +2144,36 @@ export class Sync {
   }
 
   /** Forgets the key and what was remembered of the vault, and syncs from the start. */
-  private async forgetVault(account: Account, startedOver: boolean): Promise<void> {
-    await this.drop(account);
-    await this.recall(account, null);
-    this.headers.delete(account.id);
-    const { shares } = readState(account.state);
-    const state = { cursor: 0, ...(shares ? { shares } : {}) };
+  private async forgetVault(
+    account: Account,
+    startedOver: boolean,
+    databaseRestored = false
+  ): Promise<void> {
+    const before = readState(account.state);
+    const { shares } = before;
+    const state = {
+      cursor: 0,
+      ...(shares ? { shares } : {}),
+      ...(databaseRestored
+        ? {
+            databaseRestore: [
+              ...new Set([...(before.databaseRestore ?? []), ...joinedLists(before)]),
+            ],
+          }
+        : {}),
+    };
     const id = account.id;
     const prefixes = [syncKey(id, "attachments", ""), blobKey(id, ""), uploadKey(id, "")];
     const forget = startedOver
       ? [...this.meta.keys()].filter((key) => prefixes.some((prefix) => key.startsWith(prefix)))
       : [];
-    const next = await this.keep(account, state, undefined, forget);
+    const marked = databaseRestored
+      ? await this.keep(account, state, undefined, forget)
+      : undefined;
+    await this.drop(marked ?? account);
+    await this.recall(marked ?? account, null);
+    this.headers.delete(account.id);
+    const next = marked ?? (await this.keep(account, state, undefined, forget));
     await this.run(next.id, true);
   }
 
@@ -2141,7 +2186,16 @@ export class Sync {
     const account = this.taskies(id);
     const status = this.state.status[id];
     if (!status?.unproven) return;
-    await this.forgetVault(account, status.startedOver === true);
+    await this.forgetVault(account, status.startedOver === true, status.databaseRestored);
+  }
+
+  async dismissRestoreReview(id: string): Promise<void> {
+    await this.idle(id);
+    const account = this.taskies(id);
+    const state = readState(account.state);
+    if (state.databaseRestore) state.restoreReview = [];
+    else delete state.restoreReview;
+    await this.keep(account, state, undefined);
   }
 
   /**

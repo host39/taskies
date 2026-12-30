@@ -38,6 +38,8 @@ export type AccountStatus = {
   progress?: Progress;
   /** The server says that the account's key ended: ask the person (`UnprovenError`). */
   unproven?: boolean;
+  /** Confirm the PostgreSQL restore before following its older history. */
+  databaseRestored?: boolean;
   /** The reported vault ended without a replacement. */
   startedOver?: boolean;
   /** When the last run finished without error, in milliseconds. */
@@ -65,12 +67,15 @@ export type RunInput = {
   attachmentRecords?: ReadonlyMap<string, Envelope>;
   /** The device's data now (read-only). */
   snapshot: Snapshot;
+  stillRestorable?: (kind: keyof Snapshot, row: Row) => boolean;
+  restoreFileAvailable?: (attachment: Attachment) => Promise<boolean>;
   now: number;
   /** Told while records are encrypted again. */
   progress?: (progress: Progress) => void;
 };
 
 export type RunOutput = {
+  restoredAttachments?: string[];
   /** Continue a multi-step operation only after this state commits. */
   followUp?: boolean;
   /** The account's new `state`. */
@@ -189,7 +194,8 @@ export class SyncError extends Error {
 export class UnprovenError extends SyncError {
   constructor(
     message: string,
-    readonly startedOver = false
+    readonly startedOver = false,
+    readonly databaseRestored = false
   ) {
     super(message, "error");
     this.name = "UnprovenError";

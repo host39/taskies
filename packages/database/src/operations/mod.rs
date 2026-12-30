@@ -3,6 +3,7 @@
 pub mod describe;
 pub mod migrate;
 pub mod readonly;
+pub mod restore;
 pub mod unlock;
 
 use taskies_core::{BoxError, Environment, LogLevel};
