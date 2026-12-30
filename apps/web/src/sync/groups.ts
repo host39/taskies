@@ -349,20 +349,24 @@ export class Groups {
       try {
         const plan = this.lists.plan(operations);
         if (!plan || "request" in plan) return plan;
-        const people = await this.routes.people(this.input, plan.people);
-        if (giving) {
-          const changed = people.find(
-            ({ account, publicKey }) => this.lists.familiarity(account, publicKey) === "changed"
-          );
-          if (changed) throw new GroupError("Check this person's key first.", changed.account);
-        }
-        this.lists.know(plan.people, people);
+        await this.knowPeople(plan.people, giving);
       } catch (error) {
         const person = stranger(error);
         if (!person) throw error;
         if (giving) throw new GroupError("Check this person's key first.", person);
         this.lists.leaveOut(person);
       }
+    }
+  }
+
+  private async knowPeople(accounts: string[], giving: boolean): Promise<void> {
+    const people = await this.routes.people(this.input, accounts);
+    this.lists.know(accounts, people);
+    if (this.access !== "end_to_end") return;
+    for (const { account, publicKey } of people) {
+      if (this.lists.familiarity(account, publicKey) !== "changed") continue;
+      if (giving) throw new GroupError("Check this person's key first.", account);
+      this.lists.leaveOut(account);
     }
   }
 
