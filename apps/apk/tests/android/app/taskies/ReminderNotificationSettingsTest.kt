@@ -3,6 +3,7 @@ package app.taskies
 import android.app.NotificationManager
 import android.os.ParcelFileDescriptor.AutoCloseInputStream
 import android.provider.Settings
+import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
@@ -55,7 +56,9 @@ class ReminderNotificationSettingsTest {
           app.until("Android notification channel settings to appear", "document.hidden")
           assertEquals(channel, observed.get())
           assertNotNull("$label must work before the first notification", notifications.getNotificationChannel(channel))
+          val focus = focusedWindow()
           app.shell("input keyevent KEYCODE_BACK")
+          Log.i("TaskiesFocusProbe", "$channel pre-Back focus: $focus")
           try {
             app.until("return to General settings", "!document.hidden && location.pathname === '/settings/general'")
           } catch (failure: AssertionError) {
@@ -66,6 +69,14 @@ class ReminderNotificationSettingsTest {
         monitor.removeIntentCallback(callback)
       }
     }
+  }
+
+  private fun focusedWindow(): String {
+    val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+    return AutoCloseInputStream(automation.executeShellCommand("dumpsys window windows"))
+      .bufferedReader().useLines { lines ->
+        lines.firstOrNull { it.contains("mCurrentFocus=") }?.trim()
+      } ?: "unavailable"
   }
 
   private fun returnState(app: ForegroundTask): String {

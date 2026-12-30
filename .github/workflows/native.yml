@@ -537,6 +537,23 @@ jobs:
           done
           if ! bash "$GITHUB_WORKSPACE/apps/apk/tests/exact-alarm-prompt.sh" "${app_apks[0]}" "${test_apks[0]}"; then status=1; fi
 
+          adb install "${app_apks[0]}"
+          adb install "${test_apks[0]}"
+          adb shell wm density 320
+          adb shell wm size 720x1560
+          adb shell cmd uimode night no
+          for attempt in {1..20}; do
+            echo "::group::Notification Settings focus probe $attempt"
+            adb shell pm clear app.taskies
+            adb logcat -c
+            result=$(adb shell am instrument -w -e class app.taskies.ReminderNotificationSettingsTest \
+              app.taskies.test/androidx.test.runner.AndroidJUnitRunner)
+            printf '%s\n' "$result"
+            adb logcat -d -s TaskiesFocusProbe:I
+            if ! grep -Fq 'OK (1 test)' <<< "$result"; then status=1; fi
+            echo '::endgroup::'
+          done
+
           if [[ "$TEST_ATTACHMENT_HANDOFF" == true ]]; then
             ./gradlew :app:assembleX86_64DebugAndroidTest -x :app:rustBuildX86_64Debug
             outputs="$PWD/app/build/outputs/apk"
