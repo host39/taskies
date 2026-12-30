@@ -46,10 +46,10 @@ pub(super) struct SharedLists {
 }
 
 impl SharedLists {
-    pub(super) async fn load(
+    pub(super) async fn load<'a>(
         transaction: &mut dyn RecordTransaction,
         shares: &[Share],
-        push: &[(Kind, Change)],
+        push: impl Iterator<Item = (Kind, &'a Change)>,
         own: &HashMap<Key, Record>,
     ) -> DomainResult<Self> {
         let joined: HashMap<String, Share> = shares
@@ -63,8 +63,7 @@ impl SharedLists {
             .collect();
         // A live record of the caller's own always wins over a shared one with the same id, so
         // nobody can slip a record in front of it.
-        let open: Vec<&(Kind, Change)> = push
-            .iter()
+        let open: Vec<_> = push
             .filter(|(kind, change)| {
                 shareable(*kind) && !live(own.get(&(*kind, change.id.clone())))
             })
@@ -118,7 +117,13 @@ impl SharedLists {
 
     /// What to do with a change that touches a shared list; `None` for one that stays within the
     /// caller's own records.
-    pub(super) fn route(&self, kind: Kind, change: &Change, own: Option<&Record>) -> Option<Route> {
+    pub(super) fn route(
+        &self,
+        kind: Kind,
+        change: &Change,
+        own: Option<&Record>,
+        create_if_missing: bool,
+    ) -> Option<Route> {
         if !shareable(kind) {
             return None;
         }
@@ -156,7 +161,7 @@ impl SharedLists {
         if kind == Kind::Projects {
             return Some(Route::refuse(kind, current(), OWNER_ONLY));
         }
-        if change.base == Some(0) {
+        if create_if_missing {
             return Some(Route::refuse(
                 kind,
                 current(),

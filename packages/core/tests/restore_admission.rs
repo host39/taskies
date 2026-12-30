@@ -2,9 +2,10 @@ use std::sync::Arc;
 
 use serde_json::json;
 use taskies_core::domains::sharing::KeyStep;
+use taskies_core::domains::sync::services::SyncChange;
 use taskies_core::testing::MemoryRecords;
 use taskies_core::testing::e2ee::FixedVault;
-use taskies_core::{Change, NewMember, Role, SharingService, SyncService};
+use taskies_core::{Change, NewMember, Record, Role, SharingService, SyncService, Synced};
 use uuid::Uuid;
 
 fn task(id: &str, title: &str, updated_at: i64) -> Change {
@@ -19,6 +20,25 @@ fn task(id: &str, title: &str, updated_at: i64) -> Change {
         base: None,
         source_list: None,
     }
+}
+
+async fn restore(service: &SyncService, user: Uuid, cursor: i64, changes: Vec<Change>) -> Synced {
+    service
+        .exchange(
+            user,
+            cursor,
+            changes
+                .into_iter()
+                .map(|change| SyncChange {
+                    change,
+                    create_if_missing: true,
+                })
+                .collect(),
+        )
+        .await
+        .expect("restore reply")
+        .map_pull(Record::decoded)
+        .expect("decoded rows")
 }
 
 #[tokio::test]
@@ -49,18 +69,14 @@ async fn restore_creates_only_missing_rows_and_leaves_tombstones_intact() {
         .expect("delete");
     assert_eq!(deleted.accepted.len(), 1);
 
-    let restore = |id| Change {
-        base: Some(0),
-        ..task(id, "Retained local copy", 50)
-    };
-    let synced = service
-        .sync(
-            owner,
-            deleted.cursor,
-            vec![restore("missing"), restore("edited"), restore("deleted")],
-        )
-        .await
-        .expect("restore");
+    let retained = |id| task(id, "Retained local copy", 50);
+    let synced = restore(
+        &service,
+        owner,
+        deleted.cursor,
+        vec![retained("missing"), retained("edited"), retained("deleted")],
+    )
+    .await;
     assert_eq!(synced.accepted.len(), 1);
     assert_eq!(synced.accepted[0].id, "missing");
     assert_eq!(synced.rejected.len(), 2);
@@ -87,33 +103,34 @@ async fn restore_creates_only_missing_rows_and_leaves_tombstones_intact() {
 async fn restore_origin_cannot_delete_or_move_a_row() {
     let service = SyncService::new(Arc::new(MemoryRecords::default()));
     let owner = Uuid::new_v4();
-    let result = service
-        .sync(
-            owner,
-            0,
-            vec![
-                Change {
-                    data: None,
-                    base: Some(0),
-                    ..task("deleted", "Original", 10)
-                },
-                Change {
-                    base: Some(0),
-                    source_list: Some("joined".into()),
-                    ..task("moved", "Original", 10)
-                },
-            ],
-        )
-        .await
-        .expect("reject invalid operations");
+    let result = restore(
+        &service,
+        owner,
+        0,
+        vec![
+            Change {
+                data: None,
+                ..task("deleted", "Original", 10)
+            },
+            Change {
+                source_list: Some("joined".into()),
+                ..task("moved", "Original", 10)
+            },
+            Change {
+                base: Some(0),
+                ..task("with-base", "Original", 10)
+            },
+        ],
+    )
+    .await;
     assert!(result.accepted.is_empty());
-    assert_eq!(result.rejected.len(), 2);
+    assert_eq!(result.rejected.len(), 3);
     assert!(
         result
             .rejected
             .iter()
             .all(|change| change.message.as_deref()
-                == Some("A zero base can only create a missing record."))
+                == Some("Create if missing requires a live owned record without a base."))
     );
 }
 
@@ -159,14 +176,7 @@ async fn restoration_cannot_create_rows_in_a_joined_list() {
         .await
         .expect("join");
 
-    let conditional = Change {
-        base: Some(0),
-        ..task("new", "Private copy", 10)
-    };
-    let refused = service
-        .sync(editor, 0, vec![conditional])
-        .await
-        .expect("restore reply");
+    let refused = restore(&service, editor, 0, vec![task("new", "Private copy", 10)]).await;
     assert!(refused.accepted.is_empty());
     assert_eq!(
         refused.rejected[0].message.as_deref(),

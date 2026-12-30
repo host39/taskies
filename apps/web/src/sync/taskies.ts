@@ -1462,7 +1462,7 @@ export class TaskiesAdapter implements Adapter {
       return;
     }
     const updatedAt = typeof row.updatedAt === "number" ? row.updatedAt : input.now;
-    return { kind, id: row.id, data, base: 0, updatedAt };
+    return { kind, id: row.id, data, base: null, createIfMissing: true, updatedAt };
   }
 
   /**

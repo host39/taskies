@@ -122,9 +122,6 @@ impl Change {
         if self.base.is_some_and(|base| base < 0) {
             return Err("The base cannot be negative.".to_owned());
         }
-        if self.base == Some(0) && (self.data.is_none() || self.source_list.is_some()) {
-            return Err("A zero base can only create a missing record.".to_owned());
-        }
         let Some(data) = &self.data else {
             return Ok(kind);
         };
@@ -211,12 +208,10 @@ pub enum Verdict {
     Conflict,
 }
 
-/// A zero `base` requires the record to be absent, including any tombstone. Other changes
-/// accept an exact `base` or a later `updated_at` than the stored copy.
+/// Accepts an exact `base` or a later `updated_at` than the stored copy.
 pub fn judge(change: &Change, stored: Option<&Record>) -> Verdict {
     match stored {
         None => Verdict::Accept,
-        Some(_) if change.base == Some(0) => Verdict::Conflict,
         Some(record) if change.base == Some(record.seq) => Verdict::Accept,
         Some(record) if change.updated_at > record.updated_at => Verdict::Accept,
         Some(_) => Verdict::Conflict,
@@ -334,14 +329,7 @@ mod tests {
             base,
             ..change("labels", "l1", None)
         };
-        let create_if_missing = Change {
-            updated_at: 0,
-            base: Some(0),
-            ..change("tasks", "t1", Some(task("t1")))
-        };
-        assert_eq!(create_if_missing.check(), Ok(Kind::Tasks));
-        let error = at(0, Some(0)).check().expect_err("zero-base deletion");
-        assert_eq!(error, "A zero base can only create a missing record.");
+        assert!(at(0, Some(0)).check().is_ok());
         assert!(at(MAX_TIME, None).check().is_ok());
         assert!(at(-1, None).check().is_err());
         assert!(at(MAX_TIME + 1, None).check().is_err());

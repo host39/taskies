@@ -40,7 +40,14 @@ beforeAll(async () => {
 });
 
 type Stored = { kind: string; id: string; data: unknown; seq: number; updatedAt: number };
-type Push = { kind: string; id: string; data: unknown; updatedAt: number; base: number | null };
+type Push = {
+  kind: string;
+  id: string;
+  data: unknown;
+  updatedAt: number;
+  base: number | null;
+  createIfMissing?: boolean;
+};
 
 function refusal(status: number, code: string): Response {
   return Response.json({ error: code, code }, { status });
@@ -262,7 +269,11 @@ class Server {
         continue;
       }
       const current = this.record(change.kind, change.id);
-      if (current && change.base !== current.seq && change.updatedAt <= current.updatedAt) {
+      if (
+        current &&
+        (change.createIfMissing ||
+          (change.base !== current.seq && change.updatedAt <= current.updatedAt))
+      ) {
         rejected.push({ kind: change.kind, id: change.id, reason: "conflict", current });
         continue;
       }
@@ -1666,9 +1677,9 @@ describe("a server that lies", () => {
     expect(
       server.pushes.filter((row) => row.kind === "tasks" || row.kind === "attachments")
     ).toMatchObject([
-      { id: parent.id, base: 0 },
-      { id: child.id, base: 0 },
-      { id: file.id, base: 0 },
+      { id: parent.id, base: null, createIfMissing: true },
+      { id: child.id, base: null, createIfMissing: true },
+      { id: file.id, base: null, createIfMissing: true },
     ]);
     const confirmed = server.record("attachments", file.id);
     expect(confirmed?.data).toBeTruthy();

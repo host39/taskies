@@ -9,7 +9,7 @@ mod shared_lists;
 mod sync_service;
 
 pub use crate::domains::sync::services::sync_service::{
-    Accepted, Reason, Rejected, SyncService, Synced,
+    Accepted, Reason, Rejected, SyncChange, SyncService, Synced,
 };
 
 pub use occurrences::{OccurrenceAction, OccurrenceEdit, OccurrenceResult};
