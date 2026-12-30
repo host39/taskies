@@ -39,6 +39,10 @@ function normal(passphrase: string): string {
   return passphrase.normalize("NFC");
 }
 
+export function listGroup(owner: string, list: string): string {
+  return wasm.listGroup(owner, list);
+}
+
 /** True when a record's data claims to be an envelope. */
 export function isEnvelope(data: unknown): data is Envelope {
   return typeof data === "object" && data !== null && wasm.isEnvelope(data);

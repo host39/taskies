@@ -9,6 +9,15 @@ use wasm_bindgen::prelude::{JsValue, wasm_bindgen};
 use crate::vault::{cached, keys};
 use crate::{read, system, thrown, write};
 
+#[expect(
+    unreachable_pub,
+    reason = "This function is a public JavaScript export"
+)]
+#[wasm_bindgen(js_name = listGroup)]
+pub fn list_group(owner: &str, list: &str) -> String {
+    taskies_crypto::list_group(owner, list)
+}
+
 /// True when a record's data claims to be encrypted (has a `sealed` field).
 #[expect(
     unreachable_pub,
