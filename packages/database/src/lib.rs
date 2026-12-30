@@ -3,6 +3,9 @@
 //!
 //! Startup and manual commands share the embedded migrations. Seed data stays separate.
 
+#[cfg(test)]
+extern crate self as taskies_database;
+
 pub mod client;
 pub mod config;
 pub mod env;
