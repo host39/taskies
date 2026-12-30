@@ -830,6 +830,19 @@ export class Workspace {
     return project;
   }
 
+  /** Makes a private copy only if the list still matches the reviewed source. */
+  async copyReviewedList(source: ListData, account: string): Promise<Project> {
+    const before = this.state;
+    if (!matchesList(before, source)) {
+      throw new Error("The shared list changed. Review the current list before copying again.");
+    }
+    const [owner] = recordAccounts([{ kind: "projects", id: source.project.id }], before);
+    if (!account || owner !== account) {
+      throw new Error("The list must be available to this Taskies account.");
+    }
+    return this.importListCopy(source, account);
+  }
+
   /** Writes only the reviewed merge. The normal store transaction also checks touched task rows. */
   async mergeReviewedLists(
     source: ListData,
