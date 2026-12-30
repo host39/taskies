@@ -13,7 +13,9 @@ use rsauth::base64url::encode;
 use rsauth::opaque::{Login, Registration, Server, generate_setup};
 use rsauth::ports::MfaCrypto;
 use rsauth::testing::{FAKE_ISSUER, FakeOpaque, Fakes};
-use rsauth::vault::{Identity, Keys, OsRandom, Random, RecoveryKey, new_id};
+use rsauth::vault::{
+    Caller, GroupPage, Identity, KeyRing, Keys, OsRandom, Random, RecoveryKey, Trust, new_id,
+};
 use rsauth::{
     AuthConfig, AuthMethod, Email, EmailConfig, ForwardConfig, GroupId, MfaConfig, NewAccounts,
     OidcConfig, RsAuth, SignupConfig, Signups, UserId, VaultStatus, WebAuthnConfig,
@@ -463,6 +465,29 @@ pub(crate) async fn vault_identity(app: &Router, token: &str, random: &mut dyn R
     assert_eq!(response.status, StatusCode::OK, "{}", response.body);
     let account = response.body["data"]["id"].as_str().expect("account id");
     Identity::generate(random, account).expect("sharing identity")
+}
+
+pub(crate) async fn read_groups(
+    app: &Router,
+    token: &str,
+    caller: Caller<'_>,
+    trust: &mut Trust,
+) -> (KeyRing, i64) {
+    let mut ring = KeyRing::new();
+    let mut round = ring.begin(caller.access, trust);
+    loop {
+        let path = format!("/api/auth/sharing/groups?{}", round.query());
+        let fetched = call(app, "GET", &path, Some(token), None).await;
+        assert_eq!(fetched.status, StatusCode::OK, "{}", fetched.body);
+        let page: GroupPage = serde_json::from_value(fetched.body["data"].clone()).expect("page");
+        if !round.add(caller.keys, page).expect("group page") {
+            break;
+        }
+    }
+    let revision = round.revision();
+    let retry = ring.apply(caller, trust, round).expect("group round");
+    assert!(retry.is_empty(), "groups needing retry: {retry:?}");
+    (ring, revision)
 }
 
 /// Register a vault and its sharing identity through the same routes as the client.
