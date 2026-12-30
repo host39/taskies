@@ -24,7 +24,8 @@ body:json {
         "data": {
           "list": "home",
           "group": "{{group}}",
-          "shared": { "kid": "{{groupKid}}", "sealed": "{{project}}" }
+          "shared": { "kid": "{{groupKid}}", "sealed": "{{project}}" },
+          "own": { "kid": "{{kid}}", "sealed": "{{projectOwner}}" }
         },
         "updatedAt": 1796376600000,
         "base": null
@@ -36,6 +37,7 @@ body:json {
 assert {
   res.status: eq 200
   res.body.accepted[0].id: eq home
+  res.body.rejected.length: eq 0
 }
 
 docs {

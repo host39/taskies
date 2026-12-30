@@ -16,7 +16,7 @@ use axum::http::Method;
 use rsauth::base64url::{decode, encode};
 use rsauth::opaque::Registration;
 use rsauth::vault::{
-    Access, Caller, KeyRing, Keys, Memory, Operation, OsRandom, People, Planned, Sharing, new_id,
+    Access, Caller, KeyRing, Keys, Memory, Operation, OsRandom, People, Planned, Sharing,
 };
 use serde_json::{Value, json};
 use taskies_client::{Api, sync};
@@ -90,7 +90,7 @@ async fn group(
         keys,
         access: Access::Server,
     };
-    let id = new_id(&mut OsRandom);
+    let id = taskies_crypto::list_group(account, "home");
     let operations = [Operation::Create {
         group: id.clone(),
         parent: None,
@@ -145,6 +145,14 @@ fn fixtures(
         "home",
         &named("home", "Home", NOW),
     )?;
+    let owner = seal_part(
+        keys,
+        &mut OsRandom,
+        Part::Own,
+        "projects",
+        "home",
+        &json!({ "group": group_id }),
+    )?;
     let metadata: Value = json!({
         "id": "bruno-file", "taskId": "bruno-task", "name": "Notes.html", "mimeType": "text/html",
         "size": 5, "sha256": "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
@@ -175,6 +183,7 @@ fn fixtures(
     writeln!(output, "  group: {group_id}")?;
     writeln!(output, "  groupKid: {}", project.kid)?;
     writeln!(output, "  project: {}", project.sealed)?;
+    writeln!(output, "  projectOwner: {}", owner.sealed)?;
     writeln!(output, "  attachment: {}", attachment.sealed)?;
     writeln!(output, "  fileSize: {}", bytes.len())?;
     writeln!(output, "}}")?;
