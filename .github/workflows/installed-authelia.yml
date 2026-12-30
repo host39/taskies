@@ -1,0 +1,82 @@
+name: Installed Authelia
+
+# Recheck changes to this fixture. Other branches can opt in from Actions.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/installed-authelia.yml"
+      - "packages/native/tests/authelia/**"
+      - "apps/api/tests/authelia/installed.mjs"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installed-authelia-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  installed:
+    name: Authelia on ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Match the installed .deb check's WebKitGTK runtime and driver package.
+          - platform: desktop
+            runner: ubuntu-22.04
+          - platform: android
+            runner: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install system libraries
+        if: matrix.platform == 'desktop'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev file libnss3-tools
+
+      - name: Setup Java
+        if: matrix.platform == 'android'
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup Rust
+        run: rustup toolchain install stable --profile minimal --no-self-update --target wasm32-unknown-unknown,x86_64-linux-android
+
+      - name: Read the wasm-bindgen version
+        id: bindgen
+        run: echo "version=$(sed -n 's/^wasm-bindgen = "=\(.*\)"/\1/p' Cargo.toml)" >> "$GITHUB_OUTPUT"
+
+      - name: Install wasm-bindgen CLI
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
+        with:
+          tool: wasm-bindgen-cli@${{ steps.bindgen.outputs.version }}
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+
+      - name: Allow the hosted runner to use KVM
+        if: matrix.platform == 'android'
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-taskies-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Build and verify the disposable test package
+        run: bash packages/native/tests/authelia/build.sh "${{ matrix.platform }}"

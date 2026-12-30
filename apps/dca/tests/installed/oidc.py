@@ -3,6 +3,7 @@
 
 from dataclasses import dataclass
 from pathlib import Path
+import os
 import subprocess
 import sys
 
@@ -17,21 +18,24 @@ class Account:
     provider: str
 
 
+AUTHELIA = "AUTHELIA_TEST_DIR" in os.environ
+PROVIDER = "Authelia" if AUTHELIA else "Dex"
 FIRST = Account("one", "http://127.0.0.1:16580", "127.0.0.1:16581")
 SECOND = Account("two", "http://127.0.0.1:16582", "127.0.0.1:16583")
 ACCOUNTS = SETTINGS + ' a[href="/settings/accounts"]'
 
 
 def browser(profile, environment):
+    scheme = "https" if AUTHELIA else "http"
     handler = "taskies-oidc-browser.desktop"
     desktop = profile / "data" / "applications" / handler
     desktop.parent.mkdir()
     script = Path(__file__).with_name("oidc_browser.py").resolve()
     desktop.write_text(
         "[Desktop Entry]\nType=Application\nName=Taskies Chrome fixture\n"
-        f'Exec=python3 "{script}" "{profile}" %u\nMimeType=x-scheme-handler/http;\nNoDisplay=true\n'
+        f'Exec=python3 "{script}" "{profile}" %u\nMimeType=x-scheme-handler/{scheme};\nNoDisplay=true\n'
     )
-    subprocess.run(["xdg-mime", "default", handler, "x-scheme-handler/http"], env=environment, check=True)
+    subprocess.run(["xdg-mime", "default", handler, f"x-scheme-handler/{scheme}"], env=environment, check=True)
 
 
 def settings(driver):
@@ -41,7 +45,7 @@ def settings(driver):
 
 
 def sign_in(driver, profile, account):
-    label = f"Sign in with Dex {account.name}"
+    label = f"Sign in with {PROVIDER} {account.name}"
     wait_for("the provider address beside its sign-in button", lambda: driver.run(
         "const button = [...document.querySelectorAll('main button')].find(item => "
         "item.textContent.trim() === arguments[0]); "
@@ -67,10 +71,11 @@ def sign_in(driver, profile, account):
 
 def details(driver, account):
     driver.click_named(ACCOUNT_ROW, account.name)
-    wait_for("Dex identity and administrator settings at the selected API", lambda: driver.run(
+    identity = f"Fixture {account.name}" if AUTHELIA else "Kilgore Trout"
+    wait_for("Provider identity and administrator settings at the selected API", lambda: driver.run(
         "const main = document.querySelector('main')?.innerText; "
-        "return main?.includes(arguments[0]) && main.includes('Kilgore Trout') && "
-        "main.includes('Manage Server Accounts');", account.api,
+        "return main?.includes(arguments[0]) && main.includes(arguments[1]) && "
+        "main.includes('Manage Server Accounts');", account.api, identity,
     ))
 
 
@@ -104,6 +109,8 @@ def publish(driver, database, account):
 
 
 def exercise(binary, database, work):
+    if AUTHELIA:
+        os.environ["OIDC_FIXTURE"] = str(work)
     with installed_profile(binary, observe=False, prepare=browser) as (driver, profile, _):
         settings(driver)
         connect(driver, profile, work, FIRST)

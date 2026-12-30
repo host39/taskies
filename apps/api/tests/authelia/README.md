@@ -20,9 +20,17 @@ Set `AUTHELIA_TEST_MODE=hosted` to include hosted MCP as CI does. After the web 
 
 Set `AUTHELIA_TEST_MODE=multi` for the two-provider browser check. It starts a second Authelia instance at `https://127.0.0.3:5490` and a second Taskies API at `http://127.0.0.1:5489`. The providers use separate cookie hosts, public clients, signing keys and test identities. The APIs use separate disposable databases. Chromium connects both accounts in one profile, checks the displayed provider address before redirect, opens each account by name, and verifies the visible API address and identity against authenticated sync on that origin. It signs out and signs back into the first account, then verifies the second can still sync. The fixture observes response origins, paths and statuses.
 
-For installed Authelia acceptance, use matching packaged builds and two disposable providers. Register `http://127.0.0.1/callback` for desktop or the correct server's `/api/oidc/app` for Android. The system browser, Taskies API and packaged app's native HTTP client all need to trust the providers' HTTPS certificates. The packaged Rust client uses bundled public roots, so trusting this fixture's local CA in WebKit alone is insufficient. Android also needs emulator-reachable endpoints and working browser deep links. See [OpenID Connect](../../../../docs/env.md#openid-connect) for deployment examples.
+## Installed Linux and Android
 
-The [installed Linux loopback test](../../../dca/tests/installed/README.md#openid-connect) and [Android debug test](../../../apk/tests/oidc/README.md) use disposable Dex issuers on local HTTP. The web tests above use real Authelia and the web callback. Installed Authelia sign-in on Linux and Android requires separate verification.
+The [Installed Authelia workflow](../../../../.github/workflows/installed-authelia.yml) runs when its build fixture changes or on manual dispatch. Each job builds in a temporary source copy on a fresh hosted runner. It starts two pinned Authelia instances on HTTPS ports 16581 and 16583 with distinct users, cookie names, public clients and signing keys. The disposable APIs on ports 16580 and 16582 have separate databases. Each test checks the provider address, signed-in identity, sign-out and reconnection, then verifies each project reached only its own server.
+
+- The Linux job installs a test .deb and registers `http://127.0.0.1/callback`. Chrome uses a private NSS database. The application chooses the actual loopback port.
+- The Android job installs an x86-64 debug APK and its instrumentation APK. It registers each API's `/api/oidc/app` URI. The job adds the CA to the fresh Google APIs emulator's user certificate store, returns ADB to its normal user and reboots. Chrome follows the redirect and the app receives its deep link.
+- The [test build](../../../../packages/native/tests/authelia/trust.sh) verifies the HTTP plugin archive against the native lockfile. Only in that temporary copy, the plugin adds the generated public CA for the two exact HTTPS origins and disables redirects on those clients. Hostname and certificate validation stay enabled. Only the disposable API processes receive `SSL_CERT_FILE`. The workflow publishes no packages, keys or profiles.
+
+The [Linux](../../../dca/tests/installed/README.md#openid-connect) and [Android](../../../apk/tests/oidc/README.md) Dex checks still run with ordinary builds and local HTTP.
+
+## Forward Auth
 
 Set `AUTHELIA_TEST_MODE=forward` to check reverse-proxy sign-in. The test-only HTTPS proxy on port 5488 lets Authelia authenticate the browser, then verifies first-run setup, signing out of Taskies, and signing back in with the portal session. The Taskies bearer session is used for sync.
 

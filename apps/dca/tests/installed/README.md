@@ -41,7 +41,7 @@ The check uses loopback ports 16580–16583 for two Taskies APIs and two Dex iss
 
 The test checks the displayed provider address, the issuer and client opened by the app, and the identity and server shown after each sign-in. It signs out of the first account and signs back in. It then creates one project per account and checks that each ID reached only its own disposable database. The test removes the profiles, providers and PostgreSQL container on exit.
 
-The [Authelia acceptance tests](../../../api/tests/authelia/README.md) cover the web flow. Installed Authelia and Android deep links require separate runs.
+The separate [Installed Authelia workflow](../../../api/tests/authelia/README.md#installed-linux-and-android) runs the same test with two HTTPS issuers and a private test CA.
 
 ## Password Recovery by Email Code
 
