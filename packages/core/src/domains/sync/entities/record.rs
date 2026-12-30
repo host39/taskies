@@ -334,7 +334,14 @@ mod tests {
             base,
             ..change("labels", "l1", None)
         };
-        assert!(at(0, Some(0)).check().is_ok());
+        let create_if_missing = Change {
+            updated_at: 0,
+            base: Some(0),
+            ..change("tasks", "t1", Some(task("t1")))
+        };
+        assert_eq!(create_if_missing.check(), Ok(Kind::Tasks));
+        let error = at(0, Some(0)).check().expect_err("zero-base deletion");
+        assert_eq!(error, "A zero base can only create a missing record.");
         assert!(at(MAX_TIME, None).check().is_ok());
         assert!(at(-1, None).check().is_err());
         assert!(at(MAX_TIME + 1, None).check().is_err());
