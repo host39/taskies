@@ -5,21 +5,22 @@
 import { blockers, type Task } from "@taskies/wasm";
 import type { MenuItem } from "@web/components/Menu/Menu";
 import { message, useUi } from "@web/components/Shell/ui";
-import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
-import { useMemo } from "react";
+import { descendantTasks, subtasks } from "@web/views/tree";
+import { useWorkspace, useWorkspaceValue } from "@web/workspace/hooks";
 import { LuListChecks } from "react-icons/lu";
 
 /** How many open subtasks hold the task back (0 when none do), and its completion actions. */
 export function useCompletion(task: Task) {
   const workspace = useWorkspace();
-  const { tasks } = useWorkspaceState();
   const { run, notify } = useUi();
   const open = task.completedAt === null;
-  // Only parents can be held back: skip the domain call for every other row.
-  const { hasSubtasks, blocked } = useMemo(() => {
-    const hasSubtasks = tasks.some((item) => item.parentId === task.id);
-    return { hasSubtasks, blocked: open && hasSubtasks ? blockers(tasks, task.id).length : 0 };
-  }, [open, tasks, task.id]);
+  const childCount = useWorkspaceValue(({ tasks }) => subtasks(tasks, task.id).length);
+  // The domain checks the project of each child against its parent, including this root.
+  const blocked = useWorkspaceValue(({ tasks }) =>
+    open && subtasks(tasks, task.id).length
+      ? blockers([task, ...descendantTasks(tasks, task.id)], task.id).length
+      : 0
+  );
 
   const completeAll = () => run(() => workspace.completeAll(task.id));
 
@@ -38,7 +39,7 @@ export function useCompletion(task: Task) {
     }
   };
 
-  return { blocked, hasSubtasks, toggle, completeAll };
+  return { blocked, hasSubtasks: childCount > 0, toggle, completeAll };
 }
 
 /** "Complete all" for a task menu, while open subtasks hold the task back. */

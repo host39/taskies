@@ -128,10 +128,16 @@ export function sharedOrigin(
 }
 
 /** The account of each project (sub-projects follow their top-level project). */
-export function projectAccounts(projects: Project[]): Map<string, string | null> {
+export function projectAccounts(projects: Project[]): ReadonlyMap<string, string | null> {
+  const known = ownersBySnapshot.get(projects);
+  if (known) return known;
   const answers = recordAccounts(
     projects.map((project) => ({ kind: "projects" as const, id: project.id })),
     { projects, tasks: [] }
   );
-  return new Map(projects.map((project, index) => [project.id, answers[index] ?? null]));
+  const owners = new Map(projects.map((project, index) => [project.id, answers[index] ?? null]));
+  ownersBySnapshot.set(projects, owners);
+  return owners;
 }
+
+const ownersBySnapshot = new WeakMap<Project[], Map<string, string | null>>();

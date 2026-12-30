@@ -12,10 +12,11 @@ import type { Defaults } from "@web/components/Shell/ui";
 import { TaskRow } from "@web/components/TaskRow/TaskRow";
 import { dragId } from "@web/views/drag";
 import { buildTree, descendants, flatten, type Row } from "@web/views/tree";
-import { useWorkspaceState } from "@web/workspace/hooks";
+import { useWorkspaceValue } from "@web/workspace/hooks";
 import { useMemo } from "react";
 
 const NONE: ReadonlySet<string> = new Set();
+const LARGE_LIST_THRESHOLD = 200;
 
 /**
  * The nested rows of a list: subtasks under their parents, minus collapsed children and the
@@ -33,7 +34,7 @@ export function treeRows(
 
 /** `treeRows` for one list, kept in step with the workspace, collapse, and dragging. */
 export function useTreeRows(tasks: Task[]): Row[] {
-  const { tasks: all } = useWorkspaceState();
+  const all = useWorkspaceValue((state) => state.tasks);
   const keys = useCollapsed();
   const dragging = useDragging();
   const draggedId = dragging?.type === "task" ? dragging.id : null;
@@ -45,7 +46,7 @@ export function useTreeRows(tasks: Task[]): Row[] {
  * rows shift to make room only while the task stays in its own group. A drop into another group
  * or onto a header shifts nothing; the target row draws a line instead (`TaskRow`).
  */
-export function groupStrategy(groups: Row[][]): SortingStrategy {
+function groupStrategy(groups: string[][]): SortingStrategy {
   const group = groups.flatMap((rows, index) => rows.map(() => index));
   return (args) =>
     args.overIndex >= 0 && group[args.activeIndex] === group[args.overIndex]
@@ -53,9 +54,16 @@ export function groupStrategy(groups: Row[][]): SortingStrategy {
       : null;
 }
 
-/** The dnd-kit ids of rows, in order. */
-export function rowIds(rows: Row[]): string[] {
-  return rows.map((row) => dragId("task", row.task.id));
+export function useTaskSorting(rowsByGroup: Row[][]) {
+  // dnd-kit publishes a new context when its items or strategy change, even for title-only edits.
+  const order = JSON.stringify(
+    rowsByGroup.map((rows) => rows.map(({ task }) => dragId("task", task.id)))
+  );
+  return useMemo(() => {
+    const groups: string[][] = JSON.parse(order);
+    const items = groups.flat();
+    return { items, strategy: groupStrategy(groups), large: items.length > LARGE_LIST_THRESHOLD };
+  }, [order]);
 }
 
 type TaskRowsProps = {
@@ -64,6 +72,8 @@ type TaskRowsProps = {
   label: string;
   /** Rows can be dragged and indented; the caller provides the `SortableContext`. */
   sortable?: boolean;
+  /** The surrounding sortable view can be large even if this section has few rows. */
+  large?: boolean;
   /** Shows each task's project (views that mix projects). */
   mixed?: boolean;
   /** Shows each subtask's parent title (flat lists). */
@@ -75,19 +85,21 @@ export function TaskRows({
   rows,
   label,
   sortable = false,
+  large = false,
   mixed = false,
   parents = false,
 }: TaskRowsProps) {
-  const { projects, tasks } = useWorkspaceState();
-  const projectsById = useMemo(() => new Map(projects.map((item) => [item.id, item])), [projects]);
-  const titles = useMemo(
-    () => (parents ? new Map(tasks.map((task) => [task.id, task.title])) : null),
-    [tasks, parents]
-  );
+  const projects = useWorkspaceValue((state) => (mixed ? state.projects : undefined));
+  const tasks = useWorkspaceValue((state) => (parents ? state.tasks : undefined));
+  const projectsById = useMemo(() => new Map(projects?.map((item) => [item.id, item])), [projects]);
+  const titles = useMemo(() => new Map(tasks?.map((task) => [task.id, task.title])), [tasks]);
   const keys = useCollapsed();
   if (rows.length === 0) return null;
   return (
-    <ul aria-label={label}>
+    <ul
+      aria-label={label}
+      className={large || rows.length > LARGE_LIST_THRESHOLD ? "task-rows-large" : undefined}
+    >
       {rows.map((row) => (
         <ErrorBoundary part="task" key={row.task.id}>
           <TaskRow
@@ -96,7 +108,7 @@ export function TaskRows({
             subtasks={row.children}
             collapsed={keys.has(`task:${row.task.id}`)}
             project={mixed ? projectsById.get(row.task.projectId) : undefined}
-            parent={row.task.parentId ? titles?.get(row.task.parentId) : undefined}
+            parent={row.task.parentId ? titles.get(row.task.parentId) : undefined}
             sortable={sortable}
           />
         </ErrorBoundary>
@@ -155,8 +167,9 @@ function NestedList({ tasks, label, mixed }: { tasks: Task[]; label: string; mix
 
 function TreeList({ tasks, label }: { tasks: Task[]; label: string }) {
   const rows = useTreeRows(tasks);
+  const { items, strategy } = useTaskSorting([rows]);
   return (
-    <SortableContext id={`list:${label}`} items={rowIds(rows)} strategy={groupStrategy([rows])}>
+    <SortableContext id={`list:${label}`} items={items} strategy={strategy}>
       <TaskRows rows={rows} label={label} sortable />
     </SortableContext>
   );

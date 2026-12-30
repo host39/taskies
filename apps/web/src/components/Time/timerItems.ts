@@ -7,9 +7,9 @@ import { LuPause, LuPlay, LuSquare } from "react-icons/lu";
 export function timerItems(
   workspace: Workspace,
   run: (action: () => Promise<unknown>) => Promise<boolean>,
-  taskId: string
+  taskId: string,
+  entry = runningEntry(workspace.getState().timeEntries, taskId)
 ): MenuItem[] {
-  const entry = runningEntry(workspace.getState().timeEntries, taskId);
   if (!entry) {
     return [
       {

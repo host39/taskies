@@ -1,7 +1,7 @@
 import type { DraggableAttributes, DraggableSyntheticListeners } from "@dnd-kit/core";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { describeRecurrence, type Task } from "@taskies/wasm";
+import { type Attachment, describeRecurrence, type Task } from "@taskies/wasm";
 import { Menu, type MenuItem } from "@web/components/Menu/Menu";
 import { toggleCollapsed } from "@web/components/Shell/collapsed";
 import { OpenTaskContext, useUi } from "@web/components/Shell/ui";
@@ -19,14 +19,16 @@ import { colorHex } from "@web/views/colors";
 import { dueLabel, shortDate } from "@web/views/dates";
 import { dragId } from "@web/views/drag";
 import { pickLabels } from "@web/views/labels";
-import { indent, outdent } from "@web/views/order";
+import { indent, indentTargets, outdent } from "@web/views/order";
 import { dueTone, type Tone } from "@web/views/select";
 import { startsLater } from "@web/views/start";
+import { runningEntry } from "@web/views/time";
 import { progress } from "@web/views/tree";
-import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
+import { useWorkspace, useWorkspaceValue } from "@web/workspace/hooks";
 import {
   type CSSProperties,
   type KeyboardEvent,
+  memo,
   type Ref,
   useContext,
   useEffect,
@@ -91,9 +93,9 @@ type Drag = {
 };
 
 /** One task: a round checkbox tinted by priority, the title, and its details. */
-export function TaskRow(props: TaskRowProps) {
+export const TaskRow = memo(function TaskRow(props: TaskRowProps) {
   return props.sortable ? <SortableRow {...props} /> : <Row {...props} />;
-}
+});
 
 function SortableRow(props: TaskRowProps) {
   const viewOnly = useRole(props.task.projectId) === "viewer";
@@ -174,7 +176,6 @@ function Row({
   drag,
 }: TaskRowProps & { drag?: Drag }) {
   const workspace = useWorkspace();
-  const { tasks } = useWorkspaceState();
   const { openTask, run, today } = useUi();
   const compact = useCompact();
   const [ticking, setTicking] = useState(false);
@@ -182,7 +183,8 @@ function Row({
   const done = task.completedAt !== null;
   const later = startsLater(task, today);
   const viewOnly = useRole(task.projectId) === "viewer";
-  const canIndent = sortable && indent(tasks, task.id) !== null;
+  const canIndent = useWorkspaceValue(({ tasks }) => sortable && indentTargets(tasks).has(task.id));
+  const activeTimer = useWorkspaceValue(({ timeEntries }) => runningEntry(timeEntries, task.id));
   const canOutdent = sortable && task.parentId !== null;
   const completion = useCompletion(task);
   const selected = useContext(OpenTaskContext) === task.id;
@@ -210,6 +212,7 @@ function Row({
   };
 
   const nest = (inward: boolean) => {
+    const { tasks } = workspace.getState();
     const target = inward ? indent(tasks, task.id) : outdent(tasks, task.id);
     if (target) run(() => workspace.moveTask(task.id, target));
   };
@@ -252,7 +255,7 @@ function Row({
       { label: "Schedule", icon: LuCalendar, onSelect: () => keys.pick("date") }
     );
   }
-  items.push(...timerItems(workspace, run, task.id));
+  items.push(...timerItems(workspace, run, task.id, activeTimer));
   if (!viewOnly) {
     items.push({
       label: "Delete",
@@ -408,12 +411,15 @@ function DueMark({ task }: { task: Task }) {
  * task.
  */
 export function TaskMeta({ task, parent }: Pick<TaskRowProps, "task" | "parent">) {
-  const { tasks, labels, attachments } = useWorkspaceState();
+  const labels = useWorkspaceValue((state) => state.labels);
   const { today } = useUi();
   const source = useSource(task);
   const waiting = useWaiting(task);
-  const files = attachments.filter((attachment) => attachment.taskId === task.id).length;
-  const steps = progress(tasks, task.id);
+  const files = useWorkspaceValue(({ attachments }) => attachmentCount(attachments, task.id));
+  const steps = useWorkspaceValue(({ tasks }) => {
+    const { done, total } = progress(tasks, task.id);
+    return total ? `${done}/${total}` : "";
+  });
   const chips = pickLabels(labels, task.labels);
   const later = startsLater(task, today);
   const timed = useSpentShown(task);
@@ -421,7 +427,7 @@ export function TaskMeta({ task, parent }: Pick<TaskRowProps, "task" | "parent">
   const bell = open ? (task.reminders ?? []).length : 0;
   const parts = [
     task.due,
-    steps.total > 0,
+    steps,
     chips.length > 0,
     parent,
     later,
@@ -441,11 +447,11 @@ export function TaskMeta({ task, parent }: Pick<TaskRowProps, "task" | "parent">
           <span className="truncate">{describeRecurrence(task.recurrence, task.due)}</span>
         </span>
       )}
-      {steps.total > 0 && (
+      {steps && (
         <span className="meta-mark">
           <LuCornerDownRight aria-hidden size={12} />
           <span className="sr-only">Subtasks done: </span>
-          {`${steps.done}/${steps.total}`}
+          {steps}
         </span>
       )}
       {bell > 0 && (
@@ -502,6 +508,18 @@ function ProjectMark({ project }: { project: NonNullable<TaskRowProps["project"]
       )}
     </span>
   );
+}
+
+const countsByAttachment = new WeakMap<Attachment[], Map<string, number>>();
+
+function attachmentCount(attachments: Attachment[], id: string): number {
+  let counts = countsByAttachment.get(attachments);
+  if (!counts) {
+    counts = new Map();
+    for (const { taskId } of attachments) counts.set(taskId, (counts.get(taskId) ?? 0) + 1);
+    countsByAttachment.set(attachments, counts);
+  }
+  return counts.get(id) ?? 0;
 }
 
 /** A paperclip with the number of attached files; nothing without any. */

@@ -88,6 +88,20 @@ describe("indent and outdent", () => {
     expect(indent(tasks, "a")).toBeNull();
   });
 
+  test("completed tasks can indent under a completed sibling in their own section", () => {
+    const tasks = [
+      task("loose", 0),
+      task("section-first", 1, { sectionId: "section", completedAt: 1 }),
+      task("section-next", 2, { sectionId: "section", completedAt: 2 }),
+    ];
+
+    expect(indent(tasks, "section-first")).toBeNull();
+    expect(indent(tasks, "section-next")).toMatchObject({
+      sectionId: "section",
+      parentId: "section-first",
+    });
+  });
+
   test("outdent puts a subtask right after its parent", () => {
     const tasks = [task("a", 0), task("a1", 0, { parentId: "a" }), task("b", 1)];
     expect(outdent(tasks, "a1")).toEqual({

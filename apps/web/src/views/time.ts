@@ -61,8 +61,18 @@ export function readInputTime(value: string): number | null {
 
 /** The running timer of a task (paused or not), if any. */
 export function runningEntry(entries: TimeEntry[], taskId: string): TimeEntry | undefined {
-  return entries.find((entry) => entry.taskId === taskId && entry.endedAt === null);
+  let running = runningBySnapshot.get(entries);
+  if (!running) {
+    running = new Map();
+    for (const entry of entries) {
+      if (entry.endedAt === null && !running.has(entry.taskId)) running.set(entry.taskId, entry);
+    }
+    runningBySnapshot.set(entries, running);
+  }
+  return running.get(taskId);
 }
+
+const runningBySnapshot = new WeakMap<TimeEntry[], Map<string, TimeEntry>>();
 
 /** A task's timer state, for menus and buttons. */
 export type TimerState = "idle" | "running" | "paused";
