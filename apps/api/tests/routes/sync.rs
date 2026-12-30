@@ -310,6 +310,27 @@ fn every_kind() -> Vec<(&'static str, &'static str, Value)> {
     ]
 }
 
+fn list_change(
+    device: &taskies_client::records::Cache,
+    kind: &str,
+    id: &str,
+    data: Value,
+    updated_at: i64,
+) -> Value {
+    let put = taskies_tools::Put {
+        kind: kind.into(),
+        id: id.into(),
+        data: Some(data),
+        updated_at,
+    };
+    let mut changes = device
+        .changes(&[put], &mut rsauth::vault::OsRandom)
+        .expect("list changes");
+    let row = changes.pop().expect("sealed record");
+    taskies_crypto::parse_shared(&row["data"]).expect("list envelope");
+    row
+}
+
 #[tokio::test]
 async fn every_kind_requires_encryption_and_syncs_as_an_envelope() {
     let app = app().await;
@@ -337,9 +358,13 @@ async fn every_kind_requires_encryption_and_syncs_as_an_envelope() {
         assert_eq!(record["code"], "ENCRYPTION_REQUIRED", "{record}");
     }
 
+    let device = paired::device_for(&app, &token, "p1").await;
     let push: Vec<_> = records
         .iter()
-        .map(|(kind, id, data)| change(kind, id, &envelope(kind, id, data), 10, Value::Null))
+        .map(|(kind, id, data)| match *kind {
+            "projects" | "sections" | "tasks" => list_change(&device, kind, id, data.clone(), 10),
+            _ => change(kind, id, &envelope(kind, id, data), 10, Value::Null),
+        })
         .collect();
     let body = json!({ "push": push });
     let saved = call(&app, "POST", route, Some(&token), Some(body)).await;
@@ -484,15 +509,22 @@ async fn project_retirement_checks_all_revisions_in_one_transaction() {
     let app = app().await;
     let token = sign_up_with_vault(&app, "alice").await;
     let path = "/api/v1/sync/retire";
-    let project = json!({
-        "kind":"projects", "id":"work", "updatedAt":1,
-        "data":envelope("projects", "work", &json!({"id":"work","name":"Work","createdAt":1,"updatedAt":1}))
-    });
+    let device = paired::device_for(&app, &token, "work").await;
+    let project = list_change(
+        &device,
+        "projects",
+        "work",
+        json!({"id":"work","name":"Work","createdAt":1,"updatedAt":1}),
+        1,
+    );
     let task = |title: &str, time: i64| {
-        json!({
-            "kind":"tasks", "id":"call", "updatedAt":time,
-            "data":envelope("tasks", "call", &json!({"id":"call","projectId":"work","title":title,"createdAt":1,"updatedAt":time}))
-        })
+        list_change(
+            &device,
+            "tasks",
+            "call",
+            json!({"id":"call","projectId":"work","title":title,"createdAt":1,"updatedAt":time}),
+            time,
+        )
     };
     let first = json!({"push":[project,task("Call",2)]});
     let created = call(&app, "POST", "/api/v1/sync", Some(&token), Some(first)).await;
