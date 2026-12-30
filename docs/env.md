@@ -324,7 +324,7 @@ With `password` and `email` on and `AUTH_PASSWORD_RECOVERY_URL` set, the sign-in
 
 Settings show administrator password enrollment and two-step sign-in reset only when the server advertises each capability. RSAuth refuses a password reset that would remove the last second factor. Use another sign-in method you already set up, or request a separate administrator reset of two-step sign-in when the server offers it. Servers that only use email codes or an OpenID Connect provider do not offer password recovery.
 
-After a successful reset, sign in again to sync. With **My Devices and the Server**, the server can open your existing encrypted data without asking for another secret. With **Only My Devices**, use a previously configured vault unlock method, such as a passphrase, a security key, or a recovery key. See [Taskies Account Encryption](./e2ee.md).
+After a successful reset, sign in again to sync. With **My Devices and the Server**, the server can open your existing encrypted data without asking for another secret. With E2EE enabled, use a previously configured vault unlock method, such as a passphrase, a security key, or a recovery key. See [Taskies Account Encryption](./e2ee.md).
 
 ### Signup Approval
 

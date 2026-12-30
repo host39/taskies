@@ -5,4 +5,4 @@
 | Mode | Runs |
 | --- | --- |
 | stdio | On the device: unlocks the end-to-end encryption vault and works on decrypted records |
-| `taskies-mcp http` | Hosted OAuth connector for accounts the API can open. It requests keys per tool. Use stdio for **Only My Devices**. |
+| `taskies-mcp http` | Hosted OAuth connector for accounts the API can open. It requests keys per tool. Use stdio for end-to-end encrypted accounts. |

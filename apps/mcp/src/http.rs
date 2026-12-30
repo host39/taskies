@@ -6,7 +6,7 @@
 //! The sign-in page signs in to the API over OPAQUE, or at the OpenID Connect provider the API
 //! names (`crate::oidc`), so the session shows in the account's
 //! session list and revoking it there ends the connection at the next tool call.
-//! Only the local connector can use Only My Devices. Hosted tools request the API's
+//! Only the local connector can use end-to-end encrypted accounts. Hosted tools request the API's
 //! copy for one call at a time and seal every write as on stdio.
 //!
 //! It answers every request with one JSON object (no SSE stream, no sessions), which the
@@ -73,7 +73,7 @@ const KEPT: [&str; 9] = [
 ];
 
 const LOCAL: &str =
-    "Only My Devices requires the local connector. Run taskies-mcp on your own device using stdio.";
+    "End-to-End Encrypted Accounts require the local connector. Run taskies-mcp on your own device using stdio.";
 const BUSY: &str = "This server is busy signing other people in. Try again in a moment.";
 const FULL: &str = "This server holds as many connections as it can. Try again later.";
 const PENDING: &str =

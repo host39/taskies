@@ -463,7 +463,7 @@ test.each([
   }
 );
 
-test("an existing Milestones session cannot exchange records after switching to Only My Devices", async () => {
+test("an existing Milestones session cannot exchange records after enabling E2EE", async () => {
   const { calls, id, server, sync, workspace } = await linked();
   await sync.links.connect(id, "milestones", MILESTONES, "session");
   expect(await sync.links.previewMilestones(id)).toMatchObject({ projects: 1, tasks: 1 });

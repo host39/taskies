@@ -125,7 +125,7 @@ pub fn authorize(request: &Request<'_>, error: Option<&str>, username: &str) -> 
     let body = format!(
         r#"<h1>Connect to Taskies</h1>
 <p><strong>{name}</strong> ({host}) asks to use your Taskies account at {server}. After you sign in, it can read and change your tasks (or only read them, with Read only below) until you sign its session out in Taskies, Settings, Accounts.</p>
-<p class="hint">If you use Only My Devices, use the local taskies-mcp connector on your own device.</p>
+<p class="hint">If you enabled end-to-end encryption, use the local taskies-mcp connector on your own device.</p>
 {error}{fields}
 {NOTE}"#,
         name = escape(request.client_name),

@@ -33,7 +33,7 @@ The test uses a disposable PostgreSQL container and generated credentials, check
 
 ## Run
 
-This pre-release changes the RSAuth database baseline. Use a fresh PostgreSQL database for this build. Keep the existing instance and its backups until you have verified the new deployment.
+This pre-release replaces the Taskies migration baseline and uses the new RSAuth database baseline. Use a fresh PostgreSQL database for this build. Keep the existing instance and its backups until you have verified the new deployment.
 
 Create the PostgreSQL database first. Store the [API environment](./env.md) outside the repository, for example in a protected `/etc/taskies/api.env` file. Set `ENVIRONMENT=production` and `HOST=0.0.0.0` inside the container, set up sign-in (below) and supply `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER` and `DB_PASSWORD`. Use a hostname reachable from the container. PostgreSQL TLS verification defaults to on in production. For a private CA, mount its certificate read-only and set `DB_SSL_ROOT_CERT` to the path inside the container.
 

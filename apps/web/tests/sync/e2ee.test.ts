@@ -409,7 +409,7 @@ function signInAs(server: Server) {
 
 type Device = Awaited<ReturnType<typeof device>>;
 
-/** Switches to "Only my devices can open it" with a passphrase; returns the recovery key. */
+/** Enables E2EE with a passphrase; returns the recovery key. */
 async function enable(phone: Device): Promise<string> {
   await phone.sync.run(phone.id);
   return replace(phone, PASSPHRASE);
@@ -496,7 +496,7 @@ describe("end-to-end encryption", () => {
     expect(laptop.sync.encryption(laptop.id)).toMatchObject({ access: "server", unlocked: true });
   });
 
-  test("switching to only my devices encrypts again, and a new device must unlock", async () => {
+  test("enabling E2EE encrypts again, and a new device must unlock", async () => {
     const server = new Server();
     const laptop = await device(server);
     const project = await laptop.workspace.addProject({ name: "Secret plans", account: laptop.id });
@@ -1929,7 +1929,7 @@ describe("a server that lies", () => {
     return { server, laptop };
   }
 
-  test("only my devices recovers a missing task after confirmation and unlock", async () => {
+  test("an end-to-end encrypted account recovers a missing task after confirmation and unlock", async () => {
     const { server, laptop } = await sharedList();
     const { sync, workspace, id } = laptop;
     const list = await workspace.addProject({ name: "Mine", account: id });
