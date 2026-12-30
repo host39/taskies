@@ -16,8 +16,8 @@ use js_sys::Error;
 use rsauth::vault::encoding::{decode, encode};
 use rsauth::vault::prf::{self, Credential, Setup, Target};
 use rsauth::vault::{
-    Current, DeviceKey, Header, Identity, Keys, Memory, RecoveryKey, RetiredKey, Secret, Slot,
-    SlotKind, Standing, State, Trust, VaultError, check_rp_id,
+    DeviceKey, Header, Identity, Keys, Memory, RecoveryKey, RetiredKey, Secret, Slot, SlotKind,
+    Standing, VaultError, check_rp_id,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -82,8 +82,12 @@ fn passphrase_slot(keys: &Keys, id: &str, passphrase: &str) -> Result<Slot, JsVa
 }
 
 fn recovery_slot(keys: &Keys, id: &str, recovery: &RecoveryKey) -> Result<Slot, JsValue> {
-    keys.recovery(&mut system, id, RECOVERY_LABEL, recovery)
-        .map_err(thrown)
+    let slot = keys
+        .recovery(&mut system, id, RECOVERY_LABEL, recovery)
+        .map_err(thrown)?;
+    keys.confirm(&slot, &Secret::RecoveryKey(recovery))
+        .map_err(thrown)?;
+    Ok(slot)
 }
 
 #[derive(Serialize)]
@@ -353,7 +357,7 @@ struct Edited {
     /// The header the server will store, to check the answer against.
     header: Header,
     #[serde(skip_serializing_if = "Option::is_none")]
-    recovery: Option<String>,
+    recovery: Option<Zeroizing<String>>,
 }
 
 /// A change of the vault's slots, sealed with the key after checking `header`.
@@ -494,7 +498,7 @@ impl WasmDeviceKey {
         self.0.public().to_owned()
     }
 
-    /// The key from the server's answer, checked against the vault. Throws `OnlyMyDevices` when
+    /// The key from the server's answer, checked against the vault. Throws `EndToEnd` when
     /// this device saw the account closed to the server.
     pub fn open(
         &self,
@@ -537,14 +541,19 @@ struct Replacement {
     slots: Vec<Slot>,
 }
 
+pub(crate) fn replacement(value: JsValue) -> Result<(Keys, Vec<Slot>), JsValue> {
+    let Replacement { keys, slots } = read(value)?;
+    Ok((import(&keys)?, slots))
+}
+
 #[derive(Serialize)]
 struct NewKeys {
     replacement: Replacement,
-    recovery: String,
+    recovery: Zeroizing<String>,
 }
 
 /// A new key with a passphrase slot and a recovery key slot (about a second of work), and the
-/// recovery key to show once. Changes nothing until [`rotate_vault`].
+/// recovery key to show once. The ring carries it into the rotation request.
 #[expect(
     unreachable_pub,
     reason = "This function is a public JavaScript export"
@@ -562,119 +571,6 @@ pub fn new_keys(passphrase: &str) -> Result<JsValue, JsValue> {
             keys: cached(&keys)?,
         },
         recovery: recovery.format(),
-    })
-}
-
-#[derive(Serialize)]
-struct Rotated {
-    /// The `POST /auth/vault/rotate` body; it holds the proof, so keep it out of logs.
-    rotation: rsauth::vault::Rotation,
-    /// The header the server will store, to check the answer against.
-    header: Header,
-    /// For the switch to "Only my devices": the new sharing key and trust, to use once the
-    /// server took the rotation.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    sharing: Option<NewSharing>,
-}
-
-#[derive(Serialize)]
-struct NewSharing {
-    identity: Zeroizing<String>,
-    trust: Trust,
-}
-
-/// The account's sharing state, which a new data key carries over.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Carried {
-    identity: Zeroizing<String>,
-    trust: Trust,
-    revision: i64,
-}
-
-/// The request that replaces the vault's key `held` with `replacement` ([`new_keys`]), after
-/// checking `value`. The old key goes along wrapped under the new one, so records that are not
-/// encrypted again yet still open. Who can open the account stays: give `server`, the server's
-/// public key, exactly while the server can.
-#[expect(
-    unreachable_pub,
-    reason = "This function is a public JavaScript export"
-)]
-#[wasm_bindgen(js_name = rotateVault)]
-pub fn rotate_vault(
-    value: JsValue,
-    held: JsValue,
-    replacement: JsValue,
-    seen: Option<f64>,
-    sharing: JsValue,
-    server: Option<String>,
-) -> Result<JsValue, JsValue> {
-    let header = header(value)?;
-    let carried: Carried = read(sharing)?;
-    let identity = Identity::import(&carried.identity).map_err(thrown)?;
-    let old = keys(held)?;
-    let Replacement { keys: new, slots } = read(replacement)?;
-    let current = Current {
-        keys: &old,
-        header: &header,
-        seen: epoch(seen)?,
-    };
-    let state = State {
-        identity: &identity,
-        trust: &carried.trust,
-        revision: carried.revision,
-    };
-    let (rotation, header) = import(&new)?
-        .rotate(&mut system, current, slots, state, server.as_deref())
-        .map_err(thrown)?;
-    write(&Rotated {
-        rotation,
-        header,
-        sharing: None,
-    })
-}
-
-/// The switch to "Only my devices can open it" (rsauth ADR-029): a rotation that also replaces
-/// the sharing key and drops the server's slot. `groups` are the groups the account manages; it
-/// opened each of them before, and renews each one next.
-#[expect(
-    unreachable_pub,
-    reason = "This function is a public JavaScript export"
-)]
-#[wasm_bindgen(js_name = onlyMyDevices)]
-pub fn only_my_devices(
-    value: JsValue,
-    held: JsValue,
-    replacement: JsValue,
-    seen: Option<f64>,
-    sharing: JsValue,
-    groups: Vec<String>,
-) -> Result<JsValue, JsValue> {
-    let header = header(value)?;
-    let carried: Carried = read(sharing)?;
-    let identity = Identity::import(&carried.identity).map_err(thrown)?;
-    let old = keys(held)?;
-    let Replacement { keys: new, slots } = read(replacement)?;
-    let current = Current {
-        keys: &old,
-        header: &header,
-        seen: epoch(seen)?,
-    };
-    let state = State {
-        identity: &identity,
-        trust: &carried.trust,
-        revision: carried.revision,
-    };
-    let closing = import(&new)?
-        .only_my_devices(&mut system, current, slots, state, &groups)
-        .map_err(thrown)?;
-    write(&Rotated {
-        rotation: closing.rotation,
-        header: closing.header,
-        sharing: Some(NewSharing {
-            identity: closing.identity.export(),
-            trust: closing.trust,
-        }),
     })
 }
 

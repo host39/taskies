@@ -10,7 +10,7 @@ import { browserStore, host } from "@web/sync/signin";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
-type Target = { server: string; email?: string };
+type Target = { server: string; email?: string; passwordMinLength?: number };
 
 export type RecoverState =
   | { step: "loading" }
@@ -52,7 +52,14 @@ export default function RecoverPage() {
     setState({ step: "busy", waiting: found });
     setError(null);
     try {
-      const set = await recover(found.server, link.current.token, password, held.current);
+      const set = await recover(
+        found.server,
+        link.current.token,
+        password,
+        held.current,
+        undefined,
+        found.passwordMinLength
+      );
       link.current = null;
       setState({
         step: "done",
@@ -104,7 +111,10 @@ export async function read(
       try {
         const setup = await setupStatus(origin);
         if (setup.passwordRecovery && !setup.needsSetup) {
-          return { step: "ready", waiting: { server: origin } };
+          return {
+            step: "ready",
+            waiting: { server: origin, passwordMinLength: setup.passwordMinLength },
+          };
         }
         return { step: "failed", message: "Password recovery is unavailable on this server." };
       } catch {
@@ -165,6 +175,7 @@ export function RecoverView({
             busy={state.step === "busy"}
             error={error ? { message: error } : null}
             submit="Change password"
+            passwordMinLength={state.waiting.passwordMinLength}
             onSubmit={onSubmit}
           />
         </>

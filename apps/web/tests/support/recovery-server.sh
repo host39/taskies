@@ -93,7 +93,7 @@ check_unavailable() {
 }
 
 # Remove the local sample's settings for methods that are deliberately off.
-no_password=(-u AUTH_OPAQUE_SETUP -u AUTH_REGISTRATION)
+no_password=(-u AUTH_OPAQUE_KEY -u AUTH_REGISTRATION)
 no_mail=(-u AUTH_EMAIL_LINK_URL -u AUTH_EMAIL_SECRET -u AUTH_EMAIL_NEW_ACCOUNTS
   -u AUTH_SMTP_URL -u AUTH_SMTP_FROM -u AUTH_SMTP_ALLOW_PLAIN -u AUTH_PRODUCT_NAME)
 check_unavailable password "${no_mail[@]}"

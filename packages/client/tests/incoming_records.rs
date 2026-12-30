@@ -1,5 +1,7 @@
 use serde_json::{Value, json};
-use taskies_client::records::Cache;
+use taskies_client::{Answer, Api, BridgeError, BridgeResult, records, records::Cache};
+
+mod support;
 
 fn task(id: &str) -> Value {
     json!({"id":id, "title":"Milk", "projectId":"home", "createdAt":1, "updatedAt":2})
@@ -49,43 +51,25 @@ fn invalid_tasks() -> [Value; 5] {
 
 #[test]
 fn encrypted_list_checks_the_same_rows_before_replacing_valid_data() {
-    use rsauth::vault::{Access, Caller, DataKey, Group, Identity, Keys, Kid, Seat, Trust};
+    use rsauth::vault::{Access, Keys};
     use taskies_crypto::{Part, Shared};
-
-    const MEMBER: &str = "018f0000-0000-7000-8000-000000000002";
     let mut random = |bytes: &mut [u8]| getrandom::fill(bytes).expect("random");
-    let keys = Keys::new(DataKey::new([9; 32]), Kid::new([9; 16]));
-    let identity = Identity::generate(&mut random, MEMBER).expect("member");
-    let seat = Seat {
-        account: MEMBER.into(),
-        key: identity.public(),
-        manager: true,
-    };
-    let group_id = rsauth::vault::new_id(&mut random);
-    let (group, _) = Group::create(
-        &mut random,
-        Caller {
-            identity: &identity,
-            keys: &keys,
-            access: Access::Server,
-        },
-        &mut Trust::new(),
-        &group_id,
-        &[seat],
-    )
-    .expect("group");
+    let keys = Keys::generate(&mut random);
+    let mut server = support::Server::new(keys.clone());
+    let group = server.create(true);
+    let group_id = group.id.clone();
     let mut own = task("bread");
     own["projectId"] = json!("private");
     own["labels"] = json!(["mine"]);
     let private = taskies_crypto::seal(&keys, &mut random, "tasks", "bread", &own).expect("seal");
     let mut cache = Cache::sealed(keys, vec![], Access::Server);
-    cache.hold(group.clone());
+    server.read(&mut cache).expect("round");
     let mut row = |id: &str, seq: i64, data: Value| {
         let envelope = Shared {
             list: "home".into(),
             group: group_id.clone(),
             shared: taskies_crypto::seal_part(
-                group.keys(),
+                &group.keys,
                 &mut random,
                 Part::Shared,
                 "tasks",

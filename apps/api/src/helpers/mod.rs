@@ -1,4 +1,5 @@
 pub mod bootstrap;
+pub(crate) mod groups;
 pub mod serve;
 pub mod system;
 pub mod vaults;

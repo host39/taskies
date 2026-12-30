@@ -71,6 +71,7 @@ describe("recover page", () => {
       return Response.json({
         data: {
           needsSetup: false,
+          passwordMinLength: 18,
           registration: "off",
           methods: ["password", "email"],
           passwordRecovery: true,
@@ -78,7 +79,7 @@ describe("recover page", () => {
       });
     });
     const state = await read("test-proof", null, SERVER, SERVER);
-    expect(state).toEqual({ step: "ready", waiting: { server: SERVER } });
+    expect(state).toEqual({ step: "ready", waiting: { server: SERVER, passwordMinLength: 18 } });
     expect(requests).toHaveLength(1);
     expect(requests[0]?.url).toBe(`${SERVER}/api/auth/setup`);
     expect(requests[0]?.init).toMatchObject({ method: "GET", redirect: "error" });
@@ -121,6 +122,7 @@ describe("recover page", () => {
         Response.json({
           data: {
             needsSetup,
+            passwordMinLength: 15,
             registration: "off",
             methods: ["password"],
             passwordRecovery,

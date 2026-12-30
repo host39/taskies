@@ -29,6 +29,7 @@ const SERVER = "https://tasks.example.com";
 
 const ALL: Setup = {
   needsSetup: false,
+  passwordMinLength: 15,
   registration: "off",
   passwordRecovery: false,
   administratorPasswordEnrollment: false,

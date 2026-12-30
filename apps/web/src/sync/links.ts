@@ -441,7 +441,7 @@ export class Links {
   milestonesUnavailable(id: string): string | undefined {
     const { access } = this.sync.encryption(id);
     if (access === "server") return;
-    if (access === "only_my_devices")
+    if (access === "end_to_end")
       return "Milestones needs your Taskies server to be able to open this account.";
     return "Sync your Taskies account to check whether it can connect to Milestones.";
   }

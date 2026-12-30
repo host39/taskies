@@ -23,7 +23,4 @@ pub trait Vaults: Send + Sync {
 
     /// The current key of the user's vault, `None` when the user has none.
     async fn status(&self, user: Uuid) -> DomainResult<Option<VaultStatus>>;
-
-    /// The current key of a sharing group, `None` when the user is not in it.
-    async fn group(&self, user: Uuid, group: &str) -> DomainResult<Option<VaultStatus>>;
 }

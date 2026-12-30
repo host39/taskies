@@ -217,13 +217,13 @@ fn keeps_development_mail_in_local() {
 fn production_refuses_the_sample_opaque_setup() {
     let error = AppConfig::parse(&env(&[
         ("ENVIRONMENT", "production"),
-        ("AUTH_OPAQUE_SETUP", SAMPLE_OPAQUE_SETUP),
+        ("AUTH_OPAQUE_KEY", SAMPLE_OPAQUE_SETUP),
     ]))
     .expect_err("sample setup");
-    assert_eq!(error.fields, vec!["AUTH_OPAQUE_SETUP"]);
+    assert_eq!(error.fields, vec!["AUTH_OPAQUE_KEY"]);
     AppConfig::parse(&env(&[
         ("ENVIRONMENT", "local"),
-        ("AUTH_OPAQUE_SETUP", SAMPLE_OPAQUE_SETUP),
+        ("AUTH_OPAQUE_KEY", SAMPLE_OPAQUE_SETUP),
     ]))
     .expect("local may use it");
 }
@@ -304,7 +304,7 @@ fn confines_the_development_sample_to_local_loopback() {
         for name in [
             "AUTH_SETUP_TOKEN",
             "AUTH_ENCRYPTION_KEY",
-            "AUTH_OPAQUE_SETUP",
+            "AUTH_OPAQUE_KEY",
             "AUTH_EMAIL_SECRET",
         ] {
             assert!(error.fields.contains(&name), "missing {name}: {error}");
@@ -316,13 +316,13 @@ fn confines_the_development_sample_to_local_loopback() {
 fn production_refuses_the_sample_as_the_previous_opaque_setup() {
     let error = AppConfig::parse(&env(&[
         ("ENVIRONMENT", "staging"),
-        ("AUTH_OPAQUE_SETUP_PREVIOUS", SAMPLE_OPAQUE_SETUP),
+        ("AUTH_OPAQUE_KEY_PREVIOUS", SAMPLE_OPAQUE_SETUP),
     ]))
     .expect_err("sample setup");
-    assert_eq!(error.fields, vec!["AUTH_OPAQUE_SETUP_PREVIOUS"]);
+    assert_eq!(error.fields, vec!["AUTH_OPAQUE_KEY_PREVIOUS"]);
     AppConfig::parse(&env(&[
         ("ENVIRONMENT", "local"),
-        ("AUTH_OPAQUE_SETUP_PREVIOUS", SAMPLE_OPAQUE_SETUP),
+        ("AUTH_OPAQUE_KEY_PREVIOUS", SAMPLE_OPAQUE_SETUP),
     ]))
     .expect("local may use it");
 }
@@ -330,7 +330,7 @@ fn production_refuses_the_sample_as_the_previous_opaque_setup() {
 #[test]
 fn production_refuses_the_padded_sample_opaque_setup() {
     let padded = format!(" {SAMPLE_OPAQUE_SETUP}= ");
-    for name in ["AUTH_OPAQUE_SETUP", "AUTH_OPAQUE_SETUP_PREVIOUS"] {
+    for name in ["AUTH_OPAQUE_KEY", "AUTH_OPAQUE_KEY_PREVIOUS"] {
         let error = AppConfig::parse(&env(&[
             ("ENVIRONMENT", "production"),
             (name, padded.as_str()),

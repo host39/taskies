@@ -10,6 +10,7 @@ use uuid::Uuid;
 use crate::domains::sharing::entities::{
     Access, Invitation, MAX_INVITED_AS, MAX_MEMBERS, Member, Role,
 };
+use crate::domains::sharing::keys::KeyStep;
 use crate::domains::sharing::limit::InviteLimit;
 use crate::domains::sharing::private::group_of;
 use crate::domains::sharing::repository::{Joined, NewMember, ShareRepository};
@@ -64,7 +65,7 @@ impl SharingService {
         self.lookups.count(caller, Instant::now())
     }
 
-    async fn may_invite(&self, caller: Uuid, list: &str) -> DomainResult<Access> {
+    pub async fn may_invite(&self, caller: Uuid, list: &str) -> DomainResult<Access> {
         if list == INBOX_ID {
             return Err(refused("The Inbox cannot be shared.", "INBOX_NOT_SHARED"));
         }
@@ -85,7 +86,13 @@ impl SharingService {
         Ok(self.vaults.status(user).await?.is_some())
     }
 
-    pub async fn invite(&self, caller: Uuid, list: &str, member: NewMember) -> DomainResult<()> {
+    pub async fn invite(
+        &self,
+        caller: Uuid,
+        list: &str,
+        member: NewMember,
+        keys: KeyStep,
+    ) -> DomainResult<()> {
         let access = self.may_invite(caller, list).await?;
         grantable(member.role)?;
         let length = member.invited_as.chars().count();
@@ -122,7 +129,7 @@ impl SharingService {
             )
             .with_context("limit", MAX_MEMBERS));
         }
-        if !self.shares.invite(caller, list, &member).await? {
+        if !self.shares.invite(caller, list, &member, keys).await? {
             return Err(refused(
                 "This person is in the list or invited already.",
                 "ALREADY_MEMBER",
@@ -144,7 +151,13 @@ impl SharingService {
     }
 
     /// The owner removes anyone else; a member removes only themselves.
-    pub async fn remove(&self, caller: Uuid, list: &str, user: Uuid) -> DomainResult<()> {
+    pub async fn remove(
+        &self,
+        caller: Uuid,
+        list: &str,
+        user: Uuid,
+        keys: KeyStep,
+    ) -> DomainResult<()> {
         let access = self.access(caller, list).await?;
         if user == access.owner {
             return Err(refused(
@@ -155,7 +168,10 @@ impl SharingService {
         if caller != access.owner && caller != user {
             return Err(owner_only());
         }
-        found(self.shares.remove(access.owner, list, user).await?, user)
+        found(
+            self.shares.remove(access.owner, list, user, keys).await?,
+            user,
+        )
     }
 
     /// The caller's open invitations. The name of an encrypted list is readable once the owner's
@@ -167,7 +183,7 @@ impl SharingService {
     }
 
     /// Joins the list. An encrypted one takes the caller's acceptance of its group first.
-    pub async fn accept(&self, caller: Uuid, invitation: Uuid) -> DomainResult<()> {
+    pub async fn accept(&self, caller: Uuid, invitation: Uuid, keys: KeyStep) -> DomainResult<()> {
         let open = self.invitations(caller).await?;
         let project = open
             .into_iter()
@@ -175,7 +191,7 @@ impl SharingService {
             .map(|open| open.project)
             .ok_or_else(|| no_invitation(invitation))?;
         match group_of(&project) {
-            Some(group) if self.vaults.group(caller, group).await?.is_none() => {
+            Some(_) if keys.is_empty() => {
                 return Err(refused(
                     "Accept the key of this list first.",
                     "KEY_NOT_ACCEPTED",
@@ -189,7 +205,7 @@ impl SharingService {
             }
             _ => {}
         }
-        match self.shares.accept(caller, invitation).await? {
+        match self.shares.accept(caller, invitation, keys).await? {
             Joined::Done => Ok(()),
             Joined::Missing => Err(no_invitation(invitation)),
             Joined::Clash => Err(refused(

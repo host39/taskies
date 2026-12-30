@@ -199,7 +199,9 @@ async fn confirm_email(app: &Router, fakes: &Fakes, token: &str) {
     let start = call(app, "POST", path, Some(token), Some(body)).await;
     assert_eq!(start.status, 202);
     let mail = new_mail(fakes, sent, Purpose::Change).await;
-    let code = code_for_server(PUBLIC_URL, mail.code()).expect("server-bound code");
+    let code = code_for_server(PUBLIC_URL, mail.code())
+        .expect("valid server origin")
+        .expect("server-bound code");
     let path = "/api/auth/email/confirm";
     let body = json!({ "code": code });
     let confirmed = call(app, "POST", path, Some(token), Some(body)).await;
@@ -365,7 +367,7 @@ async fn encrypt(plugin: &Plugin, token: &str) -> String {
     )
     .await;
     assert_eq!(answer.status, 201, "{}", answer.body);
-    recovery.format().clone()
+    recovery.format().as_str().to_owned()
 }
 
 #[tokio::test]

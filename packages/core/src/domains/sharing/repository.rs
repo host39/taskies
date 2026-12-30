@@ -4,6 +4,7 @@ use async_trait::async_trait;
 use uuid::Uuid;
 
 use crate::domains::sharing::entities::{Access, Invitation, Member, Role};
+use crate::domains::sharing::keys::KeyStep;
 use crate::shared::errors::DomainResult;
 
 /// An account to invite.
@@ -37,7 +38,13 @@ pub trait ShareRepository: Send + Sync {
 
     /// Stores an open invitation. `false` when the account is in the list already or the list is
     /// gone.
-    async fn invite(&self, owner: Uuid, list: &str, member: &NewMember) -> DomainResult<bool>;
+    async fn invite(
+        &self,
+        owner: Uuid,
+        list: &str,
+        member: &NewMember,
+        keys: KeyStep,
+    ) -> DomainResult<bool>;
 
     /// `false` when the account is not in the list.
     async fn set_role(&self, owner: Uuid, list: &str, user: Uuid, role: Role)
@@ -45,13 +52,19 @@ pub trait ShareRepository: Send + Sync {
 
     /// Removes a member or an open invitation. The list's records leave a member's devices at
     /// their next sync. `false` when the account is not in the list.
-    async fn remove(&self, owner: Uuid, list: &str, user: Uuid) -> DomainResult<bool>;
+    async fn remove(
+        &self,
+        owner: Uuid,
+        list: &str,
+        user: Uuid,
+        keys: KeyStep,
+    ) -> DomainResult<bool>;
 
     /// The account's open invitations, oldest first.
     async fn invitations(&self, user: Uuid) -> DomainResult<Vec<Invitation>>;
 
     /// Joins the list, whose records then reach the account's devices.
-    async fn accept(&self, user: Uuid, invitation: Uuid) -> DomainResult<Joined>;
+    async fn accept(&self, user: Uuid, invitation: Uuid, keys: KeyStep) -> DomainResult<Joined>;
 
     /// `false` when the account has no such open invitation.
     async fn decline(&self, user: Uuid, invitation: Uuid) -> DomainResult<bool>;

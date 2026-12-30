@@ -140,7 +140,7 @@ async fn a_task_added_by_mcp_can_be_completed_by_the_app() {
         .find(|row| row["kind"] == "tasks")
         .expect("task");
     assert!(row["data"]["sealed"].is_string());
-    let mut device = Cache::sealed(keys, vec![], rsauth::vault::Access::OnlyMyDevices);
+    let mut device = Cache::sealed(keys, vec![], rsauth::vault::Access::EndToEnd);
     device.pull(&pulled.body).expect("pull");
     let opened = device
         .records()
@@ -195,7 +195,7 @@ async fn sharing_account(
     app: &Router,
     server: &taskies_mcp::client::Server,
     token: &str,
-) -> (Keys, rsauth::vault::Identity) {
+) -> (Keys, rsauth::vault::Identity, rsauth::vault::Trust, i64) {
     use rsauth::vault::{Access, Sharing};
 
     let memory = Memory::default();
@@ -210,15 +210,15 @@ async fn sharing_account(
     let id = me.body["data"]["id"].as_str().expect("id");
     let sharing = call(app, "GET", "/api/auth/sharing", Some(token), None).await;
     let sharing: Sharing = serde_json::from_value(sharing.body["data"].clone()).expect("sharing");
-    let (identity, _) = sharing
+    let (identity, trust) = sharing
         .open(&keys, id, 0, Access::Server)
         .expect("identity");
-    (keys, identity)
+    (keys, identity, trust, sharing.revision)
 }
 
 #[tokio::test]
 async fn quick_add_uses_own_list_names_and_requires_a_choice_on_ties() {
-    use rsauth::vault::{Access, Caller, Group, Seat, Trust};
+    use rsauth::vault::{Access, Caller, KeyRing, Operation, People, Planned};
 
     let app = opaque_app().await;
     let owner = opaque_sign_up(&app, "owner", PASSWORD).await;
@@ -226,30 +226,48 @@ async fn quick_add_uses_own_list_names_and_requires_a_choice_on_ties() {
     let address = listen(&app).await;
     let server = reach(address);
     let mut random = |bytes: &mut [u8]| server.fill(bytes);
-    let (keys, identity) = sharing_account(&app, &server, &owner).await;
-    let (member_keys, other) = sharing_account(&app, &server, &member).await;
-    let seats = [&identity, &other].map(|person| Seat {
-        account: person.account().to_owned(),
-        key: person.public(),
-        manager: person.account() == identity.account(),
-    });
+    let (keys, identity, trust, revision) = sharing_account(&app, &server, &owner).await;
+    let (member_keys, other, _, _) = sharing_account(&app, &server, &member).await;
+    let member_id = other.account().to_owned();
     let group_id = new_id(&mut random);
     let caller = Caller {
         identity: &identity,
         keys: &keys,
         access: Access::Server,
     };
-    let (group, change) =
-        Group::create(&mut random, caller, &mut Trust::new(), &group_id, &seats).expect("group");
+    let operations = [
+        Operation::Create {
+            group: group_id.clone(),
+            parent: None,
+        },
+        Operation::Share {
+            group: group_id.clone(),
+            people: vec![member_id.clone()],
+            inside: vec![],
+        },
+    ];
+    let people = People::from([(member_id, Some(other.public()))]);
+    let Planned::Ready(plan) = KeyRing::new()
+        .plan(
+            &mut random,
+            caller,
+            (&trust, revision),
+            &operations,
+            &people,
+        )
+        .expect("plan a shared group")
+    else {
+        panic!("expected a group change");
+    };
     let created = call(
         &app,
         "POST",
-        "/api/auth/sharing/groups",
+        "/api/auth/sharing/changes",
         Some(&owner),
-        Some(json!(change)),
+        Some(json!(plan.request())),
     )
     .await;
-    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    assert_eq!(created.status, StatusCode::OK, "{}", created.body);
     let accepted = call(
         &app,
         "POST",
@@ -283,7 +301,10 @@ async fn quick_add_uses_own_list_names_and_requires_a_choice_on_ties() {
     shared_cache
         .pull(&json!({"shares": [{"id":"a-shared", "group":group_id, "role":"editor"}]}))
         .expect("group binding");
-    shared_cache.hold(group);
+    shared_cache
+        .read_keys(&server, &owner)
+        .await
+        .expect("read the shared key");
     let push = shared_cache
         .changes(&[project("a-shared", "Work", 0), section], &mut random)
         .expect("seal shared records");
@@ -303,12 +324,21 @@ async fn quick_add_uses_own_list_names_and_requires_a_choice_on_ties() {
         shared.body
     );
 
+    let person = call(
+        &app,
+        "POST",
+        "/api/v1/lists/a-shared/people",
+        Some(&owner),
+        Some(json!({ "account": "member" })),
+    )
+    .await;
+    assert_eq!(person.status, StatusCode::OK, "{}", person.body);
     let invite = call(
         &app,
         "POST",
         "/api/v1/lists/a-shared/members",
         Some(&owner),
-        Some(json!({ "account": "member", "role": "editor" })),
+        Some(json!({ "id": person.body["id"], "account": "member", "role": "editor" })),
     )
     .await;
     assert_eq!(invite.status, StatusCode::CREATED, "{}", invite.body);
@@ -1453,7 +1483,7 @@ async fn hosted_sign_in_refuses_device_only_accounts_with_or_without_a_password_
             .await
             .expect("read vault")
             .expect("header");
-        assert_eq!(header.access(), rsauth::vault::Access::OnlyMyDevices);
+        assert_eq!(header.access(), rsauth::vault::Access::EndToEnd);
         assert_eq!(header.password().is_some(), slot.is_some());
     }
 }
@@ -1838,7 +1868,7 @@ async fn the_http_transport_signs_people_in_at_the_provider() {
     assert_eq!(found.body["result"]["isError"], false, "{}", found.body);
 
     // After a reset Jane uses a device-only vault. The hosted connector must refuse it.
-    let bound = bind_to_server(PUBLIC_URL, "nonce-app");
+    let bound = bind_to_server(PUBLIC_URL, "nonce-app").expect("valid server origin");
     accept(&fakes, &issuer, &bound);
     let body = json!({ "idToken": format!("jwt.{bound}"), "nonce": "nonce-app" });
     let jane = call(&app, "POST", "/api/auth/oidc/session", None, Some(body)).await;
@@ -1924,7 +1954,7 @@ async fn hosted_mcp_chromium() {
     let issuer = format!("http://{}", provider.local_addr().expect("address"));
     let (app, fakes) = signin_app_at(&issuer, NewAccounts::Active).await;
     sign_up(&app, "admin").await;
-    let bound = bind_to_server(PUBLIC_URL, "nonce-app");
+    let bound = bind_to_server(PUBLIC_URL, "nonce-app").expect("valid server origin");
     accept(&fakes, &issuer, &bound);
     let body = json!({ "idToken": format!("jwt.{bound}"), "nonce": "nonce-app" });
     let jane = call(&app, "POST", "/api/auth/oidc/session", None, Some(body)).await;

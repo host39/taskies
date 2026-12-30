@@ -459,7 +459,7 @@ describe("sync engine", () => {
       seal: "s",
       slots: [],
     };
-    const run = (access: "server" | "only_my_devices") => () => ({
+    const run = (access: "server" | "end_to_end") => () => ({
       state: { cursor: 1, vault: "k2" },
       remote: {},
       meta: [],
@@ -468,9 +468,9 @@ describe("sync engine", () => {
       vault: header,
       memory: { kid: "k2", epoch: 3, verifier: "v", access },
     });
-    adapter.answer = run("only_my_devices");
+    adapter.answer = run("end_to_end");
     await sync.run(id);
-    expect(sync.encryption(id)).toMatchObject({ access: "only_my_devices", unlocked: false });
+    expect(sync.encryption(id)).toMatchObject({ access: "end_to_end", unlocked: false });
     expect(sync.vault(id)).toEqual(header);
     expect(sync.plainBlocked("caldav")).toContain("Only your devices can open Server");
     adapter.answer = run("server");
@@ -588,7 +588,7 @@ describe("sync engine", () => {
       ).toEqual([caldavId, taskiesId].sort());
       adapter.answer = () => ({
         state: { vault: "k1" },
-        memory: { kid: "k1", epoch: 1, verifier: "v", access: "only_my_devices" },
+        memory: { kid: "k1", epoch: 1, verifier: "v", access: "end_to_end" },
         remote: {},
         meta: [],
         done: [],

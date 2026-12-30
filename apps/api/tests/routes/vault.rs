@@ -55,7 +55,7 @@ async fn login(app: &Router, password: &str) -> (String, Vec<u8>) {
     let body = json!({
         "login": started.body["data"]["login"],
         "credentialFinalization": encode(&logged.finalization),
-        "serverProof": bind_to_server(PUBLIC_URL, &encode(&logged.session_key)),
+        "serverProof": bind_to_server(PUBLIC_URL, &encode(&logged.session_key)).expect("valid server origin"),
     });
     let finished = call(
         app,
@@ -73,7 +73,7 @@ async fn login(app: &Router, password: &str) -> (String, Vec<u8>) {
 /// Changes the password over OPAQUE as the web app does: returns the new export key.
 async fn change(app: &Router, token: &str) -> Vec<u8> {
     let (login, credential) = Login::start(PASSWORD).expect("starts");
-    let (registration, request) = Registration::start(NEW_PASSWORD).expect("starts");
+    let (registration, request) = Registration::start(NEW_PASSWORD, 15).expect("starts");
     let body = json!({
         "credentialRequest": encode(&credential),
         "registrationRequest": encode(&request),
@@ -97,7 +97,7 @@ async fn change(app: &Router, token: &str) -> Vec<u8> {
     let body = json!({
         "change": data["change"],
         "credentialFinalization": encode(&proved.finalization),
-        "serverProof": bind_to_server(PUBLIC_URL, &encode(&proved.session_key)),
+        "serverProof": bind_to_server(PUBLIC_URL, &encode(&proved.session_key)).expect("valid server origin"),
         "registrationRecord": encode(&registered.upload),
     });
     let finished = call(

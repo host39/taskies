@@ -10,11 +10,10 @@ import init, {
   FileOpener,
   FileSealer,
   fileHeaderBytes,
+  ListKeys,
   newKeys,
   olderKeys,
-  onlyMyDevices,
   openRecord,
-  openSharing,
   sealRecord,
   standing,
 } from "../../../packages/wasm/pkg/taskies_crypto_wasm.js";
@@ -33,16 +32,15 @@ function stored({ proof: _, revision, ...state }) {
   return { ...state, revision: revision + 1 };
 }
 const { sharing, serverKey: _, ...first } = initial.vault;
-const carried = openSharing(stored(sharing), initial.keys, account, 0, "server");
 const { replacement } = newKeys(crypto.randomUUID());
-const { header, rotation } = onlyMyDevices(
-  { ...first, epoch: 1 },
-  initial.keys,
-  replacement,
-  null,
-  { ...carried, revision: 1 },
-  []
-);
+const lists = ListKeys.open(initial.keys, account, "server", stored(sharing), 0);
+let rotated;
+try {
+  rotated = lists.enableEndToEnd({ ...first, epoch: 1 }, replacement, null);
+} finally {
+  lists.free();
+}
+const { header, rotation } = rotated;
 const keys = replacement.keys;
 const state = stored(rotation.sharing);
 const retired = [
@@ -52,13 +50,32 @@ const retired = [
     nextKid: header.kid,
     seal: rotation.retiredSeal,
     wrap: rotation.retiredWrap,
+    retiredAt: new Date(0).toISOString(),
   },
 ];
 assert.equal(olderKeys(keys, retired)[0].kid, first.kid);
 const status = standing(keys, null, header, retired);
 assert.equal(status.standing, "ready");
-assert.equal(status.memory.access, "only_my_devices");
-openSharing(state, keys, account, 0, "only_my_devices");
+assert.equal(status.memory.access, "end_to_end");
+const groupPage = {
+  history: crypto.randomUUID(),
+  kid: header.kid,
+  position: 0,
+  revision: state.revision,
+  more: false,
+  groups: [],
+  gone: [],
+};
+const reopened = ListKeys.open(keys, account, "end_to_end", state, 0);
+try {
+  assert.equal(reopened.revision(), state.revision);
+  assert.equal(new URLSearchParams(reopened.begin()).get("since"), "0");
+  assert.equal(reopened.add(groupPage), undefined);
+  assert.deepEqual(reopened.apply(), []);
+  assert.deepEqual(reopened.retry([]), []);
+} finally {
+  reopened.free();
+}
 
 function sealed(kind, data) {
   const envelope = sealRecord(keys, kind, data.id, data);
@@ -128,6 +145,7 @@ await writeFile(
     header,
     retired,
     sharing: state,
+    groupPage,
     garden,
     water,
     preview: { attachment, file: file.toString("base64"), text },

@@ -359,12 +359,15 @@ class SyncWorkerTest {
         return@use
       }
       fun data(value: JSONObject) = JSONObject().put("data", value).toString()
-      val response = when (route) {
+      val response = when (route.substringBefore('?')) {
         "/api/auth/me" -> data(JSONObject().put("id", fixture.getString("account")))
         "/api/auth/vault" -> data(fixture.getJSONObject("header"))
-        "/api/auth/vault/retired" -> JSONObject().put("items", fixture.getJSONArray("retired")).toString()
+        "/api/auth/vault/retired" -> {
+          val retired = fixture.getJSONArray("retired")
+          JSONObject().put("items", retired).put("total", retired.length()).toString()
+        }
         "/api/auth/sharing" -> data(fixture.getJSONObject("sharing"))
-        "/api/auth/sharing/groups" -> """{"items":[]}"""
+        "/api/auth/sharing/groups" -> data(fixture.getJSONObject("groupPage"))
         "/api/v1/sync" -> sync(JSONObject(String(body)))
         else -> null
       }

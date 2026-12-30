@@ -98,7 +98,7 @@ async fn a_busy_account_has_a_bounded_wait_and_another_can_work(pool: PgPool) ->
     let [user, other] = support::accounts(&pool).await;
     let records = SqlxRecordRepository::new(pool);
     let held = records.begin(user).await?;
-    let wait = records.begin_shared(user);
+    let wait = records.begin_shared(user, &[]);
     let (result, independent) = tokio::join!(wait, records.begin(other));
     independent?.commit().await?;
     let Err(error) = result else {
@@ -145,7 +145,7 @@ async fn usage_tracks_shared_edits_restore_tombstones_and_account_removal(
     tx.commit().await?;
     let initial = reconciled(&pool, owner).await?;
 
-    let mut tx = records.begin_shared(member).await?;
+    let (mut tx, _) = records.begin_shared(member, &[]).await?;
     tx.write_in(
         owner,
         &[Write {

@@ -13,10 +13,9 @@ email = ["rsauth/crypto"]
 
 [dependencies]
 http = { workspace = true }
-rsauth = { workspace = true, features = ["opaque", "vault"] }
+rsauth = { workspace = true, features = ["crypto", "opaque", "vault"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
-sha2 = { workspace = true }
 taskies-crypto = { workspace = true }
 taskies-domain = { workspace = true }
 taskies-tools = { workspace = true }
@@ -28,6 +27,7 @@ zeroize = { workspace = true }
 [dev-dependencies]
 futures-util = { workspace = true }
 getrandom = { workspace = true }
+rsauth-vault = { git = "https://github.com/atb00ker/rsauth", rev = "8a9bf23d790d3cffe1d76754bcb9e326219d3cbc", default-features = false }
 
 [lints]
 workspace = true

@@ -1,0 +1,24 @@
+meta {
+  name: 04-07 Remove Unknown Member
+  type: http
+  seq: 8
+}
+
+post {
+  url: {{baseUrl}}/api/v1/lists/home/members/01890a5d-ac96-774b-bcce-b302099a8057/remove
+  body: json
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{token}}
+}
+
+body:json {
+  {}
+}
+
+assert {
+  res.status: eq 404
+  res.body.code: eq ENTITY_NOT_FOUND
+}

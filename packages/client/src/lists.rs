@@ -7,14 +7,16 @@ use std::fmt;
 use std::collections::{BTreeMap, BTreeSet};
 
 use http::Method;
-use rsauth::vault::{Access, Group, GroupState, Identity, Keys, Sharing, Trust};
+use rsauth::vault::{
+    Access, Caller, GroupPage, GroupState, HeldGroup, Identity, KeyRing, Keys, Sharing, Trust,
+    VaultError,
+};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::api::Api;
 use crate::error::{BridgeError, BridgeResult};
-use crate::records::Cache;
 
 /// The highest revision of the account's sharing key a device opened, and the data key it was sealed
 /// under. An earlier one could hide people whose key changed.
@@ -24,10 +26,18 @@ pub struct Seen {
     pub revision: i64,
 }
 
+struct Open {
+    account: String,
+    identity: Identity,
+    trust: Trust,
+    revision: i64,
+    ring: KeyRing,
+}
+
 /// The open groups, and which list each one encrypts.
 #[derive(Default)]
 pub struct Lists {
-    groups: BTreeMap<String, Group>,
+    open: Option<Open>,
     /// The account's own lists, by what their project records say under the account's key.
     own: BTreeMap<String, String>,
     /// Every list of the account's own. The server cannot give one to somebody else, which would
@@ -41,7 +51,7 @@ impl fmt::Debug for Lists {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("Lists")
-            .field("groups", &self.groups.len())
+            .field("open", &self.open.is_some())
             .field("owned", &self.own.len())
             .field("joined", &self.joined.len())
             .finish_non_exhaustive()
@@ -51,7 +61,42 @@ impl fmt::Debug for Lists {
 impl Lists {
     /// The group's key with that id, `None` while it is not open here.
     pub fn key(&self, group: &str, kid: &str) -> Option<Keys> {
-        self.groups.get(group)?.key(kid).ok()
+        self.open.as_ref()?.ring.group(group)?.key(kid).ok()
+    }
+
+    pub(crate) fn admit(&self, group: &str, kid: &str) -> Result<Keys, VaultError> {
+        self.open
+            .as_ref()
+            .ok_or(VaultError::OtherKey)?
+            .ring
+            .admit(group, kid)
+    }
+
+    pub(crate) fn before_records(&self) -> BTreeMap<String, String> {
+        self.open
+            .as_ref()
+            .map(|open| {
+                // Pending invitations have no complete record history yet.
+                let mut before = open.ring.before_records();
+                before.retain(|id, _| open.ring.group(id).is_some_and(HeldGroup::accepted));
+                before
+            })
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn after_records(
+        &mut self,
+        before: &BTreeMap<String, String>,
+        wanted: &BTreeSet<String>,
+    ) {
+        if let Some(open) = &mut self.open {
+            let read = before
+                .keys()
+                .filter(|id| !wanted.contains(*id))
+                .cloned()
+                .collect::<Vec<_>>();
+            open.ring.after_records(before, &read);
+        }
     }
 
     /// The group that encrypts a list.
@@ -61,9 +106,14 @@ impl Lists {
     }
 
     /// The group that encrypts a list, and its current key.
-    pub fn seals(&self, list: &str) -> Option<(&str, Option<&Keys>)> {
+    pub fn seals(&self, account: &Keys, list: &str) -> Option<(&str, Option<&Keys>)> {
         let group = self.group(list)?;
-        Some((group, self.groups.get(group).map(Group::keys)))
+        Some((
+            group,
+            self.open
+                .as_ref()
+                .and_then(|open| open.ring.writing(account, &open.trust, group)),
+        ))
     }
 
     /// Whether somebody else owns the list.
@@ -104,271 +154,117 @@ impl Lists {
 
     /// Drop open group material between hosted tool calls. Keep the list ownership and
     /// group bindings checked during the grant's previous calls.
-    pub(crate) fn release_groups(&mut self) {
-        self.groups.clear();
+    pub(crate) fn release_keys(&mut self) {
+        self.open = None;
     }
 
-    pub fn hold(&mut self, group: Group) {
-        self.groups.insert(group.header().group.clone(), group);
-    }
-}
-
-/// Opens `groups` again with what the server has now, and then the records that waited for them.
-/// A group that does not open leaves its records out.
-pub async fn open(
-    server: &impl Api,
-    token: &str,
-    cache: &mut Cache,
-    groups: BTreeSet<String>,
-) -> BridgeResult<()> {
-    // Whoever holds a key that was replaced could have sealed a sharing key of their own under it.
-    let keys = cache.key();
-    if groups.is_empty() {
-        return Ok(());
-    }
-    let access = cache.access();
-    let opened = identity(server, token, keys, cache.sharing.as_ref(), access).await?;
-    let Some((identity, trust, seen)) = opened else {
-        return Ok(());
-    };
-    cache.sharing = Some(seen);
-    for id in groups {
-        let from = trust.epoch(&id, access).unwrap_or_default();
-        let path = format!("api/auth/sharing/groups/{id}?from={from}");
-        let Some(state) = get::<GroupState>(server, token, &path).await? else {
-            continue;
+    /// Keep the last complete round and its marks across interrupted requests.
+    pub(crate) async fn read(
+        &mut self,
+        server: &impl Api,
+        token: &str,
+        keys: &Keys,
+        access: Access,
+        seen: &mut Option<Seen>,
+    ) -> BridgeResult<()> {
+        let open = match &mut self.open {
+            Some(open) => open,
+            none => {
+                let me: Value = get(server, token, "api/auth/me").await?;
+                let account = me["id"].as_str().ok_or(BridgeError::Tampered)?.to_owned();
+                let (identity, trust, revision) =
+                    sharing(server, token, &account, keys, access, seen).await?;
+                none.insert(Open {
+                    account,
+                    identity,
+                    trust,
+                    revision,
+                    ring: KeyRing::new(),
+                })
+            }
         };
-        // What this learns about the group stays here: an app stores it.
-        match identity.open_group(&mut trust.clone(), &id, &state, access) {
-            Ok(group) => cache.hold(group),
-            Err(error) => tracing::warn!(%error, "client.lists.group.refused"),
+        let mut round = open.ring.begin(access, &open.trust);
+        loop {
+            let path = format!("api/auth/sharing/groups?{}", round.query());
+            let page: GroupPage = get(server, token, &path).await?;
+            if !round.add(keys, page).map_err(sharing_error)? {
+                break;
+            }
         }
+        if open.revision != round.revision() {
+            (open.identity, open.trust, open.revision) =
+                sharing(server, token, &open.account, keys, access, seen).await?;
+        }
+        let caller = Caller {
+            identity: &open.identity,
+            keys,
+            access,
+        };
+        let mut answers = Vec::new();
+        for (id, from) in open
+            .ring
+            .apply(caller, &mut open.trust, round)
+            .map_err(sharing_error)?
+        {
+            let path = format!("api/auth/sharing/groups/{id}?from={from}");
+            let state = match get::<GroupState>(server, token, &path).await {
+                Err(BridgeError::Server { status: 404, .. }) => None,
+                result => Some(result?),
+            };
+            answers.push((id, state));
+        }
+        for (group, error) in open
+            .ring
+            .retry(caller, &mut open.trust, answers)
+            .map_err(sharing_error)?
+        {
+            tracing::warn!(group, %error, "client.lists.group.refused");
+        }
+        Ok(())
     }
-    Ok(())
 }
 
-/// The account's sharing key and what its apps accepted, `None` when it does not open here.
-async fn identity(
+fn sharing_error(error: VaultError) -> BridgeError {
+    match error {
+        VaultError::OtherKey => BridgeError::Refused(
+            "the account's key was replaced a moment ago, run the tool again".into(),
+        ),
+        VaultError::Restored | VaultError::Rollback => BridgeError::Restored,
+        other => other.into(),
+    }
+}
+
+/// Only the current account key can authenticate the sharing identity.
+async fn sharing(
     server: &impl Api,
     token: &str,
+    account: &str,
     keys: &Keys,
-    seen: Option<&Seen>,
     access: Access,
-) -> BridgeResult<Option<(Identity, Trust, Seen)>> {
-    let Some(me) = get::<Value>(server, token, "api/auth/me").await? else {
-        return Ok(None);
-    };
-    let Some(sharing) = get::<Sharing>(server, token, "api/auth/sharing").await? else {
-        return Ok(None);
-    };
-    let account = me["id"].as_str().unwrap_or_default();
+    seen: &mut Option<Seen>,
+) -> BridgeResult<(Identity, Trust, i64)> {
+    let sharing: Sharing = get(server, token, "api/auth/sharing").await?;
     let kid = keys.kid().to_string();
-    let lowest = seen.filter(|seen| seen.kid == kid);
-    let lowest = lowest.map_or(0, |seen| seen.revision);
-    match sharing.open(keys, account, lowest, access) {
-        Ok((identity, trust)) => {
-            let revision = sharing.revision;
-            Ok(Some((identity, trust, Seen { kid, revision })))
-        }
-        Err(error) => {
-            tracing::warn!(%error, "client.lists.identity.refused");
-            Ok(None)
-        }
-    }
+    let lowest = seen
+        .as_ref()
+        .filter(|seen| seen.kid == kid)
+        .map_or(0, |seen| seen.revision);
+    let (identity, trust) = sharing
+        .open(keys, account, lowest, access)
+        .map_err(sharing_error)?;
+    let revision = sharing.revision;
+    *seen = Some(Seen { kid, revision });
+    Ok((identity, trust, revision))
 }
 
-/// The `data` of an answer; `None` when the server refuses or answers something else.
-async fn get<T: DeserializeOwned + Send>(
-    server: &impl Api,
-    token: &str,
-    path: &str,
-) -> BridgeResult<Option<T>> {
+async fn get<T: DeserializeOwned>(server: &impl Api, token: &str, path: &str) -> BridgeResult<T> {
     let answer = server.send(Method::GET, path, Some(token), None).await?;
     if !answer.ok() {
-        return match answer.error() {
-            BridgeError::Expired => Err(BridgeError::Expired),
-            _ => Ok(None),
-        };
+        return Err(answer.error());
     }
-    Ok(serde_json::from_value(answer.body["data"].clone()).ok())
+    serde_json::from_value(answer.body["data"].clone()).map_err(|_| BridgeError::Tampered)
 }
 
 #[cfg(test)]
-mod tests {
-    use futures_util::FutureExt;
-    use rsauth::vault::{Caller, DataKey, Kid, Seat};
-    use serde_json::json;
-    use taskies_crypto::{Part, Shared};
-
-    use super::*;
-    use crate::api::Answer;
-
-    const ACCOUNT: &str = "01890a5d-ac96-774b-bcce-b302099a8057";
-
-    const GROUP: &str = "01890a5d-ac96-774b-bcce-b302099a8058";
-
-    /// Answers with the sharing state and the group it holds, for [`ACCOUNT`].
-    struct Stored(Value, Value);
-
-    impl Api for Stored {
-        async fn send_as(
-            &self,
-            _: Method,
-            path: &str,
-            _: Option<&str>,
-            _: Option<&Value>,
-            _: &str,
-        ) -> BridgeResult<Answer> {
-            let data = match path {
-                "api/auth/me" => json!({ "id": ACCOUNT }),
-                "api/auth/sharing" => self.0.clone(),
-                _ => self.1.clone(),
-            };
-            let body = json!({ "data": data });
-            Ok(Answer { status: 200, body })
-        }
-
-        fn agent(&self) -> &str {
-            "test"
-        }
-
-        fn origin(&self) -> &str {
-            "https://tasks.example.com"
-        }
-
-        fn now(&self) -> i64 {
-            0
-        }
-
-        fn fill(&self, bytes: &mut [u8]) {
-            bytes.fill(1);
-        }
-    }
-
-    fn keys(byte: u8) -> Keys {
-        Keys::new(DataKey::new([byte; 32]), Kid::new([byte; 16]))
-    }
-
-    /// Bytes that differ from call to call.
-    fn counting() -> impl FnMut(&mut [u8]) + Send {
-        let mut next = 0;
-        move |bytes: &mut [u8]| {
-            next += 1;
-            bytes.fill(next);
-        }
-    }
-
-    fn saved(identity: &Identity, keys: &Keys, trust: &Trust, revision: i64) -> Value {
-        let saved = identity.save(&mut counting(), keys, trust, revision - 1);
-        let mut state = serde_json::to_value(saved.expect("saved")).expect("json");
-        state["revision"] = json!(revision);
-        state
-    }
-
-    /// What the server has after a device saved the account's sharing key under `keys`.
-    fn stored(keys: &Keys, revision: i64) -> Stored {
-        let identity = Identity::generate(&mut counting(), ACCOUNT).expect("identity");
-        Stored(
-            saved(&identity, keys, &Trust::default(), revision),
-            Value::Null,
-        )
-    }
-
-    /// The group [`GROUP`] as `identity` makes it, with nobody else in it, and a task it encrypts.
-    fn group(identity: &Identity, trust: &mut Trust) -> (Value, Value) {
-        let seat = Seat {
-            account: ACCOUNT.into(),
-            key: identity.public(),
-            manager: true,
-        };
-        let (group, change) = Group::create(
-            &mut counting(),
-            Caller {
-                identity,
-                keys: &keys(1),
-                access: Access::Server,
-            },
-            trust,
-            GROUP,
-            &[seat],
-        )
-        .expect("group");
-        let state = json!({
-            "headers": [{ "header": change.header, "signature": change.signature }],
-            "grant": change.grants[0].sealed,
-            "past": [],
-            "members": [ACCOUNT],
-        });
-        let task = json!({ "id": "task", "projectId": "list", "title": "Milk", "createdAt": 1, "updatedAt": 1 });
-        let shared = taskies_crypto::seal_part(
-            group.keys(),
-            &mut counting(),
-            Part::Shared,
-            "tasks",
-            "task",
-            &task,
-        );
-        let data = Shared {
-            list: "list".into(),
-            group: GROUP.into(),
-            shared: shared.expect("sealed"),
-            own: None,
-        };
-        (state, serde_json::to_value(data).expect("json"))
-    }
-
-    /// Whether a cache with the account's second key reads `task` on `server`, in a list that
-    /// somebody shares with the account.
-    fn reads(server: &Stored, task: &Value) -> bool {
-        let mut cache = Cache::sealed(keys(2), vec![keys(1)], Access::OnlyMyDevices);
-        let row = json!({ "kind": "tasks", "id": "task", "data": task, "seq": 1 });
-        let shares = [json!({ "id": "list", "role": "editor", "group": GROUP })];
-        cache
-            .pull(&json!({ "cursor": 1, "pull": [row], "shares": shares }))
-            .expect("pull");
-        let wanted = cache.wanted();
-        assert_eq!(wanted, BTreeSet::from([GROUP.to_owned()]));
-        let opened = open(server, "token", &mut cache, wanted).now_or_never();
-        opened.expect("ready").expect("answers");
-        !cache.records().is_empty()
-    }
-
-    fn opens(server: &Stored, keys: &Keys, seen: Option<&Seen>) -> Option<Seen> {
-        let opened = identity(server, "token", keys, seen, Access::OnlyMyDevices).now_or_never();
-        let opened = opened.expect("ready").expect("answers");
-        opened.map(|(_, _, seen)| seen)
-    }
-
-    #[test]
-    fn a_replaced_account_key_brings_no_sharing_key() {
-        assert!(opens(&stored(&keys(1), 3), &keys(1), None).is_some());
-        assert!(opens(&stored(&keys(1), 3), &keys(2), None).is_none());
-    }
-
-    #[test]
-    fn an_earlier_sharing_key_makes_no_groups() {
-        let mut random = counting();
-        let stolen = Identity::generate(&mut random, ACCOUNT).expect("identity");
-        let mut trust = Trust::default();
-        let (state, task) = group(&stolen, &mut trust);
-
-        // The account knew the group before it replaced its sharing key, so it still opens.
-        let mut known = trust.clone();
-        let next = known.replace(&mut random, &stolen).expect("replaced");
-        let server = Stored(saved(&next, &keys(2), &known, 2), state.clone());
-        assert!(reads(&server, &task));
-
-        let mut unknown = Trust::default();
-        let next = unknown.replace(&mut random, &stolen).expect("replaced");
-        let server = Stored(saved(&next, &keys(2), &unknown, 2), state);
-        assert!(!reads(&server, &task));
-    }
-
-    #[test]
-    fn an_earlier_sharing_key_does_not_come_back() {
-        let seen = opens(&stored(&keys(1), 3), &keys(1), None);
-        assert!(opens(&stored(&keys(1), 2), &keys(1), seen.as_ref()).is_none());
-        // A replaced account key starts again: the server keeps the revision of its own.
-        assert!(opens(&stored(&keys(2), 1), &keys(2), seen.as_ref()).is_some());
-    }
-}
+#[path = "../tests/support/lists.rs"]
+mod tests;

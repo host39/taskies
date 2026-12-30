@@ -1,6 +1,6 @@
 //! The signed-in account on this device, and its records.
 
-use rsauth::vault::{Keys, Memory};
+use rsauth::vault::{Access, Keys, Memory};
 use serde::{Deserialize, Serialize};
 use taskies_tools::rpc::{Call, Outcome};
 use zeroize::Zeroize;
@@ -107,21 +107,35 @@ impl Account {
         keys: Keys,
         call: &Call,
     ) -> BridgeResult<(Outcome, bool)> {
+        let access = profile.memory.access().unwrap_or(Access::EndToEnd);
         let held = match self.0.take().filter(|held| {
             held.server == profile.server
                 && held.token == profile.token
+                && held.cache.access() == access
                 && held.cache.key().kid() == keys.kid()
         }) {
             Some(held) => held,
             None => Held {
                 server: profile.server.clone(),
                 token: profile.token.clone(),
-                cache: sync::sealed(server, &profile.token, keys, &profile.memory).await?,
+                cache: {
+                    let mut cache =
+                        sync::sealed(server, &profile.token, keys, &profile.memory).await?;
+                    cache.sharing.clone_from(&profile.sharing);
+                    cache
+                },
             },
         };
         let cache = &mut self.0.insert(held).cache;
-        cache.sharing.clone_from(&profile.sharing);
-        let outcome = sync::run(server, &profile.token, cache, call).await?;
+        let outcome = match sync::run(server, &profile.token, cache, call).await {
+            Err(BridgeError::Restored) if access == Access::Server => {
+                // Both key reads precede the first push, so no write is repeated.
+                *cache = sync::sealed(server, &profile.token, cache.key().clone(), &profile.memory)
+                    .await?;
+                sync::run(server, &profile.token, cache, call).await?
+            }
+            result => result?,
+        };
         let newer = cache.sharing != profile.sharing;
         profile.sharing.clone_from(&cache.sharing);
         Ok((outcome, newer))
