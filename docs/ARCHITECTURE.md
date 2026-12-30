@@ -70,8 +70,9 @@ The server checks one sync request in one transaction. Conflicts resolve per rec
 
 - JSON under `/api/v1` with shared contracts and envelopes ([contracts](./adr/004-contracts-and-type-sharing.md), [OpenAPI](./openapi.md)).
 - RSAuth is mounted at `/api/auth` with password (OPAQUE), OpenID Connect, email and passkey methods, and forward auth for the web ([settings](./env.md#authentication)).
+- The [password recovery flow](./env.md#password-recovery) uses RSAuth. [Copilot sign-in](./copilot.md#sign-in) lists the methods the plugin supports and links to the browser sign-in handoff still needed for OpenID Connect and passkeys.
 - Sync pushes changes with their base sequence and pulls by cursor. The server does no search, filtering or paging for apps ([sync](./sync.md)).
-- Open issues plan OpenID Connect and passkey sign-in in the Copilot plugin (#349), shared password recovery behavior (#353) and fewer requests for linked Milestones sync (#398).
+- [Optional App Links](./integrations.md) describes Milestones project and task pairing, field sync and completion, and Habits projections. Taskies devices coordinate links between separately authenticated APIs. The [linked-write follow-up](https://github.com/host39/taskies/issues/398) covers consuming the committed Milestones task returned by the peer. [Encrypted Habits accounts](https://github.com/host39/habits/issues/99) need an updated peer contract.
 
 ## Shared Concerns
 
@@ -99,6 +100,6 @@ Checked against the repository on 2026-12-29. Versions and support status were n
 
 ## Risks
 
-- Behavior on real devices and servers, such as reminders (#7), DAVx⁵ with installed providers (#4) and security keys in the apps, needs device tests.
+- Installed DAVx⁵ verification covered OpenTasks and jtx Board ([acceptance checks](https://github.com/host39/taskies/issues/4)). The [Windows](https://github.com/host39/taskies/issues/490) and [macOS](https://github.com/host39/taskies/issues/491) release issues track deferred platform checks. Use the [paired API tests](./integrations.md#paired-api-test) to verify external app links against the deployed peers.
 - Values crossing the WebAssembly boundary are copied, so bulk filtering of large accounts needs measuring.
 - Losing the server key or database loses server-held access, so both need separate backups.

@@ -35,32 +35,29 @@ Capture a task from a shortcut, find it on another device, and verify that the n
 
 ## Coverage Map
 
-Checked against the code and the issues on 2026-12-13. "Shipped" means the behavior exists today; "gap" names the open issue that owns the missing part.
+"Shipped" means the behavior is implemented in Taskies. Peer-specific and installed-device verification is recorded separately from implementation status.
 
 | Requirement | Status | Where |
 | --- | --- | --- |
 | Projects, sections, subtasks, labels, filters and views | Shipped | #1, #3, #12, #16; `packages/domain`, [filters.md](../filters.md) |
 | Recurring tasks that move to the next date on completion | Shipped | #6; [recurrence.md](../recurrence.md), CLAUDE.md non-negotiables |
 | Attachments as an ordinary task operation | Shipped | `attachments` sync kind and `/api/v1/attachments`; [sync.md](../sync.md#attachments) |
-| Reminders on phone and desktop | Shipped, polish open | #65, #109 closed; #7 open; [reminders.md](../reminders.md) |
+| Reminders on phone and desktop | Shipped on Android and Linux | [Reminders](../reminders.md); deferred [Windows](https://github.com/host39/taskies/issues/490) and [macOS](https://github.com/host39/taskies/issues/491) checks |
 | Normal task defaults | Shipped | #8; [defaults.md](../defaults.md) |
 | Time tracking | Shipped | #17 |
 | Self-hosting without a single required backend; works fully offline | Shipped | #5, #10; README "Get Started" |
-| CalDAV backend | Shipped, reliability open | `packages/caldav`; #126 |
+| CalDAV backend | Shipped | `packages/caldav`; [collection listing follow-up](https://github.com/host39/taskies/issues/503) |
 | EteSync backend ("A2E sync" is EteSync) | Shipped | `packages/etesync` |
-| DAVx⁵ | Android | Link Android lists synced by DAVx⁵ through OpenTasks or jtx Board. [Sync](../sync.md#davx-on-android) |
+| DAVx⁵ | Verified on Android with OpenTasks and jtx Board | [Sync](../sync.md#davx-on-android) and [installed acceptance](https://github.com/host39/taskies/issues/4) |
 | WebDAV folder backend | Supported | Sync Taskies records and attachments through a dedicated WebDAV folder. [Sync](../sync.md#webdav) |
-| Backend adapter contract | Gap | #125 (part of #4); [sync.md](../sync.md) is the current contract |
+| Backend adapter contract | Shipped | `apps/web/src/sync/types.ts` and [sync guide](../sync.md) |
 | Sync in the background, without opening the app | Shipped on Android ([sync.md](../sync.md#android-background-sync)) and in the desktop tray; a browser syncs while a tab is open | |
-| Tell captured work apart from work that reached other devices | Partial: per-account status (synced, syncing, offline, error) and a local outbox | Gap: per-task "not yet synced" state belongs to #126 |
+| Tell captured work apart from work that reached other devices | Per-account status and a local outbox | [Sync](../sync.md) describes the account-level indicators |
 | End-to-end encryption through RSAuth | Shipped | #47, #127; [e2ee.md](../e2ee.md) |
 | Android quick capture (widget or Quick Settings tile, focused composer, dismiss after Enter) | Shipped: the quick add widget and a Quick Settings tile open a focused field over the current screen ([capture.md](../capture.md), [widgets.md](../widgets.md#quick-capture)) | #130 |
 | Desktop quick capture (global shortcut, Spotlight-style popup) | Shipped: Ctrl+Shift+Space opens a centered capture window ([capture.md](../capture.md)) | #131 |
 | Quick capture on other screens where feasible | Shipped where feasible: the desktop tray's Add task and `taskies --capture` (Wayland); the browser keeps quick add ([capture.md](../capture.md#other-surfaces)) | #131 |
-| Milestones link: whole project or one task or subtask, two-way completion, time tracking, recurring roll-over | Gap | #128, paired with host39/milestones#14 |
-| Habits as due recurring tasks, completion rolls to the next occurrence; history stays in Habits | Gap | #129, paired with host39/habits#4 |
-| Taskies works with neither integration connected | Shipped | Neither integration exists yet; #128 and #129 keep them optional |
-| Inventory existing features before new work | Open | #124 |
-| Validate on real devices and servers | Open | #106 |
-
-No new follow-up issues were needed: every gap above already has an open issue.
+| Milestones link for projects, tasks and subtasks | Selected project and task pairing, eligible two-way completion, time sync and recurring completion summaries | [Milestones setup and limits](../integrations.md#connect-milestones) and [linked-write follow-up](https://github.com/host39/taskies/issues/398) |
+| Habits as scheduled tasks, with history in Habits | Implemented for peers that offer the compatible Taskies link API | [Habits setup](../integrations.md#connect-habits) and [encrypted Habits follow-up](https://github.com/host39/habits/issues/99) |
+| Taskies works with neither integration connected | Shipped | [Both links are optional](../integrations.md#connection-and-consent) |
+| Validate on real devices and servers | Verification depends on the platform and peer | [Paired API tests](../integrations.md#paired-api-test) and [platform risks](../ARCHITECTURE.md#risks) |
