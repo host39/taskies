@@ -106,6 +106,7 @@ async fn uploads_and_downloads_as_an_attachment() {
     let file = raw(&app, "GET", "/api/v1/attachments/a1", &token, b"").await;
     assert_eq!(file.status, StatusCode::OK);
     assert_eq!(file.bytes, bytes);
+    assert_eq!(file.headers["cache-control"], "no-store");
     assert_eq!(file.headers["content-type"], "application/octet-stream");
     assert_eq!(
         file.headers["content-length"].to_str().unwrap(),
