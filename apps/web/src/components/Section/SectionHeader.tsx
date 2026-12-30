@@ -3,13 +3,14 @@ import { CSS } from "@dnd-kit/utilities";
 import type { Section } from "@taskies/wasm";
 import { ConfirmDialog } from "@web/components/Dialog/ConfirmDialog";
 import { Menu } from "@web/components/Menu/Menu";
+import { useRename } from "@web/components/Rename/useRename";
 import { toggleCollapsed } from "@web/components/Shell/collapsed";
 import { useUi } from "@web/components/Shell/ui";
 import { GroupHeading } from "@web/components/View/GroupHeading";
 import { useRole } from "@web/sync/hooks";
 import { dragId } from "@web/views/drag";
 import { useWorkspace } from "@web/workspace/hooks";
-import { type FormEvent, useState } from "react";
+import { useState } from "react";
 import { LuGripVertical, LuPencil, LuTrash2 } from "react-icons/lu";
 
 type SectionHeaderProps = {
@@ -35,8 +36,9 @@ export function SectionHeader({
 }: SectionHeaderProps) {
   const workspace = useWorkspace();
   const { run } = useUi();
-  const [renaming, setRenaming] = useState(false);
-  const [name, setName] = useState(section.name);
+  const rename = useRename(section.name, (name) =>
+    run(() => workspace.renameSection(section.id, name))
+  );
   const [deleting, setDeleting] = useState(false);
   const viewOnly = useRole(section.projectId) === "viewer";
   const sortable = useSortable({
@@ -44,15 +46,6 @@ export function SectionHeader({
     id: dragId("section", section.id),
     data: { type: "section", id: section.id, projectId: section.projectId, label: section.name },
   });
-
-  const rename = async (event?: FormEvent) => {
-    event?.preventDefault();
-    if (!renaming) return;
-    setRenaming(false);
-    if (name.trim() && name.trim() !== section.name) {
-      await run(() => workspace.renameSection(section.id, name.trim()));
-    }
-  };
 
   const menu = !viewOnly && (
     <Menu
@@ -62,10 +55,7 @@ export function SectionHeader({
         {
           label: "Rename",
           icon: LuPencil,
-          onSelect: () => {
-            setName(section.name);
-            setRenaming(true);
-          },
+          onSelect: rename.start,
         },
         { label: "Delete", icon: LuTrash2, danger: true, onSelect: () => setDeleting(true) },
       ]}
@@ -94,25 +84,15 @@ export function SectionHeader({
             <LuGripVertical aria-hidden size={16} />
           </button>
         )}
-        {renaming ? (
-          <form onSubmit={rename} className="flex-1">
+        {rename.editing ? (
+          <form onSubmit={rename.submit} className="flex-1">
             <input
               // biome-ignore lint/a11y/noAutofocus: the field appears because the user chose Rename
               autoFocus
               aria-label="Section name"
               className="text-field py-1 font-bold"
-              value={name}
               maxLength={120}
-              onFocus={(event) => event.target.select()}
-              onChange={(event) => setName(event.target.value)}
-              onBlur={() => rename()}
-              onKeyDown={(event) => {
-                if (event.key === "Escape") {
-                  event.preventDefault();
-                  setName(section.name);
-                  setRenaming(false);
-                }
-              }}
+              {...rename.input}
             />
           </form>
         ) : (

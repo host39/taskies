@@ -1,6 +1,6 @@
 // Read historical rows independently. Keep the originals in the store so an invalid
 // row can be recovered without creating a local delete or losing its pending edit.
-import { checkSyncRecord, type Task } from "@taskies/wasm";
+import { checkSyncRecord } from "@taskies/wasm";
 import { KINDS, type Kind, SETTINGS, type Snapshot } from "@web/store/types";
 
 type Row = { id: string; projectId?: string };
@@ -18,9 +18,8 @@ function readable(kind: Kind, row: Row): boolean {
 
 export function reviewStored(snapshot: Snapshot) {
   const hidden = new Map<Kind, Set<string>>();
-  // IndexedDB compares stored tasks on every write. A later import must compare
-  // against the unreadable original too, so a repair in another tab wins.
-  const tasks = new Map<string, Task>();
+  // An import compares the unreadable original so it cannot overwrite another tab's repair.
+  const raw = new Map<Kind, Map<string, Row>>();
   const lists = new Set<string>();
   let skipped = 0;
   for (const kind of KINDS) {
@@ -31,7 +30,9 @@ export function reviewStored(snapshot: Snapshot) {
       if (typeof row?.id === "string") {
         const ids = hidden.get(kind) ?? new Set<string>();
         ids.add(row.id);
-        if (kind === "tasks") tasks.set(row.id, row as Task);
+        const originals = raw.get(kind) ?? new Map<string, Row>();
+        originals.set(row.id, row);
+        raw.set(kind, originals);
         hidden.set(kind, ids);
       }
       if (typeof row?.projectId === "string") lists.add(row.projectId);
@@ -44,7 +45,7 @@ export function reviewStored(snapshot: Snapshot) {
   const warning = skipped
     ? `${skipped} stored ${skipped === 1 ? "record" : "records"}${location} could not be opened. The original data is still on this device.`
     : null;
-  return { hidden, tasks, warning };
+  return { hidden, raw, warning };
 }
 
 /** Without a parent, sync cannot tell which account owns the row. Hold pending

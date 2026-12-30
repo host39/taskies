@@ -31,6 +31,7 @@ import {
   type Settings,
   type Snapshot,
   STORE_REVISION,
+  StaleRecordWrite,
   type Store,
   type SyncMeta,
   type SyncSnapshot,
@@ -74,24 +75,17 @@ async function nextRevision(marker: SyncMeta | undefined, outbox: () => Promise<
 
 export const VERSION = 7;
 
-/** A second browser tab committed a newer copy of a task. */
-export class StaleTaskWrite extends Error {
-  constructor() {
-    super("A task changed in another tab. Copy any unsaved text, then reload before retrying.");
-  }
-}
-
-async function verifyTaskRows(
-  expected: Rows<Task>,
-  read: (id: string) => Promise<Task | undefined>
+async function verifyRows(
+  expected: Rows<{ id: string }>,
+  read: (id: string) => Promise<{ id: string } | undefined>
 ) {
   const matches = await Promise.all([
     ...(expected.put ?? []).map(
-      async (task) => JSON.stringify(await read(task.id)) === JSON.stringify(task)
+      async (row) => JSON.stringify(await read(row.id)) === JSON.stringify(row)
     ),
     ...(expected.delete ?? []).map(async (id) => (await read(id)) === undefined),
   ]);
-  if (!matches.every(Boolean)) throw new StaleTaskWrite();
+  if (!matches.every(Boolean)) throw new StaleRecordWrite();
 }
 
 export class UnsupportedStoreVersion extends Error {
@@ -190,14 +184,15 @@ export class IndexedDbStore implements Store {
   async write(
     change: Change,
     device: DeviceChange = {},
-    expectedTasks?: Rows<Task>,
+    expected?: Change,
     blobs: BlobRow[] = [],
     revision?: number
   ): Promise<number | null | undefined> {
     const parts = { ...change, ...device } as Partial<Record<Name, Rows<{ id: string }>>>;
     const names = NAMES.filter((name) => parts[name]);
     if (!names.length && !blobs.length && revision === undefined) return;
-    const stores = [...new Set([...names, "meta", "outbox"] as Name[])];
+    const checked = KINDS.filter((kind) => expected?.[kind]);
+    const stores = [...new Set([...names, ...checked, "meta", "outbox"] as Name[])];
     const transaction = this.database.transaction(
       blobs.length ? [...stores, "blobs" as const] : stores,
       "readwrite"
@@ -217,9 +212,9 @@ export class IndexedDbStore implements Store {
         await transaction.done;
         return null;
       }
-      if (change.tasks && expectedTasks) {
-        const tasks = transaction.objectStore("tasks");
-        await verifyTaskRows(expectedTasks, (id) => tasks.get(id));
+      for (const kind of checked) {
+        const rows = expected?.[kind];
+        if (rows) await verifyRows(rows, (id) => transaction.objectStore(kind).get(id));
       }
       const next = await nextRevision(marker, () => transaction.objectStore("outbox").getAll());
       if (device.outbox?.put) {

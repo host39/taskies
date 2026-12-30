@@ -797,10 +797,10 @@ export class Workspace {
     const before = this.state;
     if (!isEmpty(change)) this.set({ ...apply(before, change) });
     try {
-      await this.store.write(change, device, expectedTasks(before, change));
+      await this.store.write(change, device, this.expectedRows(before, change));
     } catch (error) {
       log("error", "web.sync.apply.failed", { error: message(error) });
-      this.set({ ...pick(before) });
+      this.set(rollback(this.state, before, change));
       throw error;
     }
   }
@@ -1207,7 +1207,7 @@ export class Workspace {
     const hasFiles = !!blobs?.length;
     if (!hasFiles) this.set({ ...after, error: null });
     try {
-      const expected = expectedTasks(before, change, this.recovery.tasks);
+      const expected = this.expectedRows(before, change);
       const device = await this.saveEdit(recorded, input, { expected, secrets, blobs });
       if (hasFiles) this.set({ ...apply(this.state, change), error: null });
       this.clearReplacedUnreadableRows(change);
@@ -1215,7 +1215,7 @@ export class Workspace {
     } catch (error) {
       log("error", "web.store.write.failed", { error: message(error) });
       this.set({
-        ...(hasFiles ? {} : pick(before)),
+        ...(hasFiles ? {} : rollback(this.state, before, change)),
         error: `Could not save: ${message(error)}`,
       });
       throw error;
@@ -1227,9 +1227,26 @@ export class Workspace {
       for (const row of change[kind]?.put ?? []) {
         ids.delete(row.id);
         if (!ids.size) this.recovery.hidden.delete(kind);
-        if (kind === "tasks") this.recovery.tasks.delete(row.id);
+        this.recovery.raw.get(kind)?.delete(row.id);
       }
     }
+  }
+
+  private expectedRows(before: Snapshot, change: Change): Change {
+    const expected = inverse(before, change);
+    for (const [kind, originals] of this.recovery.raw) {
+      const rows = expected[kind] as Rows<{ id: string }> | undefined;
+      if (!rows) continue;
+      const put = (rows.put ?? []).map((row) => originals.get(row.id) ?? row);
+      rows.delete = (rows.delete ?? []).filter((id) => {
+        const original = originals.get(id);
+        if (!original) return true;
+        put.push(original);
+        return false;
+      });
+      rows.put = put;
+    }
+    return expected;
   }
 
   private async saveEdit(
@@ -1240,7 +1257,7 @@ export class Workspace {
       secrets,
       blobs,
     }: {
-      expected?: Rows<Task>;
+      expected?: Change;
       secrets?: DeviceChange["secrets"];
       blobs?: BlobRow[];
     }
@@ -1315,24 +1332,6 @@ function hex(buffer: ArrayBuffer): string {
   return [...new Uint8Array(buffer)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-function expectedTasks(
-  before: Snapshot,
-  change: Change,
-  hidden?: ReadonlyMap<string, Task>
-): Rows<Task> | undefined {
-  if (!change.tasks) return;
-  const expected = inverse(before, { tasks: change.tasks }).tasks;
-  if (!expected?.delete || !hidden?.size) return expected;
-  expected.delete = expected.delete.filter((id) => {
-    const stored = hidden.get(id);
-    if (!stored) return true;
-    expected.put ??= [];
-    expected.put.push(stored);
-    return false;
-  });
-  return expected;
-}
-
 /** The change that takes `change` back, given the state before it. */
 export function inverse(state: Snapshot, change: Change): Change {
   const result: Change = {};
@@ -1351,6 +1350,20 @@ export function inverse(state: Snapshot, change: Change): Change {
     (result[kind] as Rows<Row>) = { put, delete: remove };
   }
   return result;
+}
+
+function rollback(current: Snapshot, before: Snapshot, failed: Change): Snapshot {
+  const undo = inverse(before, failed);
+  for (const kind of KINDS) {
+    const rows = undo[kind] as Rows<Row> | undefined;
+    if (!rows) continue;
+    const live = new Map((current[kind] as Row[]).map((row) => [row.id, row]));
+    const optimistic = new Map(failed[kind]?.put?.map((row) => [row.id, row]));
+    const stillOptimistic = (id: string) => live.get(id) === optimistic.get(id);
+    rows.put = rows.put?.filter((row) => stillOptimistic(row.id));
+    rows.delete = rows.delete?.filter(stillOptimistic);
+  }
+  return apply(current, undo);
 }
 
 /** Applies a change to in-memory lists, keeping them sorted by `order`. */

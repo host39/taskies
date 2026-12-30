@@ -38,10 +38,13 @@ fn a_newer_task_prevents_the_entire_stale_write() {
     let expected = row(json!({"due": parsed["due"], "id": parsed["id"]}));
     // A round trip through the client may change key order without changing a field's value.
     assert_ne!(expected.put[0].get(), old);
+    let expected = Change::from([("tasks".into(), expected)]);
     second
-        .write_if_tasks_match(
+        .write_sync(
             Change::from([("tasks".into(), row(new.clone()))]),
             Some(&expected),
+            None,
+            None,
         )
         .expect("complete the original occurrence");
 
@@ -51,8 +54,8 @@ fn a_newer_task_prevents_the_entire_stale_write() {
         ("outbox".into(), row(json!({"id": "outbox", "version": 1}))),
     ]);
     assert!(matches!(
-        first.write_if_tasks_match(stale, Some(&expected)),
-        Err(StoreError::StaleTaskWrite)
+        first.write_sync(stale, Some(&expected), None, None),
+        Err(StoreError::StaleRecordWrite)
     ));
 
     let saved = second
@@ -61,20 +64,69 @@ fn a_newer_task_prevents_the_entire_stale_write() {
     let current: serde_json::Value =
         serde_json::from_str(saved["tasks"][0].get()).expect("saved task");
     assert_eq!(current, new);
-    assert!(saved["meta"].is_empty());
+    assert!(
+        !saved["meta"]
+            .iter()
+            .any(|entry| entry.get().contains("cursor"))
+    );
     assert!(saved["outbox"].is_empty());
 
     assert!(matches!(
-        first.write_if_tasks_match(
+        first.write_sync(
             Change::from([(
                 "tasks".into(),
                 row(json!({"id": "task", "title": "Replacement"}))
             )]),
-            Some(&Rows {
-                put: Vec::new(),
-                delete: vec!["task".into()],
-            }),
+            Some(&Change::from([(
+                "tasks".into(),
+                Rows {
+                    put: Vec::new(),
+                    delete: vec!["task".into()],
+                }
+            )])),
+            None,
+            None,
         ),
-        Err(StoreError::StaleTaskWrite)
+        Err(StoreError::StaleRecordWrite)
     ));
+}
+
+#[test]
+fn a_newer_project_prevents_a_stale_rename_and_outbox_write() {
+    let folder = tempfile::tempdir().expect("folder");
+    let path = folder.path().join("workspace.sqlite3");
+    let author = Store::open(&path).expect("first connection");
+    let other = Store::open(&path).expect("second connection");
+    let old = json!({"id": "project", "name": "Saved"});
+    let newer = json!({"id": "project", "name": "Saved", "defaults": {"priority": 2}});
+    author
+        .write(Change::from([("projects".into(), row(old.clone()))]))
+        .expect("initial project");
+    let expected = Change::from([("projects".into(), row(old))]);
+    author
+        .write(Change::from([("projects".into(), row(newer.clone()))]))
+        .expect("updated project");
+
+    let stale = Change::from([
+        (
+            "projects".into(),
+            row(json!({"id": "project", "name": "Stale rename"})),
+        ),
+        (
+            "outbox".into(),
+            row(json!({"id": "project-edit", "version": 1})),
+        ),
+    ]);
+    assert!(matches!(
+        other.write_sync(stale, Some(&expected), None, None),
+        Err(StoreError::StaleRecordWrite)
+    ));
+    let saved = other
+        .load(&["projects", "outbox"])
+        .expect("current records");
+    assert_eq!(
+        saved["projects"][0].get(),
+        to_raw_value(&newer).unwrap().get()
+    );
+    assert!(saved["outbox"].is_empty());
 }

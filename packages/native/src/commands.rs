@@ -7,7 +7,7 @@ use tauri::State;
 use tauri::ipc::{InvokeBody, Request, Response};
 
 use crate::store::{
-    BlobBatch, Change, DeviceRecords, KINDS, ReadScope, Records, Rows, Store, StoreError,
+    BlobBatch, Change, DeviceRecords, KINDS, ReadScope, Records, Store, StoreError,
 };
 
 /// The header that names the attachment of a `blob_put` body.
@@ -70,7 +70,7 @@ pub async fn store_create_secret(
 pub async fn store_write(
     store: State<'_, Store>,
     change: Change,
-    expected_tasks: Option<Rows>,
+    expected: Option<Change>,
     blob_batch: Option<BlobBatch>,
     expected_revision: Option<i64>,
 ) -> Result<Option<i64>, StoreError> {
@@ -78,7 +78,7 @@ pub async fn store_write(
     let result = tauri::async_runtime::spawn_blocking(move || {
         store.write_sync(
             change,
-            expected_tasks.as_ref(),
+            expected.as_ref(),
             expected_revision,
             blob_batch.as_ref(),
         )
