@@ -8,6 +8,7 @@ api=$(realpath "${CARGO_TARGET_DIR:-target}/debug/server")
 source apps/dca/tests/installed/install-server.sh
 
 umask 077
+source apps/api/tests/support/postgres.sh
 work=$(mktemp -d)
 server=""
 mail=""
