@@ -6,7 +6,9 @@ use serde::Deserialize;
 use tauri::State;
 use tauri::ipc::{InvokeBody, Request, Response};
 
-use crate::store::{BlobBatch, Change, DeviceRecords, KINDS, Records, Rows, Store, StoreError};
+use crate::store::{
+    BlobBatch, Change, DeviceRecords, KINDS, ReadScope, Records, Rows, Store, StoreError,
+};
 
 /// The header that names the attachment of a `blob_put` body.
 const BLOB_ID: &str = "x-blob-id";
@@ -38,11 +40,16 @@ pub async fn store_load(store: State<'_, Store>) -> Result<Records, StoreError> 
 }
 
 #[tauri::command]
-pub async fn store_load_device(store: State<'_, Store>) -> Result<DeviceRecords, StoreError> {
+pub async fn store_load_device(
+    store: State<'_, Store>,
+    scope: Option<ReadScope>,
+) -> Result<DeviceRecords, StoreError> {
     let store = store.inner().clone();
-    let result = tauri::async_runtime::spawn_blocking(move || store.device())
-        .await
-        .map_err(|_| StoreError::Interrupted)?;
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        store.device_snapshot(scope.unwrap_or_default())
+    })
+    .await
+    .map_err(|_| StoreError::Interrupted)?;
     logged(result, "native.store.load-device.failed")
 }
 
@@ -65,10 +72,16 @@ pub async fn store_write(
     change: Change,
     expected_tasks: Option<Rows>,
     blob_batch: Option<BlobBatch>,
-) -> Result<(), StoreError> {
+    expected_revision: Option<i64>,
+) -> Result<Option<i64>, StoreError> {
     let store = store.inner().clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
-        store.write_with_blobs(change, expected_tasks.as_ref(), blob_batch.as_ref())
+        store.write_sync(
+            change,
+            expected_tasks.as_ref(),
+            expected_revision,
+            blob_batch.as_ref(),
+        )
     })
     .await
     .map_err(|_| StoreError::Interrupted)?;

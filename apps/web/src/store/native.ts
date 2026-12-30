@@ -14,11 +14,15 @@ import {
   type DeviceChange,
   emptyDevice,
   emptySnapshot,
+  hideCheckpoints,
   KINDS,
+  type QueueSnapshot,
   type Rows,
   type Secret,
   type Snapshot,
   type Store,
+  type SyncSnapshot,
+  withoutStoreRevision,
 } from "@web/store/types";
 
 /** Tauri's `invoke` (`@tauri-apps/api/core`), passed in so tests can stand in for the app. */
@@ -29,6 +33,22 @@ export type Invoke = <T>(
 ) => Promise<T>;
 
 type Records = Record<string, unknown[]>;
+type NativeDevice = Partial<Device> & {
+  credentialsLocked?: boolean;
+  credentialsMessage?: string;
+};
+
+function snapshotFrom(records: Records): Snapshot {
+  const snapshot = emptySnapshot();
+  for (const kind of KINDS) (snapshot[kind] as unknown[]) = records[kind] ?? [];
+  return snapshot;
+}
+
+function deviceFrom(records: NativeDevice): Device {
+  const device = emptyDevice();
+  for (const kind of DEVICE_KINDS) (device[kind] as unknown[]) = records[kind] ?? [];
+  return device;
+}
 
 export class NativeStore implements Store {
   constructor(private readonly invoke: Invoke) {}
@@ -40,35 +60,51 @@ export class NativeStore implements Store {
   }
 
   async load(): Promise<Snapshot> {
-    const records = await this.invoke<Records>("store_load");
-    const snapshot = emptySnapshot();
-    for (const kind of KINDS) (snapshot[kind] as unknown[]) = records[kind] ?? [];
-    return snapshot;
+    return snapshotFrom(await this.invoke<Records>("store_load"));
   }
 
   async loadDevice(): Promise<Device> {
-    const records = await this.invoke<
-      Partial<Device> & { credentialsLocked?: boolean; credentialsMessage?: string }
-    >("store_load_device");
-    const device = emptyDevice();
-    for (const kind of DEVICE_KINDS) (device[kind] as unknown[]) = records[kind] ?? [];
+    const records = await this.invoke<NativeDevice>("store_load_device");
+    const device = deviceFrom(records);
+    withoutStoreRevision(device);
     if (records.credentialsLocked) throw new CredentialsLocked(device, records.credentialsMessage);
-    return device;
+    return hideCheckpoints(device);
+  }
+
+  async readSync(): Promise<SyncSnapshot> {
+    const records = await this.invoke<Records & NativeDevice>("store_load_device", {
+      scope: "workspace",
+    });
+    const device = deviceFrom(records);
+    return {
+      snapshot: snapshotFrom(records),
+      device,
+      revision: withoutStoreRevision(device),
+      credentialsLocked: records.credentialsLocked
+        ? new CredentialsLocked(device, records.credentialsMessage).message
+        : undefined,
+    };
+  }
+
+  async readQueue(): Promise<QueueSnapshot> {
+    const records = await this.invoke<NativeDevice>("store_load_device", { scope: "queue" });
+    const device = deviceFrom(records);
+    return { outbox: device.outbox, revision: withoutStoreRevision(device) };
   }
 
   async write(
     change: Change,
     device: DeviceChange = {},
     expectedTasks?: Rows<Task>,
-    blobs: BlobRow[] = []
-  ): Promise<void> {
+    blobs: BlobRow[] = [],
+    expectedRevision?: number
+  ): Promise<number | null | undefined> {
     const parts = { ...change, ...device };
-    if (!Object.keys(parts).length) return;
-    if (!blobs.length) {
-      await this.invoke("store_write", { change: parts, expectedTasks });
-      return;
-    }
+    if (!Object.keys(parts).length && !blobs.length && expectedRevision === undefined) return;
+    const args = { change: parts, expectedTasks, expectedRevision };
+    if (!blobs.length) return this.invoke("store_write", args);
     const batch = newId();
+    let committed = false;
     try {
       for (const blob of blobs) {
         const bytes = new Uint8Array(await blob.bytes.arrayBuffer());
@@ -76,18 +112,20 @@ export class NativeStore implements Store {
           headers: { "x-blob-id": blob.id, "x-blob-batch": batch },
         });
       }
-      await this.invoke("store_write", {
-        change: parts,
-        expectedTasks,
+      const result = await this.invoke<number | null>("store_write", {
+        ...args,
         blobBatch: { id: batch, attachments: blobs.map(({ id }) => id) },
       });
-    } catch (error) {
-      try {
-        await this.invoke("blob_delete", { ids: [], batch });
-      } catch (cleanupError) {
-        log("warn", "web.store.blobs.clean-failed", { error: String(cleanupError) });
+      committed = result !== null;
+      return result;
+    } finally {
+      if (!committed) {
+        try {
+          await this.invoke("blob_delete", { ids: [], batch });
+        } catch (cleanupError) {
+          log("warn", "web.store.blobs.clean-failed", { error: String(cleanupError) });
+        }
       }
-      throw error;
     }
   }
 

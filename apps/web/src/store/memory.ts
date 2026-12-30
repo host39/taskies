@@ -9,11 +9,15 @@ import {
   type DeviceChange,
   emptyDevice,
   emptySnapshot,
+  hideCheckpoints,
   KINDS,
+  NEW_OUTBOX_VERSION,
+  type QueueSnapshot,
   type Rows,
   type Secret,
   type Snapshot,
   type Store,
+  type SyncSnapshot,
 } from "@web/store/types";
 
 type Table = Map<string, { id: string }>;
@@ -28,11 +32,16 @@ function read(table: Table | undefined): { id: string }[] {
 }
 
 export class MemoryStore implements Store {
+  private revision = 0;
   private data = new Map<string, Table>(
     [...KINDS, ...DEVICE_KINDS].map((kind) => [kind, new Map()])
   );
 
   async load(): Promise<Snapshot> {
+    return this.snapshot();
+  }
+
+  private snapshot(): Snapshot {
     const snapshot = emptySnapshot();
     for (const kind of KINDS) {
       (snapshot[kind] as { id: string }[]) = read(this.data.get(kind));
@@ -41,6 +50,10 @@ export class MemoryStore implements Store {
   }
 
   async loadDevice(): Promise<Device> {
+    return hideCheckpoints(this.device());
+  }
+
+  private device(): Device {
     const device = emptyDevice();
     for (const kind of DEVICE_KINDS) {
       (device[kind] as { id: string }[]) = read(this.data.get(kind));
@@ -48,27 +61,51 @@ export class MemoryStore implements Store {
     return device;
   }
 
+  async readSync(): Promise<SyncSnapshot> {
+    return { snapshot: this.snapshot(), device: this.device(), revision: this.revision };
+  }
+
+  async readQueue(): Promise<QueueSnapshot> {
+    return { outbox: this.device().outbox, revision: this.revision };
+  }
+
   async write(
     change: Change,
     device: DeviceChange = {},
     _expectedTasks?: Rows<Task>,
-    blobs: BlobRow[] = []
-  ): Promise<void> {
+    blobs: BlobRow[] = [],
+    expectedRevision?: number
+  ): Promise<number | null | undefined> {
+    if (expectedRevision !== undefined && expectedRevision !== this.revision) return null;
+    const next = Math.max(Date.now(), this.revision + 1);
+    if (device.outbox?.put) {
+      device = {
+        ...device,
+        outbox: {
+          ...device.outbox,
+          put: device.outbox.put.map((row) =>
+            row.version === NEW_OUTBOX_VERSION ? { ...row, version: next } : row
+          ),
+        },
+      };
+    }
     const staged = new Map<string, Table>();
-    const parts = { ...change, ...device };
-    for (const [kind, rows] of Object.entries(parts)) {
+    for (const [kind, rows] of Object.entries({ ...change, ...device })) {
       const table = new Map(this.data.get(kind));
       apply(table, rows);
       staged.set(kind, table);
     }
     for (const [kind, table] of staged) this.data.set(kind, table);
     for (const blob of blobs) this.blobs.set(blob.id, blob.bytes);
+    this.revision = next;
+    return next;
   }
 
   async createSecret(row: Secret): Promise<boolean> {
     const secrets = this.data.get("secrets");
     if (!secrets || secrets.has(row.id)) return false;
     secrets.set(row.id, { ...row });
+    this.revision = Math.max(Date.now(), this.revision + 1);
     return true;
   }
 

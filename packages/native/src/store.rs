@@ -12,6 +12,7 @@ pub(crate) mod credentials;
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -32,9 +33,48 @@ pub const KINDS: [&str; 9] = [
 
 /// Device-only kinds (`DEVICE_KINDS` in the web app): never synced, never in backups.
 pub const DEVICE_KINDS: [&str; 4] = ["accounts", "secrets", "outbox", "meta"];
+const STORE_REVISION: &str = "device-store-revision";
+const NEW_OUTBOX_VERSION: i64 = -1;
 
 pub(crate) const CREDENTIAL_PREFIX: &str = "device-secrets:";
 const CREDENTIAL_MARKER: &str = "SELECT value FROM records WHERE kind='device' AND id='secret-key'";
+
+fn store_revision(connection: &Connection) -> rusqlite::Result<Option<i64>> {
+    connection
+        .query_row(
+            "SELECT json_extract(value, '$.seq') FROM records WHERE kind = 'meta' AND id = ?1",
+            [STORE_REVISION],
+            |row| row.get(0),
+        )
+        .optional()
+}
+
+fn next_revision(connection: &Connection, stored: Option<i64>) -> rusqlite::Result<i64> {
+    let latest = match stored {
+        Some(revision) => revision,
+        None => connection.query_row(
+            "SELECT COALESCE(MAX(json_extract(value, '$.version')), 0) FROM records WHERE kind = 'outbox'",
+            [],
+            |row| row.get::<_, i64>(0),
+        )?,
+    };
+    let clock = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
+        .unwrap_or(0);
+    Ok(clock.max(latest + 1))
+}
+
+fn save_revision(connection: &Connection, revision: i64) -> rusqlite::Result<()> {
+    let marker = serde_json::json!({ "id": STORE_REVISION, "seq": revision });
+    connection.execute(
+        "INSERT INTO records (kind, id, value) VALUES ('meta', ?1, ?2)
+         ON CONFLICT (kind, id) DO UPDATE SET value = excluded.value",
+        params![STORE_REVISION, marker.to_string()],
+    )?;
+    Ok(())
+}
 
 /// The schema version, kept in `PRAGMA user_version`; `0` is a new file.
 const VERSION: u32 = 1;
@@ -125,6 +165,15 @@ pub struct DeviceRecords {
     credentials_locked: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     credentials_message: Option<String>,
+}
+
+#[derive(Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum ReadScope {
+    #[default]
+    Device,
+    Queue,
+    Workspace,
 }
 
 #[derive(Clone)]
@@ -226,23 +275,40 @@ impl Store {
 
     /// Keep the workspace, outbox and account boundaries usable while the OS store is locked.
     pub fn device(&self) -> Result<DeviceRecords, StoreError> {
-        match self.load(&DEVICE_KINDS) {
+        self.device_snapshot(ReadScope::Device)
+    }
+
+    pub fn device_snapshot(&self, scope: ReadScope) -> Result<DeviceRecords, StoreError> {
+        let include_revision = scope != ReadScope::Device;
+        let mut kinds = match scope {
+            ReadScope::Device => DEVICE_KINDS.to_vec(),
+            ReadScope::Queue => vec!["outbox", "meta"],
+            ReadScope::Workspace => [DEVICE_KINDS.as_slice(), KINDS.as_slice()].concat(),
+        };
+        match self.load_rows(&kinds, include_revision) {
             Ok(rows) => Ok(DeviceRecords {
                 rows,
                 credentials_locked: false,
                 credentials_message: None,
             }),
-            Err(error @ StoreError::Credentials) => Ok(DeviceRecords {
-                rows: self.load(&["accounts", "outbox", "meta"])?,
-                credentials_locked: true,
-                credentials_message: Some(error.to_string()),
-            }),
+            Err(error @ StoreError::Credentials) => {
+                kinds.retain(|kind| *kind != "secrets");
+                Ok(DeviceRecords {
+                    rows: self.load_rows(&kinds, include_revision)?,
+                    credentials_locked: true,
+                    credentials_message: Some(error.to_string()),
+                })
+            }
             Err(error) => Err(error),
         }
     }
 
     /// Every record of the given kinds, each kind present even when empty.
     pub fn load(&self, kinds: &[&str]) -> Result<Records, StoreError> {
+        self.load_rows(kinds, false)
+    }
+
+    fn load_rows(&self, kinds: &[&str], include_revision: bool) -> Result<Records, StoreError> {
         let secrets = kinds.contains(&"secrets");
         #[cfg(not(target_os = "android"))]
         let keys = if secrets {
@@ -256,12 +322,14 @@ impl Store {
         if secrets {
             require_unsealed(&tx)?;
         }
-        let mut statement =
-            tx.prepare_cached("SELECT id,value FROM records WHERE kind = ?1 ORDER BY id")?;
+        let mut statement = tx.prepare_cached(
+            "SELECT id, value FROM records
+             WHERE kind = ?1 AND (?2 OR kind <> 'meta' OR id <> ?3) ORDER BY id",
+        )?;
         let mut records = Records::new();
         for kind in kinds {
             let rows = statement
-                .query_map([kind], |row| {
+                .query_map(params![kind, include_revision, STORE_REVISION], |row| {
                     Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
                 })?
                 .map(|pair| {
@@ -300,6 +368,10 @@ impl Store {
              ON CONFLICT (kind, id) DO NOTHING",
             params![id, value],
         )?;
+        if created == 1 {
+            let revision = next_revision(&transaction, store_revision(&transaction)?)?;
+            save_revision(&transaction, revision)?;
+        }
         transaction.commit()?;
         Ok(created == 1)
     }
@@ -319,6 +391,17 @@ impl Store {
         expected_tasks: Option<&Rows>,
         blobs: Option<&BlobBatch>,
     ) -> Result<(), StoreError> {
+        self.write_sync(change, expected_tasks, None, blobs)
+            .map(|_| ())
+    }
+
+    pub fn write_sync(
+        &self,
+        change: Change,
+        expected_tasks: Option<&Rows>,
+        expected_revision: Option<i64>,
+        blobs: Option<&BlobBatch>,
+    ) -> Result<Option<i64>, StoreError> {
         let secrets = change
             .get("secrets")
             .is_some_and(|rows| !rows.put.is_empty() || !rows.delete.is_empty());
@@ -329,12 +412,12 @@ impl Store {
             None
         };
         let mut connection = self.lock();
-        let behavior = if expected_tasks.is_some() || blobs.is_some() {
-            TransactionBehavior::Immediate
-        } else {
-            TransactionBehavior::Deferred
-        };
-        let transaction = connection.transaction_with_behavior(behavior)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let stored = store_revision(&transaction)?;
+        if expected_revision.is_some_and(|expected| expected != stored.unwrap_or(0)) {
+            return Ok(None);
+        }
+        let revision = next_revision(&transaction, stored)?;
         if let Some(expected) = expected_tasks {
             verify_tasks(&transaction, expected)?;
         }
@@ -377,12 +460,23 @@ impl Store {
                         put.execute(params![kind, id, sealed])?;
                         continue;
                     }
+                    if kind == "outbox" {
+                        let mut entry: serde_json::Value = serde_json::from_str(row.get())?;
+                        if entry.get("version").and_then(serde_json::Value::as_i64)
+                            == Some(NEW_OUTBOX_VERSION)
+                        {
+                            entry["version"] = revision.into();
+                            put.execute(params![kind, id, entry.to_string()])?;
+                            continue;
+                        }
+                    }
                     put.execute(params![kind, id, row.get()])?;
                 }
             }
         }
+        save_revision(&transaction, revision)?;
         transaction.commit()?;
-        Ok(())
+        Ok(Some(revision))
     }
 
     pub fn stage_blob(&self, batch: &str, id: &str, bytes: &[u8]) -> Result<(), StoreError> {

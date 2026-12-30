@@ -1,5 +1,5 @@
 use crate::store::credentials::{PREFIX, keyring, marker};
-use crate::store::{Change, Rows, Store, StoreError};
+use crate::store::{Change, Rows, Store, StoreError, store_revision};
 use rusqlite::params;
 use serde_json::{Value, json, value::to_raw_value};
 
@@ -79,8 +79,18 @@ fn a_second_connection_cannot_replace_a_secret_created_on_first_use() {
     assert!(secrets(&first).is_empty());
     assert!(secrets(&second).is_empty());
 
+    let before = store_revision(&second.lock()).unwrap().unwrap_or(0);
     assert!(first.create_secret("backup:app", "first").unwrap());
+    let inserted = store_revision(&second.lock()).unwrap().unwrap();
+    assert!(inserted > before);
+    assert_eq!(
+        second
+            .write_sync(Change::new(), None, Some(before), None)
+            .unwrap(),
+        None
+    );
     assert!(!second.create_secret("backup:app", "second").unwrap());
+    assert_eq!(store_revision(&second.lock()).unwrap(), Some(inserted));
     assert_eq!(
         secrets(&second),
         [json!({"id":"backup:app","secret":"first"})]

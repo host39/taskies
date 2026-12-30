@@ -177,19 +177,38 @@ test("without browser storage a key stays in memory only", async () => {
   again.stop();
 });
 
-test("an expired request from a previous sign-in leaves the newer session intact", async () => {
-  const { open, taskies, store, id } = await account();
-  const old = await open();
-  await store.write({}, { secrets: { put: [{ id, secret: "renewed" }] } });
-  const current = await open();
-  taskies.run = async () => {
-    throw new SyncError("Signed out.", "signedOut");
-  };
-  await old.run(id);
-  expect(old.encryption(id).unlocked).toBe(false);
-  expect(current.encryption(id).unlocked).toBe(true);
-  expect((await store.loadDevice()).secrets.find((row) => row.id === id)?.secret).toBe("renewed");
-  expect(await right.open(id, server, "alice", () => {})).toEqual(first);
-  old.stop();
-  current.stop();
-});
+test.each([false, true])(
+  "a stale tab leaves a newer session intact with an in-flight request: %s",
+  async (inFlight) => {
+    const { open, taskies, store, id } = await account();
+    const old = await open();
+    let start!: () => void;
+    const started = new Promise<void>((resolve) => {
+      start = resolve;
+    });
+    let finish!: () => void;
+    const reply = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const credentials: (string | undefined)[] = [];
+    taskies.run = async ({ secret }) => {
+      credentials.push(secret);
+      start();
+      await reply;
+      throw new SyncError("Signed out.", "signedOut");
+    };
+    const running = inFlight ? old.run(id) : undefined;
+    if (inFlight) await started;
+    await store.write({}, { secrets: { put: [{ id, secret: "renewed" }] } });
+    const current = await open();
+    finish();
+    await (running ?? old.run(id));
+    expect(credentials).toEqual(inFlight ? ["session"] : []);
+    expect(old.encryption(id).unlocked).toBe(false);
+    expect(current.encryption(id).unlocked).toBe(true);
+    expect((await store.loadDevice()).secrets.find((row) => row.id === id)?.secret).toBe("renewed");
+    expect(await right.open(id, server, "alice", () => {})).toEqual(first);
+    old.stop();
+    current.stop();
+  }
+);
