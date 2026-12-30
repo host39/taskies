@@ -3,7 +3,6 @@
 //! `POST /api/v1/sync`, and these tests check that from the outside.
 
 use std::collections::HashMap;
-use std::net::SocketAddr;
 use std::path::PathBuf;
 
 use axum::Router;
@@ -14,11 +13,12 @@ use rsauth::vault::{DataKey, Keys, Kid, Memory, RecoveryKey, Standing, new_id, s
 use rsauth::{NewAccounts, bind_to_server};
 use serde_json::{Value, json};
 use taskies_client::{Api, records::Cache, sync};
+use taskies_crypto::{Part, Shared, list_group, parse_shared, seal_part};
 use taskies_mcp::{Bridge, Profile, Store};
 
 use crate::helpers::testing::{
-    PASSWORD, PUBLIC_URL, app, call, lock_out, opaque_app, opaque_app_on, opaque_sign_up, reach,
-    sign_up, signin_app_at,
+    PASSWORD, PUBLIC_URL, app, call, is_sealed_record, listen, lock_out, opaque_app, opaque_app_on,
+    opaque_sign_up, reach, sign_up, signin_app_at,
 };
 
 fn rpc(id: i64, method: &str, params: Value) -> Value {
@@ -43,19 +43,6 @@ async fn bridge_project(bridge: &mut Bridge, name: &str) {
     let request = tool(98, "add_project", json!({ "name": name }));
     let answer = bridge.line(&request.to_string()).await.expect("project");
     assert_eq!(answer["result"]["isError"], false, "{answer}");
-}
-
-/// Serves `app` on a local socket and returns its address.
-async fn listen(app: &Router) -> SocketAddr {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("listener");
-    let address = listener.local_addr().expect("address");
-    let served = app
-        .clone()
-        .into_make_service_with_connect_info::<SocketAddr>();
-    tokio::spawn(async move { axum::serve(listener, served).await });
-    address
 }
 
 /// Gives `token`'s account a key vault and returns its keys.
@@ -139,8 +126,13 @@ async fn a_task_added_by_mcp_can_be_completed_by_the_app() {
         .iter()
         .find(|row| row["kind"] == "tasks")
         .expect("task");
-    assert!(row["data"]["sealed"].is_string());
+    let envelope = parse_shared(&row["data"]).expect("task has a list envelope");
+    let server = reach(address);
     let mut device = Cache::sealed(keys, vec![], rsauth::vault::Access::EndToEnd);
+    device
+        .read_keys(&server, &token)
+        .await
+        .expect("read list key");
     device.pull(&pulled.body).expect("pull");
     let opened = device
         .records()
@@ -150,6 +142,7 @@ async fn a_task_added_by_mcp_can_be_completed_by_the_app() {
     let task: taskies_domain::Task =
         serde_json::from_value(opened.data.expect("data")).expect("task");
     assert_ne!(task.project_id, "inbox");
+    assert_eq!(envelope.list, task.project_id);
 
     // Apply the same domain completion the app uses, then push it with the app's sync route.
     let id = task.id.clone();
@@ -162,7 +155,6 @@ async fn a_task_added_by_mcp_can_be_completed_by_the_app() {
         data: Some(json!(completion.changed[0])),
         updated_at: now,
     };
-    let server = reach(address);
     let push = device
         .changes(&[change], &mut |bytes: &mut [u8]| server.fill(bytes))
         .expect("seal");
@@ -229,7 +221,7 @@ async fn quick_add_uses_own_list_names_and_requires_a_choice_on_ties() {
     let (keys, identity, trust, revision) = sharing_account(&app, &server, &owner).await;
     let (member_keys, other, _, _) = sharing_account(&app, &server, &member).await;
     let member_id = other.account().to_owned();
-    let group_id = new_id(&mut random);
+    let group_id = list_group(identity.account(), "a-shared");
     let caller = Caller {
         identity: &identity,
         keys: &keys,
@@ -296,18 +288,45 @@ async fn quick_add_uses_own_list_names_and_requires_a_choice_on_ties() {
             "createdAt": 1, "updatedAt": 1,
         })),
     };
-    // These records have only the shared fields. Use the same group binding a member receives.
-    let mut shared_cache = Cache::sealed(keys, vec![], Access::Server);
-    shared_cache
-        .pull(&json!({"shares": [{"id":"a-shared", "group":group_id, "role":"editor"}]}))
-        .expect("group binding");
-    shared_cache
-        .read_keys(&server, &owner)
-        .await
-        .expect("read the shared key");
-    let push = shared_cache
-        .changes(&[project("a-shared", "Work", 0), section], &mut random)
-        .expect("seal shared records");
+    let seed = |put: &taskies_tools::Put,
+                list: &str,
+                group: &str,
+                group_key: &Keys,
+                account_key: &Keys| {
+        let part = |keys, part, data: &Value| {
+            seal_part(
+                keys,
+                &mut |bytes: &mut [u8]| server.fill(bytes),
+                part,
+                &put.kind,
+                &put.id,
+                data,
+            )
+            .expect("seal fixture")
+        };
+        let shared = part(
+            group_key,
+            Part::Shared,
+            put.data.as_ref().expect("fixture data"),
+        );
+        let own = (put.kind == "projects")
+            .then(|| part(account_key, Part::Own, &json!({ "group": group })));
+        json!({
+            "kind": put.kind, "id": put.id, "updatedAt": put.updated_at,
+            "data": Shared { list: list.into(), group: group.into(), shared, own },
+        })
+    };
+    let shared_key = plan.group(&group_id).expect("shared group").keys();
+    let push = [
+        seed(
+            &project("a-shared", "Work", 0),
+            "a-shared",
+            &group_id,
+            shared_key,
+            &keys,
+        ),
+        seed(&section, "a-shared", &group_id, shared_key, &keys),
+    ];
     let shared = call(
         &app,
         "POST",
@@ -356,17 +375,53 @@ async fn quick_add_uses_own_list_names_and_requires_a_choice_on_ties() {
     .await;
     assert_eq!(accept.status, StatusCode::NO_CONTENT, "{}", accept.body);
 
-    let private = Cache::sealed(member_keys, vec![], Access::Server);
-    let push = private
-        .changes(
-            &[
-                project("z-mine", "Work", 9),
-                project("option-one", "Ideas", 10),
-                project("option-two", "Ideas", 11),
-            ],
+    let (_, member_identity, member_trust, member_revision) =
+        sharing_account(&app, &server, &member).await;
+    let private_lists = [
+        project("z-mine", "Work", 9),
+        project("option-one", "Ideas", 10),
+        project("option-two", "Ideas", 11),
+    ];
+    let groups = private_lists
+        .each_ref()
+        .map(|put| list_group(member_identity.account(), &put.id));
+    let operations = groups.each_ref().map(|group| Operation::Create {
+        group: group.clone(),
+        parent: None,
+    });
+    let Planned::Ready(private) = KeyRing::new()
+        .plan(
             &mut random,
+            Caller {
+                identity: &member_identity,
+                keys: &member_keys,
+                access: Access::Server,
+            },
+            (&member_trust, member_revision),
+            &operations,
+            &People::default(),
         )
-        .expect("seal own records");
+        .expect("plan private groups")
+    else {
+        panic!("expected private group creations");
+    };
+    let created = call(
+        &app,
+        "POST",
+        "/api/auth/sharing/changes",
+        Some(&member),
+        Some(json!(private.request())),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::OK, "{}", created.body);
+    let push: Vec<_> = private_lists
+        .iter()
+        .zip(&groups)
+        .map(|(put, group)| {
+            let key = private.group(group).expect("private group").keys();
+            seed(put, &put.id, group, key, &member_keys)
+        })
+        .collect();
     let own = call(
         &app,
         "POST",
@@ -376,6 +431,12 @@ async fn quick_add_uses_own_list_names_and_requires_a_choice_on_ties() {
     )
     .await;
     assert_eq!(own.status, StatusCode::OK, "{}", own.body);
+    assert_eq!(
+        own.body["accepted"].as_array().expect("accepted").len(),
+        3,
+        "{}",
+        own.body
+    );
     let before = own.body["cursor"].as_i64().expect("cursor");
 
     let folder = folder("quick-add-lists");
@@ -527,7 +588,7 @@ async fn the_bridge_serves_both_vault_access_modes() {
     assert!(
         records
             .iter()
-            .all(|record| record["data"]["sealed"].is_string()),
+            .all(|record| is_sealed_record(&record["data"])),
         "{}",
         pulled.body
     );
@@ -592,7 +653,7 @@ async fn the_bridge_serves_both_vault_access_modes() {
             .as_array()
             .expect("pull")
             .iter()
-            .any(|row| row["data"]["sealed"].is_string())
+            .any(|row| is_sealed_record(&row["data"]))
     );
 
     // A fresh device with only a session opens the same data through the server.
@@ -772,7 +833,7 @@ async fn every_tool_answers_alike_in_both_vault_access_modes() {
     assert!(
         records
             .iter()
-            .all(|record| record["data"].is_null() || record["data"]["sealed"].is_string())
+            .all(|record| record["data"].is_null() || is_sealed_record(&record["data"]))
     );
     assert!(!pulled.body.to_string().contains("plumber"));
     let pulled = call(
@@ -789,7 +850,7 @@ async fn every_tool_answers_alike_in_both_vault_access_modes() {
             .as_array()
             .expect("pull")
             .iter()
-            .all(|row| { row["data"].is_null() || row["data"]["sealed"].is_string() })
+            .all(|row| { row["data"].is_null() || is_sealed_record(&row["data"]) })
     );
     let _ = std::fs::remove_dir_all(folder);
 }
@@ -1286,7 +1347,7 @@ async fn the_http_transport_signs_people_in_with_oauth() {
     assert_eq!(opens.load(Ordering::Relaxed), 2);
     assert!(!pulled.body.to_string().contains("Water the plants"));
     assert_eq!(pulled.body["pull"].as_array().expect("pull").len(), 2);
-    assert!(pulled.body["pull"][0]["data"]["sealed"].is_string());
+    assert!(parse_shared(&pulled.body["pull"][0]["data"]).is_ok());
     let search = tool(4, "search_tasks", json!({ "text": "plants" }));
     let found = call(&mcp, "POST", "/mcp", Some(&access), Some(search.clone())).await;
     assert!(found.body.to_string().contains("Water the plants"));
@@ -1612,7 +1673,7 @@ async fn the_http_transport_serves_encrypted_accounts() {
     assert!(
         records
             .iter()
-            .all(|record| record["data"]["sealed"].is_string()),
+            .all(|record| is_sealed_record(&record["data"])),
         "{}",
         pulled.body
     );

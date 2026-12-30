@@ -19,7 +19,8 @@ use taskies_mcp::client::Server;
 use taskies_tools::rpc::{Call, Outcome};
 
 use crate::helpers::testing::{
-    PASSWORD, PUBLIC_URL, call, lock_out, mfa_app, opaque_app, opaque_proof, opaque_sign_up, reach,
+    PASSWORD, PUBLIC_URL, call, is_sealed_record, lock_out, mfa_app, opaque_app, opaque_proof,
+    opaque_sign_up, reach,
 };
 
 const EMAIL: &str = "alice@example.com";
@@ -468,7 +469,7 @@ async fn opens_and_seals_an_encrypted_account() {
     assert!(
         records
             .iter()
-            .all(|record| record["data"]["sealed"].is_string())
+            .all(|record| is_sealed_record(&record["data"]))
     );
 }
 
