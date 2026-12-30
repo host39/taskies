@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use serde_json::json;
+use taskies_core::domains::sharing::KeyStep;
 use taskies_core::testing::MemoryRecords;
 use taskies_core::testing::e2ee::FixedVault;
 use taskies_core::{Change, NewMember, Role, SharingService, SyncService};
@@ -144,6 +145,7 @@ async fn restoration_cannot_create_rows_in_a_joined_list() {
                 role: Role::Editor,
                 invited_as: "Editor".into(),
             },
+            KeyStep::none(),
         )
         .await
         .expect("invite editor");
@@ -152,7 +154,10 @@ async fn restoration_cannot_create_rows_in_a_joined_list() {
         .await
         .expect("invitations")
         .remove(0);
-    sharing.accept(editor, invitation.id).await.expect("join");
+    sharing
+        .accept(editor, invitation.id, KeyStep::none())
+        .await
+        .expect("join");
 
     let conditional = Change {
         base: Some(0),

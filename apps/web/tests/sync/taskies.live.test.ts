@@ -54,7 +54,7 @@ function newName(): string {
 async function user(
   setupToken = NO_SETUP,
   username = newName(),
-  password = crypto.randomUUID()
+  password: string = crypto.randomUUID()
 ): Promise<string> {
   const signed = await register(SERVER, { username, displayName: username, password, setupToken });
   wipe(signed);
