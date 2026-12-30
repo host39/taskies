@@ -6,9 +6,6 @@ import { finishRecovery, forget, type RecoveryEnrollment, remember } from "@web/
 import { browserStore } from "@web/sync/signin";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 
-/** The shortest new password; the server's own rule, checked on the device. */
-export const MIN_PASSWORD = 12;
-
 type Problem = { message: string; field?: string } | null;
 
 // Shared recovery screen delay. RSAuth still sets the code lifetime and any retry limit.
@@ -22,6 +19,7 @@ type Step =
 
 type PasswordRecoveryProps = {
   url: string;
+  passwordMinLength: number;
   /** Back to the sign-in form, with the account's username once the password changed. */
   onBack: (username?: string) => void;
   /** Starts on this step (tests). */
@@ -42,7 +40,12 @@ export function RecoveredDataNote({ contentNeedsKey }: { contentNeedsKey: boolea
  * Forgot password: the address, the code from the mail, then the new password. The mail's link
  * opens the `/auth/recover` page instead, which sets the password in whichever tab opens it.
  */
-export function PasswordRecovery({ url, onBack, initial }: PasswordRecoveryProps) {
+export function PasswordRecovery({
+  url,
+  passwordMinLength,
+  onBack,
+  initial,
+}: PasswordRecoveryProps) {
   const [state, setState] = useState<Step>(initial ?? { step: "email" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Problem>(null);
@@ -120,12 +123,13 @@ export function PasswordRecovery({ url, onBack, initial }: PasswordRecoveryProps
     const { redeemed } = state;
     return (
       <NewPassword
+        passwordMinLength={passwordMinLength}
         {...status}
         submit="Change password"
         onCancel={() => onBack()}
         onSubmit={(password) =>
           attempt(async () => {
-            const set = await finishRecovery(url, redeemed, password);
+            const set = await finishRecovery(url, redeemed, password, undefined, passwordMinLength);
             setState({
               step: "done",
               username: set.username,
@@ -299,7 +303,13 @@ export function NewPassword({
   submit,
   onSubmit,
   onCancel,
-}: StepStatus & { submit: string; onSubmit: (password: string) => void; onCancel?: () => void }) {
+  passwordMinLength,
+}: StepStatus & {
+  submit: string;
+  onSubmit: (password: string) => void;
+  onCancel?: () => void;
+  passwordMinLength?: number;
+}) {
   const id = useId();
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -319,7 +329,7 @@ export function NewPassword({
           className="text-field"
           autoComplete="new-password"
           required
-          minLength={MIN_PASSWORD}
+          minLength={passwordMinLength}
           value={password}
           aria-invalid={error?.field === "password" ? true : undefined}
           onChange={(event) => setPassword(event.target.value)}
@@ -332,13 +342,15 @@ export function NewPassword({
           className="text-field"
           autoComplete="new-password"
           required
-          minLength={MIN_PASSWORD}
+          minLength={passwordMinLength}
           value={confirm}
           aria-invalid={mismatch ? true : undefined}
           onChange={(event) => setConfirm(event.target.value)}
         />
       </Field>
-      <p className="text-xs text-muted">Use at least {MIN_PASSWORD} characters.</p>
+      {passwordMinLength !== undefined && (
+        <p className="text-xs text-muted">Use at least {passwordMinLength} characters.</p>
+      )}
       <Failure error={mismatch ? { message: "The passwords do not match." } : error} />
       <div className="pref-actions">
         {onCancel && (

@@ -33,7 +33,11 @@ function replies(clients?: Clients) {
 describe("worker side", () => {
   test("answers the start with a request and the finish with a record and the export key", async () => {
     const { sent, moved, server } = replies();
-    await server.handle({ type: "start", work: { kind: "registration" }, password: PASSWORD });
+    await server.handle({
+      type: "start",
+      work: { kind: "registration", minLength: 15 },
+      password: PASSWORD,
+    });
     await server.handle({ type: "finish", response: ANSWER });
     expect(sent.map((reply) => reply.type)).toEqual(["request", "message"]);
     expect(JSON.stringify(sent)).not.toContain(PASSWORD);
@@ -46,7 +50,11 @@ describe("worker side", () => {
 
   test("reports a short password by name", async () => {
     const { sent, server } = replies();
-    await server.handle({ type: "start", work: { kind: "registration" }, password: "short" });
+    await server.handle({
+      type: "start",
+      work: { kind: "registration", minLength: 15 },
+      password: "short",
+    });
     expect(sent[0]).toMatchObject({ type: "failed", name: "WeakPassword" });
   });
 
@@ -66,10 +74,11 @@ describe("worker side", () => {
     ]);
   });
 
-  test("a finished sign-in registers the same password once more for a rekey", async () => {
+  test("a rekey preserves an existing password below the current signup minimum", async () => {
+    const oldPassword = "old-password";
     const { passwords, clients } = standIns();
     const { sent, moved, server } = replies(clients);
-    await server.handle({ type: "start", work: LOGIN, password: PASSWORD });
+    await server.handle({ type: "start", work: LOGIN, password: oldPassword });
     await server.handle({ type: "finish", response: "credential-response" });
     await server.handle({ type: "rekey" });
     await server.handle({ type: "finish", response: ANSWER });
@@ -81,8 +90,8 @@ describe("worker side", () => {
       "message",
       "failed",
     ]);
-    expect(passwords).toEqual([PASSWORD, PASSWORD]);
-    expect(JSON.stringify(sent)).not.toContain(PASSWORD);
+    expect(passwords).toEqual([oldPassword, oldPassword]);
+    expect(JSON.stringify(sent)).not.toContain(oldPassword);
     const record = sent[3];
     if (record?.type !== "message") throw new Error("no record");
     expect(record.exportKey).toHaveLength(64);
@@ -104,7 +113,7 @@ describe("worker side", () => {
     const signUp = replies();
     await signUp.server.handle({
       type: "start",
-      work: { kind: "registration" },
+      work: { kind: "registration", minLength: 15 },
       password: PASSWORD,
     });
     await signUp.server.handle({ type: "finish", response: ANSWER });
@@ -124,7 +133,7 @@ describe("page side", () => {
 
   test("sends the password once and terminates the worker after the finish", async () => {
     global.Worker = FakeWorker;
-    const flow = await opaqueFlow({ kind: "registration" }, PASSWORD);
+    const flow = await opaqueFlow({ kind: "registration", minLength: 15 }, PASSWORD);
     expect(flow.request.length).toBeGreaterThan(0);
     const finished = await flow.finish(ANSWER);
     expect(finished.message).not.toContain(PASSWORD);
@@ -137,7 +146,9 @@ describe("page side", () => {
 
   test("rethrows a failure by name and terminates the worker", async () => {
     global.Worker = FakeWorker;
-    const error = await opaqueFlow({ kind: "registration" }, "short").catch((caught) => caught);
+    const error = await opaqueFlow({ kind: "registration", minLength: 15 }, "short").catch(
+      (caught) => caught
+    );
     expect(isOpaqueError(error, "WeakPassword")).toBe(true);
     expect(FakeWorker.all[0]?.terminated).toBe(true);
   });

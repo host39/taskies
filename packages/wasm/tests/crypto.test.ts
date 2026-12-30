@@ -5,22 +5,21 @@ import {
   createVault,
   deviceKey,
   fileProbeBytes,
-  generateIdentity,
   isCryptoError,
   isEnvelope,
   isOpaqueError,
   isSealedFile,
   isVaultError,
+  ListKeys,
   loadCrypto,
   newKeys,
   olderKeys,
-  onlyMyDevices,
   opaqueLogin,
   opaqueRegistration,
+  opaqueRekey,
   openFile,
   openRecord,
   opensFile,
-  passphraseMin,
   passwordSlot,
   qrCode,
   type RetiredKey,
@@ -29,7 +28,7 @@ import {
   standing,
   unlockPassphrase,
   unlockPassword,
-  type VaultHeader,
+  unlockRecovery,
   wrapPassword,
 } from "#ts/crypto";
 
@@ -47,12 +46,16 @@ const ACCOUNT = "01890a5d-ac96-774b-bcce-b302099a8057";
 const automatic = () => {
   const made = createVault(ACCOUNT, deviceKey().publicKey, 1);
   const { scheme, kid, verifier, seal, slots } = made.vault;
-  return { header: { scheme, kid, verifier, seal, slots, epoch: 1 }, keys: made.keys };
+  return {
+    header: { scheme, kid, verifier, seal, slots, epoch: 1 },
+    keys: made.keys,
+    sharing: { ...made.vault.sharing, revision: 1 },
+  };
 };
 /** The same vault with a passphrase slot too, at epoch 2. */
 const vault = () => {
-  const { header, keys } = automatic();
-  return { header: changeVault(header, keys, { passphrase: PASSPHRASE }, 1).header, keys };
+  const { header, keys, sharing } = automatic();
+  return { header: changeVault(header, keys, { passphrase: PASSPHRASE }, 1).header, keys, sharing };
 };
 
 function thrown(run: () => unknown): unknown {
@@ -78,18 +81,15 @@ describe("standing", () => {
   });
 
   test("a replaced key still opens through the new one", () => {
-    const { header, keys } = vault();
+    const { header, keys, sharing } = vault();
     const { replacement, recovery } = newKeys("another long passphrase");
     expect(recovery.split("-")).toHaveLength(11);
-    const identity = generateIdentity(ACCOUNT);
-    const carried = { identity, trust: {}, revision: 1 };
-    const {
-      rotation,
-      header: next,
-      sharing,
-    } = onlyMyDevices(header, keys, replacement, null, carried, []);
+    const lists = ListKeys.open(keys, ACCOUNT, "server", sharing, 0);
+    const { rotation, header: next } = lists.enableEndToEnd(header, replacement, null);
+    lists.free();
     expect(next.epoch).toBe(3);
-    expect(sharing.identity).not.toBe(identity);
+    expect(unlockRecovery(next, recovery, null)).toMatchObject({ keys: replacement.keys });
+    expect(rotation.sharing.publicKey).not.toEqual(sharing.publicKey);
     const retired: RetiredKey = {
       kid: keys.kid,
       epoch: rotation.epoch,
@@ -98,7 +98,7 @@ describe("standing", () => {
       wrap: rotation.retiredWrap,
     };
     const ready = standing(replacement.keys, null, next, []);
-    expect(ready).toMatchObject({ memory: { access: "only_my_devices" } });
+    expect(ready).toMatchObject({ memory: { access: "end_to_end" } });
     const memory = ready.standing === "ready" ? ready.memory : null;
     expect(standing(undefined, memory, next, [])).toEqual({ standing: "locked" });
     expect(name(() => standing(replacement.keys, memory, header, []))).toBe("Rollback");
@@ -107,9 +107,9 @@ describe("standing", () => {
   });
 
   test("refuses short passphrases", () => {
-    const weak = thrown(() => newKeys("short"));
+    const weak = thrown(() => newKeys("a".repeat(11)));
     expect(isVaultError(weak, "WeakPassphrase")).toBe(true);
-    expect(passphraseMin()).toBe(12);
+    expect(newKeys("a".repeat(12)).replacement.slots[0]?.kind).toBe("passphrase");
   });
 });
 
@@ -159,7 +159,7 @@ describe("opaque", () => {
     expect(login.request).toMatch(/^[A-Za-z0-9_-]+$/);
     expect(login.request).not.toContain(btoa(PASSPHRASE).replace(/=+$/, ""));
     login.free();
-    const registration = opaqueRegistration(PASSPHRASE);
+    const registration = opaqueRegistration(PASSPHRASE, 15);
     const point = Buffer.from(POINT, "base64url");
     const finished = registration.finish(Buffer.concat([point, point]).toString("base64url"));
     // The record: the client's public key, a masking key, and the envelope (192 bytes).
@@ -173,7 +173,7 @@ describe("opaque", () => {
   test("refuses short passwords and malformed answers", () => {
     expect(
       isOpaqueError(
-        thrown(() => opaqueRegistration("short")),
+        thrown(() => opaqueRegistration(PASSPHRASE, PASSPHRASE.length + 1)),
         "WeakPassword"
       )
     ).toBe(true);
@@ -184,6 +184,13 @@ describe("opaque", () => {
         "Malformed"
       )
     ).toBe(true);
+  });
+
+  test("a setup rekey accepts an existing password below the current signup minimum", () => {
+    const rekey = opaqueRekey("existing");
+    const point = Buffer.from(POINT, "base64url");
+    const finished = rekey.finish(Buffer.concat([point, point]).toString("base64url"));
+    expect(Buffer.from(finished.message, "base64url")).toHaveLength(192);
   });
 
   test("a response that is not the account's record does not open", () => {

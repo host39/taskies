@@ -20,7 +20,7 @@ export type SharedEnvelope = { list: string; group: string; shared: Envelope; ow
 export type CryptoSource = Parameters<typeof init>[0];
 
 /** The `name` of a thrown error. */
-export type CryptoErrorName = "Damaged" | "OtherKey" | "Forged" | "Invalid";
+export type CryptoErrorName = "Damaged" | "OtherKey" | "Restored" | "Forged" | "Invalid";
 
 let loading: Promise<unknown> | undefined;
 
@@ -99,14 +99,8 @@ export function openPart(
   return wasm.openPart(keys, part, kind, id, envelope);
 }
 
-// Sharing between encrypted accounts (rsauth ADR-024, `docs/e2ee.md`, "Shared Lists"). An
-// identity (the account's sharing key), `Trust` and `Group` are secrets: keep them in memory.
-
 /** An account's public key, as the server hands it out. */
-export type PublicKey = { scheme: string; encryption: string; signing: string };
-
-/** What the account knows about others: accepted keys, and the last header of each group. */
-export type Trust = { groups?: Record<string, { epoch: number }> } & Record<string, unknown>;
+export type PublicKey = { scheme: string; encryption: string; signing: string; vouch?: string };
 
 /** `GET /auth/sharing`: the sealed sharing key and trust. */
 export type SharingState = {
@@ -119,144 +113,83 @@ export type SharingState = {
 
 export type SharingUpdate = SharingState & { proof: string };
 
-export type GroupMember = {
-  account: string;
-  fingerprint: string;
-  signing: string;
-  manager: boolean;
-};
-
-/** An open group: its keys, and who is in it as its managers signed it. */
-export type Group = {
-  header: { group: string; epoch: number; kid: string; members: GroupMember[] };
-  past: { kid: string; nextKid: string; wrap: string }[];
-  /** Who is in it now; a member of the header who left is not. */
-  members: string[];
-} & Record<string, unknown>;
-
-/** `GET /auth/sharing/groups/{id}`. */
-export type GroupState = Record<string, unknown>;
-
-/** The body that creates or changes a group. */
-export type GroupChange = Record<string, unknown>;
-
-/** Somebody who should be in a group, with the key this account accepted. */
-export type Seat = { account: string; key: PublicKey; manager: boolean };
-
 /** What is known about a person's key. */
 export type Familiarity = "new" | "accepted" | "verified" | "changed";
 
-export type ChangedGroup = { group: Group; change: GroupChange; trust: Trust };
+export type ListOperation =
+  | { kind: "create"; group: string }
+  | { kind: "share"; group: string; people: string[]; inside: [] }
+  | { kind: "add" | "remove"; group: string; people: string[] }
+  | { kind: "stop" | "renew" | "delete"; group: string };
 
-/** A new sharing key for the account with the server's id `account`. */
-export function generateIdentity(account: string): string {
-  return wasm.generateIdentity(account);
-}
+export type ListGroup = {
+  id: string;
+  private: boolean;
+  manages: boolean;
+  accepted: boolean;
+  people: { account: string; manager: boolean; accepted: boolean }[];
+};
 
-export function publicKey(identity: string): PublicKey {
-  return wasm.publicKey(identity);
-}
+export type ListProblem = { group: string; name: string; account?: string };
 
-/** The six groups of five digits two people compare. */
-export function keyCode(account: string, key: PublicKey): string {
-  return wasm.keyCode(account, key);
-}
+type Rotated = { rotation: VaultRotation; header: VaultHeader };
 
-/** The body that saves a sharing key and trust over `revision` (0 for the first time). */
-export function saveSharing(
-  identity: string,
-  keys: VaultKeys,
-  trust: Trust,
-  revision: number
-): SharingUpdate {
-  return wasm.saveSharing(identity, keys, trust, revision);
-}
+export type ListKeys = {
+  begin(): string;
+  add(page: unknown): string | undefined;
+  behind(): boolean;
+  load(sharing: SharingState): void;
+  apply(): { id: string; from: number }[];
+  retry(answers: [id: string, state: unknown | null][]): ListProblem[];
+  revision(): number;
+  unsaved(): SharingUpdate | undefined;
+  saved(revision: number): void;
+
+  plan(operations: ListOperation[]): { people: string[] } | { request: unknown } | undefined;
+  know(asked: string[], found: { account: string; publicKey: PublicKey }[]): void;
+  forgetPeople(): void;
+  leaveOut(account: string): void;
+  done(answer: unknown): void;
+  chores(): ListOperation[];
+
+  group(id: string): ListGroup | undefined;
+  writing(id: string): VaultKeys | undefined;
+  key(id: string, kid: string): VaultKeys;
+  admit(id: string, kid: string): VaultKeys;
+  beforeRecords(): void;
+  afterRecords(completed: string[]): void;
+
+  code(): string;
+  codeOf(account: string, key: PublicKey): string;
+  familiarity(account: string, key: PublicKey): Familiarity;
+  accept(account: string, key: PublicKey, verified: boolean): void;
+  changed(): string[];
+
+  rotate(
+    header: VaultHeader,
+    replacement: Replacement,
+    seen: number | null,
+    server?: string
+  ): Rotated;
+  enableEndToEnd(header: VaultHeader, replacement: Replacement, seen: number | null): Rotated;
+  seal(): string;
+  free(): void;
+};
+
+export const ListKeys: {
+  open(
+    keys: VaultKeys,
+    account: string,
+    access: Access,
+    sharing: SharingState,
+    seen: number,
+    stored?: string,
+    retired?: RetiredKey[]
+  ): ListKeys;
+} = wasm.ListKeys;
 
 /** Who can open an account: the server too, or only the person's devices. */
-export type Access = "server" | "only_my_devices";
-
-/**
- * Opens the saved sharing key; `Rollback` below the revision `seen`, which counts only while only
- * the person's devices can open the account.
- */
-export function openSharing(
-  state: SharingState,
-  keys: VaultKeys,
-  account: string,
-  seen: number,
-  access: Access
-): { identity: string; trust: Trust } {
-  return wasm.openSharing(state, keys, account, seen, access);
-}
-
-/** A new sharing key in place of `identity`, which `trust` keeps for its groups. */
-export function replaceIdentity(
-  trust: Trust,
-  identity: string
-): { identity: string; trust: Trust } {
-  return wasm.replaceIdentity(trust, identity);
-}
-
-export function familiarity(trust: Trust, account: string, key: PublicKey): Familiarity {
-  return wasm.familiarity(trust, account, key) as Familiarity;
-}
-
-/** `trust` with `key` accepted as `account`'s; `verified` when the person compared the code. */
-export function acceptKey(trust: Trust, account: string, key: PublicKey, verified: boolean): Trust {
-  return wasm.acceptKey(trust, account, key, verified);
-}
-
-/** A new group with this account alone in it, proven with the account's `keys`. */
-export function createGroup(
-  identity: string,
-  keys: VaultKeys,
-  trust: Trust,
-  access: Access
-): ChangedGroup {
-  return wasm.createGroup(identity, keys, trust, access);
-}
-
-/** Checks and opens a group; `Untrusted` and `KeyChanged` name the manager's `account`. */
-export function openGroup(
-  identity: string,
-  trust: Trust,
-  id: string,
-  state: GroupState,
-  access: Access
-): { group: Group; trust: Trust } {
-  return wasm.openGroup(identity, trust, id, state, access);
-}
-
-/** The proof of the account's key that deletes a group. Keep it out of logs. */
-export function vaultProof(keys: VaultKeys): string {
-  return wasm.vaultProof(keys);
-}
-
-/**
- * The group with exactly `seats` in it, proven with the account's `keys`; `renew` replaces its key
- * even when nobody left.
- */
-export function changeGroup(
-  group: Group,
-  identity: string,
-  keys: VaultKeys,
-  trust: Trust,
-  seats: Seat[],
-  access: Access,
-  renew = false
-): ChangedGroup {
-  return wasm.changeGroup(group, identity, keys, trust, seats, renew, access);
-}
-
-/** Whether the group still lists an earlier key of this account: renew it before writing. */
-export function needsRenewal(group: Group, identity: string): boolean {
-  return wasm.needsRenewal(group, identity);
-}
-
-/** The group's key, or the earlier one with the id `kid`. */
-export function groupKeys(group: Group, kid?: string): VaultKeys {
-  return wasm.groupKeys(group, kid);
-}
+export type Access = "server" | "end_to_end";
 
 // Attachment files: 64 KiB chunks, each encrypted on its own. A `Blob` is read and built one
 // chunk at a time, so the browser can keep it on disk and only a chunk is in memory.
@@ -326,11 +259,6 @@ export function opensFile(keys: VaultKeys, id: string, head: Uint8Array, size: n
   } catch {
     return false;
   }
-}
-
-/** The shortest passphrase, in characters. */
-export function passphraseMin(): number {
-  return wasm.passphraseMin();
 }
 
 // The account's key vault (rsauth ADR-007, `docs/e2ee.md`): the routes' JSON shapes, as rsauth's
@@ -418,7 +346,8 @@ export type VaultRotation = {
   slots: VaultSlot[];
   retiredSeal: string;
   retiredWrap: string;
-  sharing?: SharingUpdate;
+  own: { id: string; kid: string; sealed: string; parent?: string }[];
+  sharing: SharingUpdate;
   /** The new data key sealed to the server, while the server can open the account. */
   serverKey?: string;
 };
@@ -478,7 +407,7 @@ export type VaultErrorName =
   | "Rollback"
   | "Unproven"
   | "StartedOver"
-  | "OnlyMyDevices"
+  | "EndToEnd"
   | "UnknownScheme"
   | "UnknownVaultScheme"
   | "UnknownAlgorithm"
@@ -634,49 +563,11 @@ export function standing(
 export type Replacement = { keys: VaultKeys; slots: VaultSlot[] };
 
 /**
- * A new key for `rotateVault`, opened by the passphrase and by the recovery key, which is shown
+ * A new key for vault rotation, opened by the passphrase and by the recovery key, which is shown
  * once (about a second of work). Changes nothing by itself.
  */
 export function newKeys(passphrase: string): { replacement: Replacement; recovery: string } {
   return wasm.newKeys(normal(passphrase));
-}
-
-/** The account's sharing state, which a new data key carries over. */
-export type CarriedSharing = { identity: string; trust: Trust; revision: number };
-
-/**
- * The request that replaces the vault's key, and the header the server will store. Who can open
- * the account stays: give the server's public key exactly while the server can.
- */
-export function rotateVault(
-  header: VaultHeader,
-  keys: VaultKeys,
-  replacement: Replacement,
-  seen: number | null,
-  sharing: CarriedSharing,
-  server?: string
-): { rotation: VaultRotation; header: VaultHeader } {
-  return wasm.rotateVault(header, keys, replacement, seen ?? undefined, sharing, server);
-}
-
-/**
- * The switch to "Only my devices can open it": a rotation that also replaces the sharing key and
- * removes the server's copy. `groups` are those this account manages, all opened before. Use the
- * returned sharing key and trust once the server took the rotation, then renew each group.
- */
-export function onlyMyDevices(
-  header: VaultHeader,
-  keys: VaultKeys,
-  replacement: Replacement,
-  seen: number | null,
-  sharing: CarriedSharing,
-  groups: string[]
-): {
-  rotation: VaultRotation;
-  header: VaultHeader;
-  sharing: { identity: string; trust: Trust };
-} {
-  return wasm.onlyMyDevices(header, keys, replacement, seen ?? undefined, sharing, groups);
 }
 
 // Security keys and passkeys as vault slots, through the WebAuthn PRF extension (rsauth ADR-012,
@@ -910,11 +801,16 @@ export function opaqueLogin(password: string, server: string): OpaqueClient<Opaq
 
 /**
  * A sign-up or new password: `request` is the `registrationRequest`, and
- * `finish(registrationResponse)` gives the `registrationRecord` and the new password's export key. Throws `WeakPassword` unless the password has 12 to 256 bytes (the server
- * cannot check it).
+ * `finish(registrationResponse)` gives the `registrationRecord` and the new password's export key.
  */
-export function opaqueRegistration(password: string): OpaqueClient {
-  const state = new wasm.OpaqueRegistration(password);
+export function opaqueRegistration(password: string, minLength: number): OpaqueClient {
+  const state = new wasm.OpaqueRegistration(password, minLength);
+  return client(state, (response) => state.finish(password, response));
+}
+
+/** Re-register the existing password even if the server has since raised its minimum. */
+export function opaqueRekey(password: string): OpaqueClient {
+  const state = wasm.OpaqueRegistration.again(password);
   return client(state, (response) => state.finish(password, response));
 }
 

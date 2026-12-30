@@ -11,4 +11,4 @@ account: string,
 /**
  * `editor` or `viewer`.
  */
-role: string, };
+role: string, id: string, keys?: unknown, };

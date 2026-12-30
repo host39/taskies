@@ -110,7 +110,7 @@ async function keepKey(space: Workspace, id: string) {
 }
 
 /** What a device remembers of an account that only its devices can open. */
-const PERSONAL = { kid: "k1", epoch: 2, verifier: "v", access: "only_my_devices" as const };
+const PERSONAL = { kid: "k1", epoch: 2, verifier: "v", access: "end_to_end" as const };
 
 describe("accounts", () => {
   test("settings list accounts by name and status; each opens its own page", () => {
@@ -411,7 +411,7 @@ describe("accounts", () => {
     seed.stop();
 
     const space = await Workspace.open(store);
-    let access: "server" | "only_my_devices" = "server";
+    let access: "server" | "end_to_end" = "server";
     const engine = await Sync.open(space, store, {
       taskies: {
         run: async ({ account }) => ({
@@ -437,7 +437,7 @@ describe("accounts", () => {
       expect(html).toContain("Remove Project Pairing");
       expect(html).not.toContain("secret-not-for-project-settings");
 
-      access = "only_my_devices";
+      access = "end_to_end";
       await engine.run(id, true);
       const unavailable = render("/settings/apps", true, engine, space);
       expect(unavailable).toContain("Milestones needs your Taskies server");
@@ -453,7 +453,7 @@ describe("accounts", () => {
   test("each Taskies account says who can open it", () => {
     const html = detail();
     expect(html).toContain("Who Can Open My Data");
-    expect(html).toContain("Only My Devices Can Open It");
+    expect(html).toContain("Enable End-to-End Encryption");
     expect(html).toContain("the server can open your data");
     expect(html).toMatch(/role="switch"[^>]*aria-checked="false"/);
     expect(html).not.toContain("Change Passphrase");

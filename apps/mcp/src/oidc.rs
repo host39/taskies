@@ -133,7 +133,7 @@ pub async fn start(
         .append_pair("redirect_uri", &trip.redirect)
         .append_pair("scope", "openid profile email")
         .append_pair("state", &trip.state)
-        .append_pair("nonce", &bind_to_server(server.origin(), &trip.nonce))
+        .append_pair("nonce", &bind_to_server(server.origin(), &trip.nonce)?)
         .append_pair(
             "code_challenge",
             &encode(&Sha256::digest(trip.verifier.as_bytes())),

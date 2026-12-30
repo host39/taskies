@@ -2,7 +2,12 @@
 // and clients for it. The tests have no OPAQUE server, so a stand-in sign-in always proves the
 // password; registrations run rsauth's real client.
 
-import { type OpaqueClient, type OpaqueSignedIn, opaqueRegistration } from "@taskies/wasm/crypto";
+import {
+  type OpaqueClient,
+  type OpaqueSignedIn,
+  opaqueRegistration,
+  opaqueRekey,
+} from "@taskies/wasm/crypto";
 import { type Clients, type Command, type Reply, serve } from "@web/sync/opaque/protocol";
 
 /**
@@ -24,9 +29,13 @@ export function standIns() {
         free: () => undefined,
       };
     },
-    registration(password) {
+    registration(password, minLength) {
       passwords.push(password);
-      return opaqueRegistration(password);
+      return opaqueRegistration(password, minLength);
+    },
+    rekey(password) {
+      passwords.push(password);
+      return opaqueRekey(password);
     },
   };
   return { passwords, clients };

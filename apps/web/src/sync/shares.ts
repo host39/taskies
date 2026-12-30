@@ -4,12 +4,15 @@
 import {
   apiRoutes,
   errorResponseSchema,
+  foundPersonSchema,
   type InviteMemberRequest,
+  invitedMemberSchema,
   type ListRole,
   listInvitationSchema,
   listMemberSchema,
   listResponseSchema,
   type MemberRoleRequest,
+  removedMemberSchema,
 } from "@taskies/contracts";
 import type { Account, Project } from "@taskies/wasm";
 import type { Change, Kind, Rows, Snapshot } from "@web/store/types";
@@ -17,6 +20,7 @@ import { baseUrl } from "@web/sync/auth";
 import { accountRequest } from "@web/sync/request";
 import { readState } from "@web/sync/taskies";
 import type { Fetch } from "@web/sync/types";
+import { parsed, VaultFailure } from "@web/sync/vault";
 import type { z } from "zod";
 
 export type { ListRole };
@@ -109,6 +113,7 @@ export function without(change: Change, refused: Refusal[]): Change {
   return result;
 }
 
+export type FoundPerson = z.infer<typeof foundPersonSchema>;
 export type ListMember = z.infer<typeof listMemberSchema>;
 export type ListInvitation = z.infer<typeof listInvitationSchema>;
 
@@ -124,9 +129,13 @@ export class Sharing {
     return (await this.get(this.people(list), listResponseSchema(listMemberSchema))).items;
   }
 
-  async invite(list: string, body: InviteMemberRequest): Promise<ListMember> {
-    const response = await this.request("POST", this.people(list), body);
-    return listMemberSchema.parse(await response.json());
+  async find(list: string, account: string): Promise<FoundPerson> {
+    const path = `${apiRoutes.lists}/${encodeURIComponent(list)}/people`;
+    return parsed(await this.request("POST", path, { account }), foundPersonSchema);
+  }
+
+  async invite(list: string, body: InviteMemberRequest) {
+    return parsed(await this.request("POST", this.people(list), body), invitedMemberSchema);
   }
 
   setRole(list: string, member: string, body: MemberRoleRequest): Promise<void> {
@@ -134,8 +143,9 @@ export class Sharing {
   }
 
   /** Removes someone from a list, or takes the account itself out of it. */
-  remove(list: string, member: string): Promise<void> {
-    return this.send("DELETE", `${this.people(list)}/${member}`);
+  async remove(list: string, member: string, keys?: unknown) {
+    const path = `${this.people(list)}/${encodeURIComponent(member)}/remove`;
+    return parsed(await this.request("POST", path, { keys }), removedMemberSchema);
   }
 
   async invitations(): Promise<ListInvitation[]> {
@@ -179,7 +189,8 @@ export class Sharing {
     }
     if (response.ok) return response;
     const json: unknown = await response.json().catch(() => undefined);
-    const error = errorResponseSchema.safeParse(json).data?.error;
-    throw new Error(error ?? `The server answered ${response.status}.`);
+    const bodyError = errorResponseSchema.safeParse(json).data;
+    const detail = bodyError?.error ?? `The server answered ${response.status}.`;
+    throw new VaultFailure(detail, "error", bodyError?.code);
   }
 }

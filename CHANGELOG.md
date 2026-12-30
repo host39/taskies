@@ -49,6 +49,8 @@ All notable changes to Taskies are recorded here. Until `1.0.0`, versions change
 
 ### Changed
 
+- Update all clients and the server to the current RSAuth revision. Start with a fresh database and use `AUTH_OPAQUE_KEY` and `AUTH_OPAQUE_KEY_PREVIOUS` for the password setup. The default account mode stays server-managed.
+
 - **Every Taskies account stores encrypted records and files** ([#346](https://github.com/host39/taskies/issues/346)). Signed-in devices open their account through the server by default. **Only My Devices** restricts who can open the account. Server-side Milestones edits are tracked in [#347](https://github.com/host39/taskies/issues/347).
 
 - See [BRANDING.md](BRANDING.md) for logo and icon permissions, including reuse in forks.

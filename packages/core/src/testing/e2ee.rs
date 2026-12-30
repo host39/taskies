@@ -38,12 +38,4 @@ impl crate::domains::sync::Vaults for FixedVault {
     ) -> crate::shared::errors::DomainResult<Option<VaultStatus>> {
         Ok(self.0.lock().expect("vault lock").as_deref().map(status))
     }
-
-    async fn group(
-        &self,
-        _user: uuid::Uuid,
-        _group: &str,
-    ) -> crate::shared::errors::DomainResult<Option<VaultStatus>> {
-        Ok(None)
-    }
 }

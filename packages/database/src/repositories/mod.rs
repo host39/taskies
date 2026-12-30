@@ -4,6 +4,7 @@
 //! `DomainError::internal("database.<area>.<operation>.failed", error)`.
 
 pub mod backups;
+pub mod groups;
 pub mod records;
 pub mod shares;
 

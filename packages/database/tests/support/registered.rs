@@ -28,7 +28,7 @@ pub(super) async fn register(pool: &PgPool, username: &str) -> (RsAuth, SignedIn
     // Password sign-in is OPAQUE only: rsauth's Rust client plays the browser.
     let password = "correct horse battery";
     let opaque = auth.opaque().expect("password sign-in");
-    let (registration, request) = Registration::start(password).expect("starts");
+    let (registration, request) = Registration::start(password, 15).expect("starts");
     let step = opaque
         .register_start(username, &request)
         .await

@@ -42,12 +42,6 @@ function AccountInvitations({ account }: { account: Account }) {
   const answer = (invitation: ListInvitation, join: boolean) =>
     run(async () => {
       if (!client) return;
-      const { project } = invitation;
-      if (join && project !== undefined) {
-        // The server gives the list only to an account that said yes to its key.
-        const groups = await sync?.groups(account.id);
-        if (groups && isShared(project)) await groups.join(project.group);
-      }
       await (join ? client.accept(invitation.id) : client.decline(invitation.id));
       setOpen((items) => items.filter((item) => item.id !== invitation.id));
       if (join) await sync?.runAccount(account.id);
@@ -147,7 +141,7 @@ function Sealed({
       setBusy(true);
       setProblem(undefined);
       try {
-        const groups = await sync.groups(account.id);
+        const groups = await sync.groups(account.id, !accepted);
         if (accepted) await groups.accept(accepted.person, accepted.verified);
         const { project } = invitation;
         if (isShared(project) && !(await groups.has(project.group))) {

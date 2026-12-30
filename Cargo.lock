@@ -2926,7 +2926,7 @@ dependencies = [
 [[package]]
 name = "rsauth"
 version = "0.1.0"
-source = "git+https://github.com/atb00ker/rsauth?rev=6daca84302289d99ff4d70e59d1fe221f9ebffaa#6daca84302289d99ff4d70e59d1fe221f9ebffaa"
+source = "git+https://github.com/atb00ker/rsauth?rev=8a9bf23d790d3cffe1d76754bcb9e326219d3cbc#8a9bf23d790d3cffe1d76754bcb9e326219d3cbc"
 dependencies = [
  "async-trait",
  "rsauth-axum",
@@ -2949,7 +2949,7 @@ dependencies = [
 [[package]]
 name = "rsauth-axum"
 version = "0.1.0"
-source = "git+https://github.com/atb00ker/rsauth?rev=6daca84302289d99ff4d70e59d1fe221f9ebffaa#6daca84302289d99ff4d70e59d1fe221f9ebffaa"
+source = "git+https://github.com/atb00ker/rsauth?rev=8a9bf23d790d3cffe1d76754bcb9e326219d3cbc#8a9bf23d790d3cffe1d76754bcb9e326219d3cbc"
 dependencies = [
  "axum",
  "rsauth-contracts",
@@ -2967,7 +2967,7 @@ dependencies = [
 [[package]]
 name = "rsauth-contracts"
 version = "0.1.0"
-source = "git+https://github.com/atb00ker/rsauth?rev=6daca84302289d99ff4d70e59d1fe221f9ebffaa#6daca84302289d99ff4d70e59d1fe221f9ebffaa"
+source = "git+https://github.com/atb00ker/rsauth?rev=8a9bf23d790d3cffe1d76754bcb9e326219d3cbc#8a9bf23d790d3cffe1d76754bcb9e326219d3cbc"
 dependencies = [
  "jiff 0.2.46",
  "rsauth-core",
@@ -2980,7 +2980,7 @@ dependencies = [
 [[package]]
 name = "rsauth-core"
 version = "0.1.0"
-source = "git+https://github.com/atb00ker/rsauth?rev=6daca84302289d99ff4d70e59d1fe221f9ebffaa#6daca84302289d99ff4d70e59d1fe221f9ebffaa"
+source = "git+https://github.com/atb00ker/rsauth?rev=8a9bf23d790d3cffe1d76754bcb9e326219d3cbc#8a9bf23d790d3cffe1d76754bcb9e326219d3cbc"
 dependencies = [
  "async-trait",
  "jiff 0.2.46",
@@ -2995,7 +2995,7 @@ dependencies = [
 [[package]]
 name = "rsauth-crypto"
 version = "0.1.0"
-source = "git+https://github.com/atb00ker/rsauth?rev=6daca84302289d99ff4d70e59d1fe221f9ebffaa#6daca84302289d99ff4d70e59d1fe221f9ebffaa"
+source = "git+https://github.com/atb00ker/rsauth?rev=8a9bf23d790d3cffe1d76754bcb9e326219d3cbc#8a9bf23d790d3cffe1d76754bcb9e326219d3cbc"
 dependencies = [
  "base64 0.23.1",
  "chacha20poly1305",
@@ -3005,20 +3005,24 @@ dependencies = [
  "rsauth-vault",
  "sha1",
  "sha2 0.11.3",
+ "url",
 ]
 
 [[package]]
 name = "rsauth-https"
 version = "0.1.0"
-source = "git+https://github.com/atb00ker/rsauth?rev=6daca84302289d99ff4d70e59d1fe221f9ebffaa#6daca84302289d99ff4d70e59d1fe221f9ebffaa"
+source = "git+https://github.com/atb00ker/rsauth?rev=8a9bf23d790d3cffe1d76754bcb9e326219d3cbc#8a9bf23d790d3cffe1d76754bcb9e326219d3cbc"
 dependencies = [
  "async-trait",
+ "base64 0.23.1",
  "http-body-util",
  "hyper",
  "hyper-rustls",
  "hyper-util",
  "rustls",
  "rustls-native-certs",
+ "serde",
+ "serde_json",
  "tokio",
  "tracing",
  "webpki-roots",
@@ -3027,12 +3031,12 @@ dependencies = [
 [[package]]
 name = "rsauth-oidc"
 version = "0.1.0"
-source = "git+https://github.com/atb00ker/rsauth?rev=6daca84302289d99ff4d70e59d1fe221f9ebffaa#6daca84302289d99ff4d70e59d1fe221f9ebffaa"
+source = "git+https://github.com/atb00ker/rsauth?rev=8a9bf23d790d3cffe1d76754bcb9e326219d3cbc#8a9bf23d790d3cffe1d76754bcb9e326219d3cbc"
 dependencies = [
  "async-trait",
+ "aws-lc-rs",
  "base64 0.23.1",
  "jiff 0.2.46",
- "ring",
  "rsauth-core",
  "rsauth-https",
  "serde",
@@ -3043,7 +3047,7 @@ dependencies = [
 [[package]]
 name = "rsauth-opaque"
 version = "0.1.0"
-source = "git+https://github.com/atb00ker/rsauth?rev=6daca84302289d99ff4d70e59d1fe221f9ebffaa#6daca84302289d99ff4d70e59d1fe221f9ebffaa"
+source = "git+https://github.com/atb00ker/rsauth?rev=8a9bf23d790d3cffe1d76754bcb9e326219d3cbc#8a9bf23d790d3cffe1d76754bcb9e326219d3cbc"
 dependencies = [
  "argon2",
  "opaque-ke",
@@ -3057,7 +3061,7 @@ dependencies = [
 [[package]]
 name = "rsauth-postgres"
 version = "0.1.0"
-source = "git+https://github.com/atb00ker/rsauth?rev=6daca84302289d99ff4d70e59d1fe221f9ebffaa#6daca84302289d99ff4d70e59d1fe221f9ebffaa"
+source = "git+https://github.com/atb00ker/rsauth?rev=8a9bf23d790d3cffe1d76754bcb9e326219d3cbc#8a9bf23d790d3cffe1d76754bcb9e326219d3cbc"
 dependencies = [
  "async-trait",
  "jiff 0.2.46",
@@ -3072,19 +3076,20 @@ dependencies = [
 [[package]]
 name = "rsauth-smtp"
 version = "0.1.0"
-source = "git+https://github.com/atb00ker/rsauth?rev=6daca84302289d99ff4d70e59d1fe221f9ebffaa#6daca84302289d99ff4d70e59d1fe221f9ebffaa"
+source = "git+https://github.com/atb00ker/rsauth?rev=8a9bf23d790d3cffe1d76754bcb9e326219d3cbc#8a9bf23d790d3cffe1d76754bcb9e326219d3cbc"
 dependencies = [
  "async-trait",
  "lettre",
  "rsauth-core",
  "rustls",
+ "tokio",
  "tracing",
 ]
 
 [[package]]
 name = "rsauth-vault"
 version = "0.1.0"
-source = "git+https://github.com/atb00ker/rsauth?rev=6daca84302289d99ff4d70e59d1fe221f9ebffaa#6daca84302289d99ff4d70e59d1fe221f9ebffaa"
+source = "git+https://github.com/atb00ker/rsauth?rev=8a9bf23d790d3cffe1d76754bcb9e326219d3cbc#8a9bf23d790d3cffe1d76754bcb9e326219d3cbc"
 dependencies = [
  "argon2",
  "chacha20poly1305",
@@ -3106,9 +3111,9 @@ dependencies = [
 [[package]]
 name = "rsauth-webauthn"
 version = "0.1.0"
-source = "git+https://github.com/atb00ker/rsauth?rev=6daca84302289d99ff4d70e59d1fe221f9ebffaa#6daca84302289d99ff4d70e59d1fe221f9ebffaa"
+source = "git+https://github.com/atb00ker/rsauth?rev=8a9bf23d790d3cffe1d76754bcb9e326219d3cbc#8a9bf23d790d3cffe1d76754bcb9e326219d3cbc"
 dependencies = [
- "ring",
+ "aws-lc-rs",
  "rsauth-core",
  "serde",
  "serde_json",
@@ -3927,6 +3932,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "sqlx",
  "taskies-backup",
  "taskies-client",
  "taskies-contracts",
@@ -4014,9 +4020,9 @@ dependencies = [
  "getrandom 0.4.3",
  "http",
  "rsauth",
+ "rsauth-vault",
  "serde",
  "serde_json",
- "sha2 0.11.3",
  "taskies-crypto",
  "taskies-domain",
  "taskies-tools",
@@ -4034,6 +4040,7 @@ dependencies = [
  "serde_json",
  "ts-rs",
  "utoipa",
+ "uuid",
 ]
 
 [[package]]

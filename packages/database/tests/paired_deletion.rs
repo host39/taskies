@@ -2,7 +2,9 @@ mod support;
 
 use std::sync::Arc;
 
-use rsauth::vault::{Current, Identity, Keys, OsRandom, RecoveryKey, State, Trust, new_id};
+use rsauth::vault::{
+    Current, Identity, KeyRing, Keys, OsRandom, RecoveryKey, State, Trust, new_id,
+};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use taskies_core::domains::sync::repositories::{VaultJob, Vaults};
@@ -454,10 +456,6 @@ impl Vaults for ManagedKey {
     async fn status(&self, _user: Uuid) -> DomainResult<Option<VaultStatus>> {
         Ok(Some(status(&self.0.kid().to_string())))
     }
-
-    async fn group(&self, _user: Uuid, _group: &str) -> DomainResult<Option<VaultStatus>> {
-        Ok(None)
-    }
 }
 
 #[sqlx::test(migrations = false)]
@@ -520,6 +518,7 @@ async fn managed_rotation_retains_verified_occurrence_and_deletion_history(
             trust: &Trust::new(),
             revision: 0,
         },
+        &KeyRing::new(),
         None,
     )?;
     sqlx::query(

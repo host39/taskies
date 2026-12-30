@@ -26,11 +26,11 @@ cargo build --locked -q -p taskies-api --example opaque-session
 client="${CARGO_TARGET_DIR:-target}/debug/examples/opaque-session"
 stage="Start the isolated database and wait for it to accept connections"
 network=$(docker network create "taskies-smoke-$(openssl rand -hex 8)")
-export POSTGRES_PASSWORD DB_PASSWORD AUTH_ENCRYPTION_KEY AUTH_OPAQUE_SETUP AUTH_SETUP_TOKEN
+export POSTGRES_PASSWORD DB_PASSWORD AUTH_ENCRYPTION_KEY AUTH_OPAQUE_KEY AUTH_SETUP_TOKEN
 POSTGRES_PASSWORD=$(openssl rand -hex 32)
 DB_PASSWORD=$POSTGRES_PASSWORD
 AUTH_ENCRYPTION_KEY=$(openssl rand -base64 32 | tr '+/' '-_')
-AUTH_OPAQUE_SETUP=$("$client" --generate-setup)
+AUTH_OPAQUE_KEY=$("$client" --generate-setup)
 AUTH_SETUP_TOKEN=$(openssl rand -hex 32)
 public=https://tasks.example.com
 database=$(docker run -d --network "$network" --network-alias database \
@@ -46,7 +46,7 @@ server=$(docker run -d --pull=never --network "$network" --read-only -p 127.0.0.
   -e ENVIRONMENT=production -e DB_HOST=database -e DB_PORT=5432 -e DB_SSL=false \
   -e DB_NAME=taskies -e DB_USER=postgres -e DB_PASSWORD \
   -e AUTH_METHODS=password -e AUTH_REGISTRATION=off -e AUTH_PUBLIC_URL="$public" \
-  -e AUTH_ENCRYPTION_KEY -e AUTH_OPAQUE_SETUP -e AUTH_SETUP_TOKEN "$image")
+  -e AUTH_ENCRYPTION_KEY -e AUTH_OPAQUE_KEY -e AUTH_SETUP_TOKEN "$image")
 base="http://$(docker port "$server" 3000/tcp)"
 wait_health() {
   for _ in $(seq 1 60); do

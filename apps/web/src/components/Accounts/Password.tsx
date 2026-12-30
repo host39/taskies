@@ -15,6 +15,7 @@ import {
   mailConfirmation,
   type PasswordSet,
   removeEmail,
+  type Setup,
   setupStatus,
   stepped,
 } from "@web/sync/auth";
@@ -41,7 +42,7 @@ const CHANGED: Record<PasswordRewrap, string> = {
 export function Password({ account, onChanged }: { account: Account; onChanged: () => void }) {
   const sync = useSync();
   const token = sync?.secret(account.id);
-  const [methods, setMethods] = useState<string[]>([]);
+  const [setup, setSetup] = useState<Setup>();
   const [open, setOpen] = useState(false);
   const [done, setDone] = useState<string | null>(null);
   const [mail, setMail] = useState<string | null>();
@@ -54,7 +55,7 @@ export function Password({ account, onChanged }: { account: Account; onChanged: 
       () => undefined
     );
     setupStatus(account.url).then(
-      (setup) => live && setMethods(setup.methods),
+      (setup) => live && setSetup(setup),
       () => undefined
     );
     return () => {
@@ -62,8 +63,8 @@ export function Password({ account, onChanged }: { account: Account; onChanged: 
     };
   }, [account.url, token]);
 
-  const password = methods.includes("password");
-  const email = methods.includes("email") && mail !== undefined;
+  const password = setup?.methods.includes("password");
+  const email = setup?.methods.includes("email") && mail !== undefined;
   if (!token || (!password && !email)) return null;
   return (
     <PrefGroup title={email ? "Sign-In Details" : "Sign-In Password"}>
@@ -83,6 +84,7 @@ export function Password({ account, onChanged }: { account: Account; onChanged: 
         open={open}
         account={account}
         token={token}
+        passwordMinLength={setup?.passwordMinLength}
         onClose={(result) => {
           setOpen(false);
           if (!result) return;
@@ -98,11 +100,13 @@ function ChangeDialog({
   open,
   account,
   token,
+  passwordMinLength,
   onClose,
 }: {
   open: boolean;
   account: Account;
   token: string;
+  passwordMinLength?: number;
   /** Closes the dialog, with what to say when the password changed. */
   onClose: (result?: string) => void;
 }) {
@@ -132,7 +136,7 @@ function ChangeDialog({
     setProblem(null);
     try {
       const { exportKey, ...ended } = await stepped(url, token, ask, () =>
-        changePassword(url, token, { current, next })
+        changePassword(url, token, { current, next, passwordMinLength })
       );
       // The new password's export key wraps the password slot again at once, then is zeroed.
       let result: PasswordRewrap = "none";
@@ -164,7 +168,7 @@ function ChangeDialog({
         type="password"
         className="text-field"
         required
-        minLength={name === "current" ? undefined : 12}
+        minLength={name === "current" ? undefined : passwordMinLength}
         autoComplete={name === "current" ? "current-password" : "new-password"}
         value={value}
         onChange={(event) => set(event.target.value)}

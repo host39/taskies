@@ -4,12 +4,14 @@
 use async_trait::async_trait;
 use serde_json::Value;
 use sqlx::{Postgres, Transaction};
+use taskies_core::domains::sharing::KeyStep;
 use taskies_core::{
     Access, DomainError, DomainResult, Invitation, Joined, Kind, Member, NewMember, Role,
     ShareRepository, member_view,
 };
 use uuid::Uuid;
 
+use crate::repositories::groups::GroupStep;
 use crate::repositories::records::{lock_error, lock_users, role_of};
 use crate::types::DbPool;
 
@@ -23,13 +25,23 @@ impl SqlxShareRepository {
         Self { pool }
     }
 
-    async fn start(&self, users: &[Uuid]) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
-        let mut transaction = self.pool.begin().await?;
-        lock_users(&mut transaction, users).await?;
+    async fn start(
+        &self,
+        users: &[Uuid],
+        keys: KeyStep,
+        failed: impl Fn(sqlx::Error) -> DomainError + Copy + Send,
+    ) -> DomainResult<Transaction<'static, Postgres>> {
+        let step = keys.take::<Box<dyn GroupStep>>()?;
+        let mut transaction = self.pool.begin().await.map_err(failed)?;
+        if let Some(step) = step {
+            step.run(&mut transaction).await?;
+        }
+        lock_users(&mut transaction, users).await.map_err(failed)?;
         Ok(transaction)
     }
 
-    async fn join(&self, user: Uuid, invitation: Uuid) -> Result<Joined, sqlx::Error> {
+    async fn join(&self, user: Uuid, invitation: Uuid, keys: KeyStep) -> DomainResult<Joined> {
+        let failed = transaction_errors("database.shares.accept.failed", !keys.is_empty());
         let owner: Option<Uuid> = sqlx::query_scalar(
             "SELECT owner_id FROM list_members
              WHERE id = $1 AND user_id = $2 AND accepted_at IS NULL AND list_id <> 'inbox'",
@@ -37,11 +49,12 @@ impl SqlxShareRepository {
         .bind(invitation)
         .bind(user)
         .fetch_optional(&self.pool)
-        .await?;
+        .await
+        .map_err(failed)?;
         let Some(owner) = owner else {
             return Ok(Joined::Missing);
         };
-        let mut transaction = self.start(&[owner, user]).await?;
+        let mut transaction = self.start(&[owner, user], keys, failed).await?;
         let joined: Result<Option<String>, sqlx::Error> = sqlx::query_scalar(
             "UPDATE list_members SET accepted_at = now(), invited_as = ''
              WHERE id = $1 AND user_id = $2 AND accepted_at IS NULL
@@ -70,11 +83,12 @@ impl SqlxShareRepository {
                 .bind(invitation)
                 .bind(user)
                 .fetch_one(&mut *transaction)
-                .await?;
+                .await
+                .map_err(failed)?;
                 return Ok(if open { Joined::Clash } else { Joined::Missing });
             }
             Err(error) if is_unique(&error) => return Ok(Joined::Clash),
-            Err(error) => return Err(error),
+            Err(error) => return Err(failed(error)),
         };
         // The new member's devices pull what is above their cursor, so the list's records move
         // there. The owner's devices pull them again and find nothing new.
@@ -84,9 +98,36 @@ impl SqlxShareRepository {
         .bind(owner)
         .bind(&list)
         .execute(&mut *transaction)
-        .await?;
-        transaction.commit().await?;
+        .await
+        .map_err(failed)?;
+        transaction.commit().await.map_err(failed)?;
         Ok(Joined::Done)
+    }
+}
+
+/// RSAuth's result was provisional until both sets of writes committed. Ask the device to
+/// re-read the group before retrying a deadlock or serialization failure after its key step.
+fn transaction_errors(
+    operation: &'static str,
+    changes_keys: bool,
+) -> impl Fn(sqlx::Error) -> DomainError + Copy + Send {
+    move |error| {
+        if changes_keys
+            && matches!(
+                error
+                    .as_database_error()
+                    .and_then(sqlx::error::DatabaseError::code)
+                    .as_deref(),
+                Some("40P01" | "40001")
+            )
+        {
+            DomainError::business_rule(
+                "The group keys changed. Read the list again.",
+                "SHARING_CONFLICT",
+            )
+        } else {
+            lock_error(operation, error)
+        }
     }
 }
 
@@ -153,9 +194,15 @@ impl ShareRepository for SqlxShareRepository {
             .collect()
     }
 
-    async fn invite(&self, owner: Uuid, list: &str, member: &NewMember) -> DomainResult<bool> {
-        let failed = |error| lock_error("database.shares.invite.failed", error);
-        let mut transaction = self.start(&[owner]).await.map_err(failed)?;
+    async fn invite(
+        &self,
+        owner: Uuid,
+        list: &str,
+        member: &NewMember,
+        keys: KeyStep,
+    ) -> DomainResult<bool> {
+        let failed = transaction_errors("database.shares.invite.failed", !keys.is_empty());
+        let mut transaction = self.start(&[owner], keys, failed).await?;
         let added = sqlx::query(
             "INSERT INTO list_members (owner_id, list_id, user_id, role, invited_as)
              SELECT user_id, id, $3, $4, $5 FROM records
@@ -172,8 +219,12 @@ impl ShareRepository for SqlxShareRepository {
         .await
         .map_err(failed)?
         .rows_affected();
+        if added == 0 {
+            transaction.rollback().await.map_err(failed)?;
+            return Ok(false);
+        }
         transaction.commit().await.map_err(failed)?;
-        Ok(added > 0)
+        Ok(true)
     }
 
     async fn set_role(
@@ -183,9 +234,9 @@ impl ShareRepository for SqlxShareRepository {
         user: Uuid,
         role: Role,
     ) -> DomainResult<bool> {
-        let failed = |error| lock_error("database.shares.role.failed", error);
+        let failed = transaction_errors("database.shares.role.failed", false);
         // Under the member's lock too: a push of theirs in flight ends under the old role first.
-        let mut transaction = self.start(&[owner, user]).await.map_err(failed)?;
+        let mut transaction = self.start(&[owner, user], KeyStep::none(), failed).await?;
         let changed = sqlx::query(
             "UPDATE list_members SET role = $4
              WHERE owner_id = $1 AND list_id = $2 AND user_id = $3",
@@ -202,9 +253,15 @@ impl ShareRepository for SqlxShareRepository {
         Ok(changed > 0)
     }
 
-    async fn remove(&self, owner: Uuid, list: &str, user: Uuid) -> DomainResult<bool> {
-        let failed = |error| lock_error("database.shares.remove.failed", error);
-        let mut transaction = self.start(&[owner, user]).await.map_err(failed)?;
+    async fn remove(
+        &self,
+        owner: Uuid,
+        list: &str,
+        user: Uuid,
+        keys: KeyStep,
+    ) -> DomainResult<bool> {
+        let failed = transaction_errors("database.shares.remove.failed", !keys.is_empty());
+        let mut transaction = self.start(&[owner, user], keys, failed).await?;
         let removed = sqlx::query(
             "DELETE FROM list_members WHERE owner_id = $1 AND list_id = $2 AND user_id = $3",
         )
@@ -215,8 +272,12 @@ impl ShareRepository for SqlxShareRepository {
         .await
         .map_err(failed)?
         .rows_affected();
+        if removed == 0 {
+            transaction.rollback().await.map_err(failed)?;
+            return Ok(false);
+        }
         transaction.commit().await.map_err(failed)?;
-        Ok(removed > 0)
+        Ok(true)
     }
 
     async fn invitations(&self, user: Uuid) -> DomainResult<Vec<Invitation>> {
@@ -249,10 +310,8 @@ impl ShareRepository for SqlxShareRepository {
             .collect()
     }
 
-    async fn accept(&self, user: Uuid, invitation: Uuid) -> DomainResult<Joined> {
-        self.join(user, invitation)
-            .await
-            .map_err(|error| lock_error("database.shares.accept.failed", error))
+    async fn accept(&self, user: Uuid, invitation: Uuid, keys: KeyStep) -> DomainResult<Joined> {
+        self.join(user, invitation, keys).await
     }
 
     async fn decline(&self, user: Uuid, invitation: Uuid) -> DomainResult<bool> {

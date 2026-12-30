@@ -154,7 +154,7 @@ export function Encryption({ account }: { account: Account }) {
   if (!sync) return null;
   const { access, unlocked, pending } = sync.encryption(account.id);
   const locked = status[account.id]?.status === "locked";
-  const personal = access === "only_my_devices";
+  const personal = access === "end_to_end";
   const header = sync.vault(account.id);
   const state = status[account.id];
   const close = () => setMode(null);
@@ -163,7 +163,7 @@ export function Encryption({ account }: { account: Account }) {
     <PrefGroup title="Who Can Open My Data">
       <PrefSwitch
         icon={<LuLock aria-hidden size={24} />}
-        title="Only My Devices Can Open It"
+        title="Enable End-to-End Encryption"
         summary={
           personal
             ? "The server cannot read your tasks, notes or files, and cannot help you get them back."
@@ -263,7 +263,7 @@ function SharingCode({ account }: { account: Account }) {
   useEffect(() => {
     let live = true;
     if (kid) {
-      sync?.groups(account.id).then(
+      sync?.groups(account.id, true).then(
         (groups) => live && setCode(groups.code),
         () => undefined
       );

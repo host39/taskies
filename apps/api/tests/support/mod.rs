@@ -15,15 +15,17 @@ use rsauth::ports::MfaCrypto;
 use rsauth::testing::{FAKE_ISSUER, FakeOpaque, Fakes};
 use rsauth::vault::{Identity, Keys, OsRandom, Random, RecoveryKey, new_id};
 use rsauth::{
-    AuthConfig, AuthMethod, Email, EmailConfig, ForwardConfig, MfaConfig, NewAccounts, OidcConfig,
-    RsAuth, SignupConfig, Signups, WebAuthnConfig,
+    AuthConfig, AuthMethod, Email, EmailConfig, ForwardConfig, GroupId, MfaConfig, NewAccounts,
+    OidcConfig, RsAuth, SignupConfig, Signups, UserId, VaultStatus, WebAuthnConfig,
 };
 use serde_json::{Value, json};
 use taskies_core::Ports;
+use taskies_core::testing::sharing::GroupLookup;
 use taskies_core::testing::{MemoryBlobs, MemoryRecords};
-use taskies_core::{Environment, LogLevel};
+use taskies_core::{DomainError, DomainResult, Environment, LogLevel};
 use taskies_database::{DbConfig, DbSsl};
 use tower::ServiceExt;
+use uuid::Uuid;
 
 use crate::config::{AndroidConfig, AppConfig, AttachmentConfig, BackupConfig, BackupKey};
 use crate::helpers::vaults::AuthVaults;
@@ -290,8 +292,8 @@ pub(crate) async fn opaque_app() -> Router {
     opaque_app_on(&Fakes::new(), &generate_setup(), None).await
 }
 
-/// The app of [`opaque_app`] on the storage of `fakes`, with `setup` as `AUTH_OPAQUE_SETUP` and
-/// `previous` as `AUTH_OPAQUE_SETUP_PREVIOUS`: two apps on the same fakes are one server before
+/// The app of [`opaque_app`] on the storage of `fakes`, with `setup` as `AUTH_OPAQUE_KEY` and
+/// `previous` as `AUTH_OPAQUE_KEY_PREVIOUS`: two apps on the same fakes are one server before
 /// and after a setup rotation (rsauth ADR-017).
 pub(crate) async fn opaque_app_on(fakes: &Fakes, setup: &str, previous: Option<&str>) -> Router {
     let mut settings = AuthConfig::builder()
@@ -325,9 +327,30 @@ pub(crate) async fn app_with(config: AppConfig) -> Router {
     app_on(config, auth().await)
 }
 
+struct FixtureGroupKeys(RsAuth);
+
+#[async_trait::async_trait]
+impl GroupLookup for FixtureGroupKeys {
+    async fn group(&self, user: Uuid, group: &str) -> DomainResult<Option<VaultStatus>> {
+        let Ok(id) = GroupId::parse(group, "group") else {
+            return Ok(None);
+        };
+        let membership = self
+            .0
+            .sharing()
+            .membership(id, UserId::from(user))
+            .await
+            .map_err(|error| DomainError::internal("api.test.groups.failed", error))?;
+        Ok(membership.map(|member| member.status()))
+    }
+}
+
 fn app_on(config: AppConfig, auth: RsAuth) -> Router {
     let db = taskies_database::create_pool(&config.db);
-    let records = Arc::new(MemoryRecords::default());
+    let vaults = Arc::new(AuthVaults::new(auth.clone()));
+    let records = Arc::new(
+        MemoryRecords::default().with_group_keys(Arc::new(FixtureGroupKeys(auth.clone()))),
+    );
     let blobs = Arc::new(MemoryBlobs::default());
     let backups = Arc::new(backup_service(
         &config,
@@ -336,7 +359,7 @@ fn app_on(config: AppConfig, auth: RsAuth) -> Router {
             blobs: blobs.clone(),
             files: Arc::new(MemoryBlobs::default()),
             repository: Arc::new(records.backups.clone()),
-            vaults: Arc::new(AuthVaults::new(auth.clone())),
+            vaults,
         },
     ));
     create_app(AppDependencies {
@@ -608,14 +631,14 @@ pub(crate) async fn opaque_proof(app: &Router, username: &str, password: &str) -
     json!({
         "login": token,
         "credentialFinalization": encode(&logged.finalization),
-        "serverProof": rsauth::bind_to_server(PUBLIC_URL, &encode(&logged.session_key)),
+        "serverProof": rsauth::bind_to_server(PUBLIC_URL, &encode(&logged.session_key)).expect("valid server origin"),
     })
 }
 
 /// Registers an account on [`opaque_app`] with rsauth's OPAQUE client (the first one with the
 /// setup token) and returns its session token.
 pub(crate) async fn opaque_sign_up(app: &Router, username: &str, password: &str) -> String {
-    let (registration, request) = Registration::start(password).expect("starts");
+    let (registration, request) = Registration::start(password, 15).expect("starts");
     let start = json!({ "username": username, "registrationRequest": encode(&request) });
     let started = call(
         app,

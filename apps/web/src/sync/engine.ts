@@ -25,11 +25,9 @@ import {
   loadCrypto,
   type Memory,
   memoryPlace,
-  onlyMyDevices,
   passwordSlot,
   type Replacement,
   readCreated,
-  rotateVault,
   securityKeyOptions,
   type Unlocked,
   unlockOptions,
@@ -1759,7 +1757,7 @@ export class Sync {
   /** A Taskies account that only the person's devices can open, if any. */
   private encrypting(): Account | undefined {
     return this.state.accounts.find(
-      (account) => this.memories.get(account.id)?.access === "only_my_devices"
+      (account) => this.memories.get(account.id)?.access === "end_to_end"
     );
   }
 
@@ -1834,14 +1832,19 @@ export class Sync {
   }
 
   /** The account's keys for shared lists, while it is unlocked here. */
-  async groups(id: string): Promise<Groups> {
+  async groups(id: string, allowOffline = false): Promise<Groups> {
     await this.idle(id);
     const { account, key } = this.unlocked(id);
     const adapter = this.adapters[account.kind];
     if (!adapter?.groups) throw new Error("This account has no shared lists.");
     try {
-      const access = this.memories.get(id)?.access ?? "only_my_devices";
-      return await adapter.groups({ account, secret: this.secrets.get(id) }, key, access);
+      const access = this.memories.get(id)?.access ?? "end_to_end";
+      return await adapter.groups(
+        { account, secret: this.secrets.get(id) },
+        key,
+        access,
+        allowOffline
+      );
     } catch (error) {
       if (refused(error, "STEP_UP_REQUIRED")) throw new Error(FRESH);
       throw error;
@@ -2046,30 +2049,17 @@ export class Sync {
     const header = await this.ownVault(account);
     const { client, input } = this.vaultClient(account);
     const closing = header.slots.some((slot) => slot.kind === "server");
-    const access = this.memories.get(id)?.access ?? "only_my_devices";
+    const access = this.memories.get(id)?.access ?? "end_to_end";
     const groups = await this.adapters[account.kind]?.groups?.(input, key, access);
     if (!groups) throw new Error("This account has no shared lists.");
     const rotate = async () => {
-      // Closing replaces the sharing key itself.
-      const carried = await groups.carry(!closing);
-      const made = closing
-        ? onlyMyDevices(
-            header,
-            key,
-            replacement,
-            this.seen(account),
-            carried,
-            await groups.managed()
-          )
-        : rotateVault(header, key, replacement, this.seen(account), carried);
+      const made = await groups.rotation(header, replacement, this.seen(account), closing);
       return { stored: await client.rotate(input, made.rotation), epoch: made.header.epoch };
     };
     let result: Awaited<ReturnType<typeof rotate>>;
     try {
       result = await rotate().catch(async (error) => {
         if (!refused(error, "SHARING_CONFLICT")) throw error;
-        // Another device saved the sharing key in between.
-        await groups.reload();
         return rotate();
       });
     } catch (error) {
@@ -2082,7 +2072,7 @@ export class Sync {
       kid: stored.kid,
       epoch: stored.epoch,
       verifier: stored.verifier,
-      access: "only_my_devices",
+      access: "end_to_end",
     });
     this.adapters[account.kind]?.forget?.(id);
     this.remember(id, stored);
@@ -2100,7 +2090,7 @@ export class Sync {
     await loadCrypto();
     const header = await this.ownVault(account);
     const { client, input } = this.vaultClient(account);
-    const groups = await this.adapters[account.kind]?.groups?.(input, key, "only_my_devices");
+    const groups = await this.adapters[account.kind]?.groups?.(input, key, "end_to_end");
     if (!groups) throw new Error("This account has no shared lists.");
     const result = await this.changeKeys(account, header, key, {
       openToServer: { server: await client.serverKey(input), account: groups.user },

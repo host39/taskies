@@ -23,7 +23,9 @@ const ADDRESS: &str = "jane@example.com";
 const NEW_PASSWORD: &str = "a new and longer password";
 
 fn code(mail: &Mail) -> String {
-    code_for_server(PUBLIC_URL, mail.code()).expect("server-bound code")
+    code_for_server(PUBLIC_URL, mail.code())
+        .expect("valid server origin")
+        .expect("server-bound code")
 }
 
 /// The newest mail of `purpose` to `address`; the routes send after answering.
@@ -105,7 +107,7 @@ async fn email_link_signs_in_once() {
 #[tokio::test]
 async fn oidc_exchange_needs_the_nonce() {
     let (app, fakes) = signin_app().await;
-    let bound = bind_to_server(PUBLIC_URL, "nonce-1");
+    let bound = bind_to_server(PUBLIC_URL, "nonce-1").expect("valid server origin");
     let identity = FakeVerifier::openid("sub-jane", Some("jane"), Some("Jane"), &bound);
     fakes.oidc.accept("id.jane", identity);
     let wrong = json!({ "idToken": "id.jane", "nonce": "nonce-2" });
@@ -247,7 +249,7 @@ async fn mails_a_recovery_link_to_the_web_page() {
 }
 
 async fn enroll_recovered_password(app: &Router, enrollment: &Value) -> Value {
-    let (registration, request) = Registration::start(NEW_PASSWORD).expect("start OPAQUE");
+    let (registration, request) = Registration::start(NEW_PASSWORD, 15).expect("start OPAQUE");
     let start = call(
         app,
         "POST",
@@ -332,12 +334,7 @@ async fn seed_recovery_record(app: &Router, session: &str, keys: &Keys) -> Value
     label
 }
 
-async fn redeem_recovery(
-    app: &Router,
-    fakes: &Fakes,
-    session: &str,
-    only_my_devices: bool,
-) -> Value {
+async fn redeem_recovery(app: &Router, fakes: &Fakes, session: &str, end_to_end: bool) -> Value {
     let forgot = "/api/auth/password/forgot";
     let unknown = call(
         app,
@@ -353,7 +350,7 @@ async fn redeem_recovery(
     assert_eq!(accepted.body["data"], unknown.body["data"]);
     let sent = mail(fakes, ADDRESS, Purpose::Recover).await;
     // Same-server code in the managed case, the mailed link in the device-only case.
-    let credential = if only_my_devices {
+    let credential = if end_to_end {
         json!({ "token": token(sent.link().expect("recovery link")) })
     } else {
         json!({ "email": ADDRESS, "code": code(&sent) })
@@ -369,14 +366,14 @@ async fn redeem_recovery(
     redeemed.body["data"]["enrollment"].clone()
 }
 
-async fn replace_recovered_password(app: &Router, enrollment: &Value, only_my_devices: bool) {
+async fn replace_recovered_password(app: &Router, enrollment: &Value, end_to_end: bool) {
     // An interrupted enrollment leaves the password usable until the change completes.
     let interrupted = sign_in_after_recovery(app, PASSWORD).await;
     let set = enroll_recovered_password(app, enrollment).await;
     assert_eq!(set["signInEmail"], ADDRESS);
     assert_eq!(
         set["contentNeedsKey"].as_bool().unwrap_or(false),
-        only_my_devices
+        end_to_end
     );
     let revoked = call(app, "GET", "/api/auth/me", Some(&interrupted), None).await;
     assert_eq!(revoked.status, StatusCode::UNAUTHORIZED);
@@ -423,9 +420,9 @@ async fn recovery_keeps_sync_data(recovery: Option<RecoveryKey>) {
     let label = seed_recovery_record(&app, &session, &keys).await;
     drop(keys);
 
-    let only_my_devices = recovery.is_some();
-    let enrollment = redeem_recovery(&app, &fakes, &session, only_my_devices).await;
-    replace_recovered_password(&app, &enrollment, only_my_devices).await;
+    let end_to_end = recovery.is_some();
+    let enrollment = redeem_recovery(&app, &fakes, &session, end_to_end).await;
+    replace_recovered_password(&app, &enrollment, end_to_end).await;
 
     let fresh = sign_in_after_recovery(&app, NEW_PASSWORD).await;
     let opened = sync::follow(&server, &fresh, None, &Memory::default()).await;
@@ -435,7 +432,7 @@ async fn recovery_keeps_sync_data(recovery: Option<RecoveryKey>) {
             .await
             .expect("read vault")
             .expect("vault");
-        assert_eq!(header.access(), Access::OnlyMyDevices);
+        assert_eq!(header.access(), Access::EndToEnd);
         vault::unlock(&server, &fresh, header, None, &recovery.format(), None)
             .await
             .expect("unlock with existing recovery key")

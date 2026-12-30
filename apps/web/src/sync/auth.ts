@@ -9,13 +9,15 @@
 // returned to the caller, held in memory only, and zeroed once used. A password sign-in under the
 // server's previous OPAQUE setup moves the record to the current one right away (the rekey of
 // rsauth ADR-017), in the same worker, which still holds the password. The response schemas
-// cover the fields the app reads. Every sign-in is made for the
-// server it goes to (`@web/sync/bind`).
+// cover the fields the app reads.
 
 import {
+  bindToServer,
   codeForServer,
   emailStartBodySchema,
   enrollmentBodySchema,
+  enrollPassword,
+  newPasswordSchema,
   opaqueEnrollStartBodySchema,
   passwordSetBodySchema,
   type RecoveryPost,
@@ -26,7 +28,6 @@ import {
 import { apiRoutes, errorResponseSchema } from "@taskies/contracts";
 import { isOpaqueError } from "@taskies/wasm/crypto";
 import { log } from "@web/logging";
-import { bindToServer } from "@web/sync/bind";
 import { deviceToken, keepDevice } from "@web/sync/devices";
 import { type OpaqueFlow, type OpaqueResult, opaqueFlow } from "@web/sync/opaque/flow";
 import type { OpaqueWork } from "@web/sync/opaque/protocol";
@@ -113,6 +114,7 @@ const setupSchema = z.object({
       registration: true,
       oidc: true,
       passwordRecovery: true,
+      passwordMinLength: true,
       administratorPasswordEnrollment: true,
       administratorMfaReset: true,
     })
@@ -368,14 +370,6 @@ function opaqueFailure(error: unknown): AuthError {
   if (isOpaqueError(error, "WrongPassword")) {
     return new AuthError(WRONG, 401, "INVALID_CREDENTIALS");
   }
-  if (isOpaqueError(error, "WeakPassword")) {
-    return new AuthError(
-      "Use a password of at least 12 characters.",
-      400,
-      "VALIDATION_ERROR",
-      "password"
-    );
-  }
   if (isOpaqueError(error, "Malformed")) {
     return new AuthError("This does not look like a Taskies server.", 0);
   }
@@ -397,6 +391,23 @@ async function opaque(work: OpaqueWork, password: string): Promise<OpaqueFlow> {
 /** The password sign-in work for the server at `url`. */
 function loginTo(url: string): OpaqueWork {
   return { kind: "login", server: new URL(url).origin };
+}
+
+export function checkNewPassword(password: string, minLength: number): void {
+  const checked = newPasswordSchema(minLength).safeParse(password);
+  if (!checked.success) {
+    throw new AuthError(
+      checked.error.issues[0]?.message ?? "Choose a new password.",
+      400,
+      "VALIDATION_ERROR",
+      "password"
+    );
+  }
+}
+
+function registrationWork(password: string, minLength: number): OpaqueWork {
+  checkNewPassword(password, minLength);
+  return { kind: "registration", minLength };
 }
 
 /** Sends the client's first message; ends the flow when the start fails. */
@@ -570,15 +581,22 @@ export async function signIn(
 
 /**
  * Creates an account over OPAQUE (the first one with the server's setup token) and signs in. The
- * server never sees the password, so the client checks its length (12 to 256 bytes). The new
+ * server never sees the password, so the client checks the setup's password policy. The new
  * password's export key comes back with the session.
  */
 export async function register(
   url: string,
-  input: { username: string; password: string; displayName: string; setupToken?: string },
+  input: {
+    username: string;
+    password: string;
+    displayName: string;
+    setupToken?: string;
+    passwordMinLength?: number;
+  },
   fetcher?: Fetch
 ): Promise<Signed<SignIn>> {
-  const flow = await opaque({ kind: "registration" }, input.password);
+  const minimum = input.passwordMinLength ?? (await setupStatus(url, fetcher)).passwordMinLength;
+  const flow = await opaque(registrationWork(input.password, minimum), input.password);
   const body = { username: input.username, registrationRequest: flow.request };
   const started = await first(flow, async () => {
     const options = { method: "POST", body, fetcher };
@@ -608,13 +626,16 @@ export async function register(
 export async function changePassword(
   url: string,
   token: string,
-  passwords: { current: string; next: string },
+  passwords: { current: string; next: string; passwordMinLength?: number },
   fetcher?: Fetch
 ): Promise<PasswordSet & { exportKey: Uint8Array }> {
+  const minimum =
+    passwords.passwordMinLength ?? (await setupStatus(url, fetcher)).passwordMinLength;
+  const work = registrationWork(passwords.next, minimum);
   const login = await opaque(loginTo(url), passwords.current);
   let registration: OpaqueFlow;
   try {
-    registration = await opaque({ kind: "registration" }, passwords.next);
+    registration = await opaque(work, passwords.next);
   } catch (caught) {
     login.close();
     throw caught;
@@ -987,35 +1008,61 @@ function recoveryPost(schema: z.ZodType, url: string, fetcher?: Fetch): Recovery
   return (route, body) => call(schema, url, `/api${route}`, { method: "POST", body, fetcher });
 }
 
-/**
- * Sets the password of an enrollment (a recovery, or an administrator's invitation) over OPAQUE:
- * the password stays on the device, which checks its length. Returns the account's username to
- * sign in with and what the new password ended. The export key is zeroed at once: this device may not hold the vault's key, and
- * the next sign-in gives the same one (a vault's password slot from before is stale now).
- */
+/** Sets a password through recovery or an administrator's invitation. */
 export async function enroll(
   url: string,
   enrollment: string,
   password: string,
-  fetcher?: Fetch
+  fetcher?: Fetch,
+  passwordMinLength?: number
 ): Promise<PasswordSet & { username: string }> {
-  const flow = await opaque({ kind: "registration" }, password);
-  const body = { enrollment, registrationRequest: flow.request };
-  const started = await first(flow, async () => {
+  const minimum = passwordMinLength ?? (await setupStatus(url, fetcher)).passwordMinLength;
+  const flow = await opaque(registrationWork(password, minimum), password);
+  const worker: { username?: string; registrationRecord?: string } = {};
+  const post: RecoveryPost = async (route, body) => {
+    const path = `/api${route}`;
     const options = { method: "POST", body, fetcher };
-    return (await call(opaqueEnrollStartBodySchema, url, apiRoutes.opaqueEnrollStart, options))
-      .data;
-  });
-  const { message, exportKey } = await second(flow, started.registrationResponse);
-  exportKey.fill(0);
-  const finish = { registration: started.registration, registrationRecord: message };
-  const options = { method: "POST", body: finish, fetcher };
-  const ended = (
-    await call(passwordSetBodySchema, url, apiRoutes.opaqueEnrollFinish, options).catch((caught) =>
-      passwordResetFailure(caught, url, fetcher, "self")
-    )
-  ).data;
-  return { ...ended, username: started.username };
+    if (path !== apiRoutes.opaqueEnrollStart) {
+      return call(passwordSetBodySchema, url, path, options).catch((caught) =>
+        passwordResetFailure(caught, url, fetcher, "self")
+      );
+    }
+
+    // The RSAuth helper's client is synchronous. Do the password work in the existing worker
+    // while the helper awaits its start request, so the page stays responsive.
+    const reply = await call(opaqueEnrollStartBodySchema, url, path, options);
+    const { username, registrationResponse } = reply.data;
+    const { message, exportKey } = await second(flow, registrationResponse);
+    exportKey.fill(0);
+    worker.username = username;
+    worker.registrationRecord = message;
+    return reply;
+  };
+  try {
+    const ended = await enrollPassword(
+      post,
+      {
+        startRegistration: () => ({
+          clientRegistrationState: "",
+          registrationRequest: flow.request,
+        }),
+        finishRegistration() {
+          if (worker.registrationRecord === undefined) {
+            throw new AuthError("Could not set the password on this device.", 0);
+          }
+          return { registrationRecord: worker.registrationRecord };
+        },
+      },
+      enrollment,
+      password,
+      minimum
+    );
+    if (worker.username === undefined)
+      throw new AuthError("This does not look like a Taskies server.", 0);
+    return { ...ended, username: worker.username };
+  } finally {
+    flow.close();
+  }
 }
 
 /**

@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use uuid::Uuid;
 
 use crate::domains::sharing::{
-    Access, Invitation, Joined, Member, NewMember, Role, ShareRepository, member_view,
+    Access, Invitation, Joined, KeyStep, Member, NewMember, Role, ShareRepository, member_view,
 };
 use crate::domains::sync::{Kind, Record};
 use crate::shared::errors::DomainResult;
@@ -67,7 +67,13 @@ impl ShareRepository for MemoryRecords {
             .collect())
     }
 
-    async fn invite(&self, owner: Uuid, list: &str, member: &NewMember) -> DomainResult<bool> {
+    async fn invite(
+        &self,
+        owner: Uuid,
+        list: &str,
+        member: &NewMember,
+        _keys: KeyStep,
+    ) -> DomainResult<bool> {
         let mut state = self.lock();
         if state.project(owner, list).is_none() || state.member(owner, list, member.user).is_some()
         {
@@ -97,7 +103,13 @@ impl ShareRepository for MemoryRecords {
         Ok(member.map(|member| member.role = role).is_some())
     }
 
-    async fn remove(&self, owner: Uuid, list: &str, user: Uuid) -> DomainResult<bool> {
+    async fn remove(
+        &self,
+        owner: Uuid,
+        list: &str,
+        user: Uuid,
+        _keys: KeyStep,
+    ) -> DomainResult<bool> {
         let left = self
             .lock()
             .leave(|member| member.owner == owner && member.list == list && member.user == user);
@@ -123,7 +135,7 @@ impl ShareRepository for MemoryRecords {
             .collect())
     }
 
-    async fn accept(&self, user: Uuid, invitation: Uuid) -> DomainResult<Joined> {
+    async fn accept(&self, user: Uuid, invitation: Uuid, _keys: KeyStep) -> DomainResult<Joined> {
         let mut state = self.lock();
         let Some((owner, list)) = state
             .members

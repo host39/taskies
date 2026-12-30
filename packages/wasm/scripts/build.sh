@@ -48,7 +48,10 @@ vault_package="$(node --input-type=module -e '
   const require = createRequire(resolve("apps/web/package.json"));
   console.log(dirname(require.resolve("@rsauth/vault/package.json")));
 ')"
+# A restored Cargo cache can contain the same WASM filename from an older RSAuth pin.
+vault_revision="$(git -C "$(dirname "$rsauth_manifest")" rev-parse HEAD)"
+vault_target="$(realpath -m "$target")/rsauth-vault/$vault_revision"
 CARGO_PROFILE_RELEASE_STRIP=false cargo build -q --locked --manifest-path "$rsauth_manifest" \
-  --target-dir "$(realpath -m "$target")" --target wasm32-unknown-unknown --release -p rsauth-vault-wasm
+  --target-dir "$vault_target" --target wasm32-unknown-unknown --release -p rsauth-vault-wasm
 wasm-bindgen --target web --out-dir "$vault_package/pkg" \
-  "$target/wasm32-unknown-unknown/release/rsauth_vault_wasm.wasm"
+  "$vault_target/wasm32-unknown-unknown/release/rsauth_vault_wasm.wasm"

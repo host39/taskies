@@ -37,6 +37,7 @@ const server = createServer(async (request, response) => {
         JSON.stringify({
           data: {
             needsSetup: false,
+            passwordMinLength: 15,
             registration: "off",
             methods: ["password"],
             passwordRecovery: setup === "enabled",

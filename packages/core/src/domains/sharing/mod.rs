@@ -3,6 +3,7 @@
 //! belongs to a list, with which role, and what of the owner's records members may see.
 
 mod entities;
+mod keys;
 mod limit;
 mod private;
 mod repository;
@@ -11,6 +12,7 @@ mod service;
 pub use crate::domains::sharing::entities::{
     Access, Invitation, MAX_INVITED_AS, MAX_MEMBERS, Member, Role, Share,
 };
+pub use crate::domains::sharing::keys::KeyStep;
 pub use crate::domains::sharing::limit::INVITE_LIMITED;
 pub use crate::domains::sharing::private::{group_of, list_of, member_change, member_view};
 pub use crate::domains::sharing::repository::{Joined, NewMember, ShareRepository};

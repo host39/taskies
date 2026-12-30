@@ -5,9 +5,15 @@ import { RoleSelect } from "@web/components/Sharing/RoleSelect";
 import { useSharing } from "@web/components/Sharing/useSharing";
 import { message } from "@web/components/Shell/ui";
 import { StatusNotice } from "@web/components/Status/StatusNotice";
-import type { PersonKey } from "@web/sync/groups";
+import { canRemoveWithoutKeys, type Groups, type PersonKey } from "@web/sync/groups";
 import { useRole, useSync } from "@web/sync/hooks";
-import { groupOf, isJoined, type ListMember, type ListRole } from "@web/sync/shares";
+import {
+  type FoundPerson,
+  groupOf,
+  isJoined,
+  type ListMember,
+  type ListRole,
+} from "@web/sync/shares";
 import { type FormEvent, useCallback, useEffect, useId, useState } from "react";
 import { LuUserMinus } from "react-icons/lu";
 
@@ -43,6 +49,16 @@ const ROLE_NAME: Record<ListRole, string> = {
 /** What the keys of an encrypted list say about its people. */
 type Keys = { code?: string; lacking: string[] };
 
+type KeyQuestion =
+  | { kind: "admit"; target: ListMember; person: PersonKey }
+  | { kind: "invite"; target: FoundPerson; person: PersonKey; role: ListRole };
+
+function needsCheck(groups: Groups, person: PersonKey): boolean {
+  return (
+    groups.access !== "server" && (person.familiarity === "new" || person.familiarity === "changed")
+  );
+}
+
 function People({ account, project, onClose, onLeft }: Omit<ShareDialogProps, "open">) {
   const sync = useSync();
   const client = useSharing(account);
@@ -52,7 +68,7 @@ function People({ account, project, onClose, onLeft }: Omit<ShareDialogProps, "o
   const encrypted = encryption?.access !== undefined;
   const locked = encrypted && !encryption?.unlocked;
   const [keys, setKeys] = useState<Keys>();
-  const [asking, setAsking] = useState<{ member: ListMember; person: PersonKey }>();
+  const [asking, setAsking] = useState<KeyQuestion>();
   const [members, setMembers] = useState<ListMember[]>();
   const [problem, setProblem] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -71,29 +87,36 @@ function People({ account, project, onClose, onLeft }: Omit<ShareDialogProps, "o
     }
   }, []);
 
+  const groupId = useCallback(() => {
+    const current = sync?.getState().accounts.find((other) => other.id === account.id);
+    return current && groupOf(current, project.id);
+  }, [sync, account.id, project.id]);
+
   const load = useCallback(async () => {
     if (!client) return;
-    if (!sync || !encrypted) {
-      setMembers(await client.members(project.id));
-      return;
-    }
-    const groups = await sync.groups(account.id);
-    const current = sync.getState().accounts.find((other) => other.id === account.id);
-    const group = current && groupOf(current, project.id);
-    // Before it has a group, the server cannot tell the list from any other record.
-    const people = group ? await client.members(project.id) : [];
+    const group = groupId();
+    // Before it has a group, the server cannot tell an encrypted list from any other record.
+    const people = !encrypted || group ? await client.members(project.id) : [];
+    setMembers(people);
+    setKeys(undefined);
+    if (locked || !sync || !encrypted) return;
+    const groups = await sync.groups(account.id, true).catch((error: unknown) => {
+      if (!canRemoveWithoutKeys(error)) throw error;
+      return undefined;
+    });
+    if (!groups) return;
     const others = people.filter((member) => !member.you).map((member) => member.id);
-    const lacking = group && !joined ? await groups.lacking(group, others) : [];
+    const lacking =
+      group && !joined && groups.available(group) ? await groups.lacking(group, others) : [];
     // Codes matter only while the server cannot open the account.
     setKeys({ code: groups.access === "server" ? undefined : groups.code, lacking });
-    setMembers(people);
-  }, [client, encrypted, joined, sync, account.id, project.id]);
+  }, [client, encrypted, joined, locked, sync, account.id, project.id, groupId]);
 
   useEffect(() => {
-    if (!client || locked) return;
+    if (!client) return;
     void attempt(async () => {
       // The server only knows a new list once it is synced.
-      if (sync?.pending(account.id)) await sync.runAccount(account.id);
+      if (!locked && sync?.pending(account.id)) await sync.runAccount(account.id);
       await load();
     });
   }, [client, locked, sync, account.id, load, attempt]);
@@ -115,27 +138,84 @@ function People({ account, project, onClose, onLeft }: Omit<ShareDialogProps, "o
     if (accepted) await groups.accept(accepted.person, accepted.verified);
     const person = await groups.person(member.id);
     if (!person) throw new Error(`${member.name} has to open Taskies once to get a key.`);
-    const unknown = person.familiarity === "new" || person.familiarity === "changed";
-    if (unknown && groups.access !== "server") {
-      setAsking({ member, person });
+    if (needsCheck(groups, person)) {
+      setAsking({ kind: "admit", target: member, person });
       return;
     }
-    const current = sync.getState().accounts.find((other) => other.id === account.id);
-    const group = current && groupOf(current, project.id);
+    const group = groupId();
     if (group) await groups.admit(group, member.id);
     setAsking(undefined);
+  };
+
+  const give = async (groups: Groups, target: FoundPerson, role: ListRole) => {
+    const group = groupId();
+    if (!group || !client) throw new Error("This account has no key for a shared list.");
+    await groups.give(
+      group,
+      target.id,
+      async (keys) =>
+        (await client.invite(project.id, { id: target.id, account: target.name, role, keys })).keys
+    );
   };
 
   const invite = (name: string, role: ListRole) =>
     change(async () => {
       if (!client) return;
-      if (encrypted) await sync?.encryptList(account.id, project.id);
-      const member = await client.invite(project.id, { account: name, role });
-      if (encrypted) await admit(member);
+      if (!encrypted || !sync) {
+        const { id } = await client.find(project.id, name);
+        await client.invite(project.id, { id, account: name, role });
+        return;
+      }
+      await sync.encryptList(account.id, project.id);
+      const target = await client.find(project.id, name);
+      const groups = await sync.groups(account.id);
+      const person = await groups.person(target.id);
+      if (!person) throw new Error(`${name} has to open Taskies once to get a key.`);
+      if (needsCheck(groups, person)) {
+        setAsking({ kind: "invite", target, person, role });
+        return;
+      }
+      await give(groups, target, role);
+    });
+
+  const confirm = (question: KeyQuestion, verified: boolean) =>
+    change(async () => {
+      if (question.kind === "admit") {
+        await admit(question.target, { person: question.person, verified });
+        return;
+      }
+      if (!sync) return;
+      const groups = await sync.groups(account.id);
+      await groups.accept(question.person, verified);
+      setAsking(undefined);
+      await give(groups, question.target, question.role);
+    });
+
+  const remove = (member: ListMember) =>
+    change(async () => {
+      if (!client) return;
+      const send = async (keys?: unknown) =>
+        (await client.remove(project.id, member.id, keys)).keys;
+      const group = groupId();
+      if (!encrypted || locked || !group || !sync) {
+        await send();
+        return;
+      }
+      let groups: Groups;
+      try {
+        groups = await sync.groups(account.id);
+      } catch (error) {
+        if (!canRemoveWithoutKeys(error)) throw error;
+        await send();
+        return;
+      }
+      await groups.take(group, member.id, send);
     });
 
   const leave = async (you: ListMember) => {
-    const left = await attempt(async () => client?.remove(project.id, you.id));
+    const left = await attempt(async () => {
+      await client?.remove(project.id, you.id);
+    });
     if (!left) return;
     onLeft();
     void sync?.runAccount(account.id);
@@ -147,25 +227,24 @@ function People({ account, project, onClose, onLeft }: Omit<ShareDialogProps, "o
       <h2 className="text-base font-bold">
         {joined ? `People in ${project.name}` : `Share ${project.name}`}
       </h2>
-      {locked ? (
+      {locked && (
         <p className="text-sm text-muted">
           Unlock encryption for this account in Settings to share its lists.
         </p>
-      ) : !client ? (
+      )}
+      {!client ? (
         <p className="text-sm text-muted">Sign in to this account to share its lists.</p>
       ) : (
         <>
-          {!joined && !asking && <Invite busy={busy} onInvite={invite} />}
-          {asking && (
+          {!locked && !joined && !asking && <Invite busy={busy} onInvite={invite} />}
+          {!locked && asking && (
             <KeyCheck
               key={asking.person.code}
-              name={asking.member.name}
+              name={asking.target.name}
               person={asking.person}
-              confirm={`Share with ${asking.member.name}`}
+              confirm={`Share with ${asking.target.name}`}
               busy={busy}
-              onAccept={(verified) =>
-                change(() => admit(asking.member, { person: asking.person, verified }))
-              }
+              onAccept={(verified) => confirm(asking, verified)}
               onCancel={() => setAsking(undefined)}
             />
           )}
@@ -182,7 +261,7 @@ function People({ account, project, onClose, onLeft }: Omit<ShareDialogProps, "o
                     <span className="text-muted">{ROLE_NAME[member.role]}</span>
                   ) : (
                     <>
-                      {keys?.lacking.includes(member.id) && asking?.member.id !== member.id && (
+                      {keys?.lacking.includes(member.id) && asking?.target.id !== member.id && (
                         <button
                           type="button"
                           className="outline-button h-8 px-3 pointer-coarse:h-11"
@@ -195,7 +274,7 @@ function People({ account, project, onClose, onLeft }: Omit<ShareDialogProps, "o
                       <RoleSelect
                         label={`What ${member.name} can do`}
                         value={member.role}
-                        disabled={busy}
+                        disabled={busy || locked}
                         onChange={(role) =>
                           change(() => client.setRole(project.id, member.id, { role }))
                         }
@@ -208,7 +287,7 @@ function People({ account, project, onClose, onLeft }: Omit<ShareDialogProps, "o
                         disabled={busy}
                         onClick={() => {
                           setAsking(undefined);
-                          void change(() => client.remove(project.id, member.id));
+                          void remove(member);
                         }}
                       >
                         <LuUserMinus aria-hidden size={16} />

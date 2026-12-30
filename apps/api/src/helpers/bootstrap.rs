@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use axum::Router;
 use rsauth::smtp::{SmtpConfig, SmtpMailer};
-use rsauth::{AuthConfig, RsAuth};
+use rsauth::{AuthConfig, RsAuth, STARTED_OVER_PAGE};
 use taskies_core::{AttachmentService, BackupService, BlobStore, BoxError, Clock, Ports};
 use taskies_database::operations::migrate;
 use taskies_database::{
@@ -52,11 +52,8 @@ impl fmt::Debug for ApiContext {
     }
 }
 
-/// Installs rustls's aws-lc-rs provider, with the hybrid post-quantum key exchange
-/// X25519MLKEM768 first, as the process default. The S3 and Postgres clients pass that provider
-/// explicitly and rsauth's SMTP mailer (lettre) takes the default; with both ring (rsauth's key fetches) and
-/// aws-lc-rs linked, a client built without one would otherwise panic. Does nothing when a
-/// provider is already installed.
+/// Sets rustls's process default to aws-lc-rs with the hybrid X25519MLKEM768 exchange first.
+/// The SMTP mailer uses this default, and rustls cannot choose one if several providers are linked.
 pub fn install_tls() {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 }
@@ -85,10 +82,11 @@ impl ApiContext {
             builder = builder.mailer(Arc::new(SmtpMailer::start(&smtp).await?));
         }
         let auth = builder.build().await?;
-        let records = Arc::new(SqlxRecordRepository::with_record_quota(
-            db.clone(),
-            config.record_quota,
-        ));
+        let vaults = Arc::new(AuthVaults::new(auth.clone()));
+        let records = Arc::new(
+            SqlxRecordRepository::with_record_quota(db.clone(), config.record_quota)
+                .with_group_keys(vaults.clone()),
+        );
         let blobs: Arc<dyn BlobStore> = match &config.attachments.storage {
             StorageConfig::Local(dir) => Arc::new(LocalBlobs::new(dir.clone())),
             StorageConfig::S3(s3) => {
@@ -116,7 +114,7 @@ impl ApiContext {
                 blobs: blobs.clone(),
                 files: Arc::new(LocalBlobs::new(config.backups.dir.clone())),
                 repository: Arc::new(SqlxBackupRepository::new(db.clone())),
-                vaults: Arc::new(AuthVaults::new(auth.clone())),
+                vaults,
             },
         ));
         let web = env.get("TASKIES_WEB_DIR").map(Web::load).transpose()?;
@@ -174,33 +172,42 @@ impl ApiContext {
             let mut since = Default::default();
             loop {
                 hourly.tick().await;
-                let resets = match vault.started_over(since).await {
-                    Ok(resets) => resets,
-                    Err(error) => {
-                        tracing::warn!(error = %error, "api.vault.resets-failed");
-                        continue;
-                    }
-                };
+                let mut from = since;
+                let mut after = None;
                 let mut next = since;
                 let mut failed = false;
-                for reset in resets {
-                    let user = reset.user_id.as_uuid();
-                    let before = reset.at.as_millisecond();
-                    // Attempt both stores and later accounts even if one is unavailable.
-                    for (store, result) in [
-                        ("attachments", attachments.clean_before(user, before).await),
-                        ("backups", backups.clean_before(user, before).await),
-                    ] {
-                        if let Err(error) = result {
-                            tracing::warn!(store, error = %error, "api.vault.cleanup-failed");
+                loop {
+                    let resets = match vault.started_over(from, after).await {
+                        Ok(resets) => resets,
+                        Err(error) => {
+                            tracing::warn!(error = %error, "api.vault.resets-failed");
                             failed = true;
+                            break;
                         }
+                    };
+                    let full = resets.len() == STARTED_OVER_PAGE as usize;
+                    for reset in resets {
+                        let user = reset.user_id.as_uuid();
+                        let before = reset.at.as_millisecond();
+                        for (store, result) in [
+                            ("attachments", attachments.clean_before(user, before).await),
+                            ("backups", backups.clean_before(user, before).await),
+                        ] {
+                            if let Err(error) = result {
+                                tracing::warn!(store, error = %error, "api.vault.cleanup-failed");
+                                failed = true;
+                            }
+                        }
+                        from = reset.at;
+                        after = Some(reset.user_id);
                     }
-                    // RSAuth recommends a minute of overlap for concurrently committed resets.
-                    next = reset
-                        .at
-                        .checked_sub(Duration::from_secs(60))
-                        .unwrap_or(since);
+                    if !full {
+                        // Overlap catches resets committed out of timestamp order.
+                        next = from
+                            .checked_sub(Duration::from_secs(60))
+                            .map_or(since, |overlap| since.max(overlap));
+                        break;
+                    }
                 }
                 if !failed {
                     since = next;

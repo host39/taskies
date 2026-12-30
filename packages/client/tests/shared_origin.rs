@@ -1,31 +1,20 @@
 use serde_json::json;
-use taskies_client::records::Cache;
+use taskies_client::{Answer, Api, BridgeError, BridgeResult, records, records::Cache};
 use taskies_tools::Put;
+
+mod support;
 
 #[test]
 fn moves_and_deletes_keep_the_joined_list_the_tool_read() {
-    use rsauth::vault::{Access, Caller, Group, Identity, Keys, Seat, Trust, new_id};
-
+    use rsauth::vault::{Access, Keys};
     let mut random = |bytes: &mut [u8]| getrandom::fill(bytes).expect("random");
     let keys = Keys::generate(&mut random);
-    let account = new_id(&mut random);
-    let identity = Identity::generate(&mut random, &account).expect("identity");
-    let group_id = new_id(&mut random);
-    let seat = Seat {
-        account,
-        key: identity.public(),
-        manager: true,
-    };
-    let caller = Caller {
-        identity: &identity,
-        keys: &keys,
-        access: Access::Server,
-    };
-    let (group, _) =
-        Group::create(&mut random, caller, &mut Trust::new(), &group_id, &[seat]).expect("group");
+    let mut server = support::Server::new(keys.clone());
+    let group = server.create(true);
+    let group_id = group.id.clone();
     let mut cache = Cache::sealed(keys, vec![], Access::Server);
     cache.pull(&json!({"shares":[{"id":"home","role":"editor","group":group_id},{"id":"work","role":"owner"}]})).expect("shares");
-    cache.hold(group);
+    server.read(&mut cache).expect("round");
     let put = |kind: &str, id: &str, data| Put {
         kind: kind.to_owned(),
         id: id.to_owned(),
@@ -50,6 +39,8 @@ fn moves_and_deletes_keep_the_joined_list_the_tool_read() {
         ),
     ];
     let mut rows = cache.changes(&rows, &mut random).expect("seal");
+    let first = taskies_crypto::parse_shared(&rows[0]["data"]).expect("shared");
+    assert_eq!(first.shared.kid, group.keys.kid().to_string());
     for (seq, row) in (1..).zip(&mut rows) {
         row["seq"] = json!(seq);
     }

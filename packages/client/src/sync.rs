@@ -6,13 +6,15 @@
 //! API's services.
 
 use http::Method;
-use rsauth::vault::{Access, DeviceKey, Header, Identity, Keys, Memory, RetiredKey, Standing};
+use rsauth::RETIRED_KEYS_PAGE;
+use rsauth::vault::{
+    Access, DeviceKey, Header, Identity, Keys, Memory, RetiredKey, Standing, VaultError,
+};
 use serde_json::{Value, json};
 use taskies_tools::rpc::{Call, Outcome};
 
 use crate::api::Api;
 use crate::error::{BridgeError, BridgeResult};
-use crate::lists;
 use crate::records::{BATCH, Cache, brief};
 
 /// The most pull rounds in one go: a million records at 1,000 a page.
@@ -87,13 +89,32 @@ pub async fn setup(server: &impl Api, token: &str, memory: &Memory) -> BridgeRes
 
 /// The keys the account replaced or gave up.
 pub async fn retired(server: &impl Api, token: &str) -> BridgeResult<Vec<RetiredKey>> {
-    let answer = server
-        .send(Method::GET, "api/auth/vault/retired", Some(token), None)
-        .await?;
-    if !answer.ok() {
-        return Err(answer.error());
+    let mut keys = Vec::new();
+    let mut last_epoch = 0;
+    loop {
+        let path = if last_epoch == 0 {
+            "api/auth/vault/retired".to_owned()
+        } else {
+            format!("api/auth/vault/retired?after={last_epoch}")
+        };
+        let answer = server.send(Method::GET, &path, Some(token), None).await?;
+        if !answer.ok() {
+            return Err(answer.error());
+        }
+        let page: Vec<RetiredKey> = serde_json::from_value(answer.body["items"].clone())
+            .map_err(|_| BridgeError::Tampered)?;
+        for key in &page {
+            if key.epoch <= last_epoch {
+                return Err(BridgeError::Tampered);
+            }
+            last_epoch = key.epoch;
+        }
+        let count = page.len();
+        keys.extend(page);
+        if count < RETIRED_KEYS_PAGE as usize {
+            return Ok(keys);
+        }
     }
-    serde_json::from_value(answer.body["items"].clone()).map_err(|_| BridgeError::Tampered)
 }
 
 /// What the account's vault means to a device that holds `held` and remembers `memory`
@@ -106,10 +127,13 @@ pub async fn standing(
     header: Option<&Header>,
 ) -> BridgeResult<Standing> {
     let current = |keys: &Keys| header.is_some_and(|header| header.kid == keys.kid().to_string());
-    let retired = match held {
-        Some(keys) if !current(keys) => retired(server, token).await?,
-        _ => Vec::new(),
-    };
+    if held.is_none_or(current) {
+        let checked = rsauth::vault::standing(held, memory, header, &[]);
+        if !matches!(checked, Err(VaultError::Unproven)) {
+            return Ok(checked?);
+        }
+    }
+    let retired = retired(server, token).await?;
     Ok(rsauth::vault::standing(held, memory, header, &retired)?)
 }
 
@@ -191,7 +215,7 @@ pub async fn sealed(
     memory: &Memory,
 ) -> BridgeResult<Cache> {
     let older = taskies_crypto::older(&keys, &retired(server, token).await?);
-    let access = memory.access().unwrap_or(Access::OnlyMyDevices);
+    let access = memory.access().unwrap_or(Access::EndToEnd);
     Ok(Cache::sealed(keys, older, access))
 }
 
@@ -203,8 +227,14 @@ pub async fn run(
     cache: &mut Cache,
     call: &Call,
 ) -> BridgeResult<Outcome> {
+    cache.read_keys(server, token).await?;
+    let before = cache.before_records();
     pull(server, token, cache).await?;
-    lists::open(server, token, cache, cache.wanted()).await?;
+    if cache.waiting() > 0 {
+        cache.read_keys(server, token).await?;
+        cache.retry();
+    }
+    cache.after_records(&before);
     let skipped = cache.take_skipped() + cache.waiting();
     let records = cache.records();
     let now = server.now();
@@ -218,7 +248,9 @@ pub async fn run(
     };
     let mut refused = Vec::new();
     // A key that was replaced since would be refused.
-    lists::open(server, token, cache, cache.written(&puts)).await?;
+    if cache.names_group(&puts) {
+        cache.read_keys(server, token).await?;
+    }
     for chunk in puts.chunks(BATCH) {
         let mut random = |bytes: &mut [u8]| server.fill(bytes);
         let changes = cache.changes(chunk, &mut random)?;
@@ -259,6 +291,7 @@ async fn pull(server: &impl Api, token: &str, cache: &mut Cache) -> BridgeResult
         let before = cache.cursor;
         let answer = exchange(server, token, &json!({ "cursor": before })).await?;
         if !cache.pull(&answer)? {
+            cache.retry();
             return Ok(());
         }
         if cache.cursor <= before {

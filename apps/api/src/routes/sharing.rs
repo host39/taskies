@@ -6,11 +6,14 @@ use std::collections::HashMap;
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use rsauth::UserId;
+use rsauth::{AuthUser, GroupId, UserId};
 use serde_json::Value;
 use taskies_contracts::{
-    ErrorResponse, InviteMemberRequest, ListInvitation, ListMember, ListResponse, MemberRoleRequest,
+    ErrorResponse, FindPersonRequest, FoundPerson, InviteMemberRequest, InvitedMember,
+    ListInvitation, ListMember, ListResponse, MemberRoleRequest, RemoveMemberRequest,
+    RemovedMember,
 };
+use taskies_core::domains::sharing::group_of;
 use taskies_core::{DomainError, NewMember, Role, encrypted};
 use taskies_middleware::{Caller, HttpError, JsonBody, PathParams};
 use utoipa_axum::router::OpenApiRouter;
@@ -18,6 +21,7 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 
 use crate::config::AppState;
+use crate::helpers::groups::{self, Change};
 
 /// Shown for an account that was deleted while the request ran.
 const UNKNOWN: &str = "Unknown";
@@ -25,7 +29,9 @@ const UNKNOWN: &str = "Unknown";
 pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(members, invite))
-        .routes(routes!(set_role, remove))
+        .routes(routes!(find_person))
+        .routes(routes!(set_role))
+        .routes(routes!(remove))
         .routes(routes!(invitations))
         .routes(routes!(accept))
         .routes(routes!(decline))
@@ -69,6 +75,44 @@ async fn members(
     Ok(Json(response(items)))
 }
 
+/// Finds an account without inviting it.
+#[utoipa::path(
+    post,
+    path = "/v1/lists/{listId}/people",
+    tag = "sharing",
+    operation_id = "findPerson",
+    security(("bearerAuth" = [])),
+    params(("listId" = String, Path)),
+    request_body = FindPersonRequest,
+    responses(
+        (status = OK, description = "Account found", body = FoundPerson),
+        (status = UNAUTHORIZED, description = "Sign in required", body = ErrorResponse),
+        (status = FORBIDDEN, description = "The caller is not the owner", body = ErrorResponse),
+        (status = NOT_FOUND, description = "No such list", body = ErrorResponse),
+        (status = UNPROCESSABLE_ENTITY, description = "The account cannot be invited", body = ErrorResponse),
+        (status = TOO_MANY_REQUESTS, description = "Too many account lookups", body = ErrorResponse),
+    )
+)]
+async fn find_person(
+    State(state): State<AppState>,
+    caller: Caller,
+    PathParams(list): PathParams<String>,
+    JsonBody(body): JsonBody<FindPersonRequest>,
+) -> Result<Json<FoundPerson>, HttpError> {
+    state.sharing.check_invite(caller.user_id, &list).await?;
+    let name = body.account.trim();
+    let user = state
+        .auth
+        .service()
+        .find_user(name)
+        .await?
+        .ok_or_else(account_not_found)?;
+    Ok(Json(FoundPerson {
+        id: user.id.to_string(),
+        name: name.to_owned(),
+    }))
+}
+
 /// Invites an account to a list of the caller's. It gets access once it accepts.
 #[utoipa::path(
     post,
@@ -79,42 +123,48 @@ async fn members(
     params(("listId" = String, Path, description = "The project id of the list")),
     request_body = InviteMemberRequest,
     responses(
-        (status = CREATED, description = "Invited", body = ListMember),
+        (status = CREATED, description = "Invited", body = InvitedMember),
         (status = BAD_REQUEST, description = "Unknown role, or the caller's own account (`VALIDATION_ERROR`)", body = ErrorResponse),
         (status = UNAUTHORIZED, description = "Sign in required", body = ErrorResponse),
         (status = FORBIDDEN, description = "The caller is not the owner", body = ErrorResponse),
         (status = NOT_FOUND, description = "No such list", body = ErrorResponse),
         (status = UNPROCESSABLE_ENTITY, description = "`ACCOUNT_NOT_FOUND`, `ALREADY_MEMBER`, `TOO_MANY_MEMBERS`, `INBOX_NOT_SHARED`, `LIST_NOT_ENCRYPTED`, `MEMBER_NOT_ENCRYPTED` or `MEMBER_ENCRYPTED`", body = ErrorResponse),
-        (status = TOO_MANY_REQUESTS, description = "Too many invitations in a short time (`INVITE_RATE_LIMITED`)", body = ErrorResponse),
+        (status = CONFLICT, description = "The group keys changed (`SHARING_CONFLICT`)", body = ErrorResponse),
     )
 )]
 async fn invite(
     State(state): State<AppState>,
     caller: Caller,
+    user: AuthUser,
     PathParams(list): PathParams<String>,
     JsonBody(body): JsonBody<InviteMemberRequest>,
-) -> Result<(StatusCode, Json<ListMember>), HttpError> {
+) -> Result<(StatusCode, Json<InvitedMember>), HttpError> {
     let role = role(&body.role)?;
     // Before the lookup, so only the owner of a list learns whether an account exists.
-    state.sharing.check_invite(caller.user_id, &list).await?;
+    state.sharing.may_invite(caller.user_id, &list).await?;
     let handle = body.account.trim();
     let account = state
         .auth
         .service()
         .find_user(handle)
         .await?
-        .ok_or_else(|| {
-            DomainError::business_rule(
-                "No account here has this username or email address.",
-                "ACCOUNT_NOT_FOUND",
-            )
-        })?;
+        .filter(|account| account.id.as_uuid() == body.id)
+        .ok_or_else(account_not_found)?;
     let member = NewMember {
         user: account.id.as_uuid(),
         role,
         invited_as: handle.to_owned(),
     };
-    state.sharing.invite(caller.user_id, &list, member).await?;
+    let (keys, answer) = groups::step(
+        &state.auth,
+        user.into_principal(),
+        Change::parse(body.keys)?,
+    );
+    let membership = state
+        .sharing
+        .invite(caller.user_id, &list, member, keys)
+        .await;
+    let keys = answer.finish(membership)?;
     tracing::info!(user_id = %caller.user_id, member_id = %account.id, "api.sharing.invited");
     let invited = ListMember {
         id: account.id.to_string(),
@@ -123,7 +173,13 @@ async fn invite(
         joined: false,
         you: false,
     };
-    Ok((StatusCode::CREATED, Json(invited)))
+    Ok((
+        StatusCode::CREATED,
+        Json(InvitedMember {
+            member: invited,
+            keys,
+        }),
+    ))
 }
 
 /// Changes what a member of the caller's list may do.
@@ -163,8 +219,8 @@ async fn set_role(
 
 /// Removes someone from the caller's list, or takes the caller out of someone else's.
 #[utoipa::path(
-    delete,
-    path = "/v1/lists/{listId}/members/{accountId}",
+    post,
+    path = "/v1/lists/{listId}/members/{accountId}/remove",
     tag = "sharing",
     operation_id = "removeMember",
     security(("bearerAuth" = [])),
@@ -172,8 +228,11 @@ async fn set_role(
         ("listId" = String, Path, description = "The project id of the list"),
         ("accountId" = Uuid, Path),
     ),
+    request_body = RemoveMemberRequest,
     responses(
-        (status = NO_CONTENT, description = "Removed"),
+        (status = OK, description = "Removed", body = RemovedMember),
+        (status = BAD_REQUEST, description = "Invalid key change", body = ErrorResponse),
+        (status = CONFLICT, description = "The group keys changed (`SHARING_CONFLICT`)", body = ErrorResponse),
         (status = UNAUTHORIZED, description = "Sign in required", body = ErrorResponse),
         (status = FORBIDDEN, description = "A member may only remove themselves", body = ErrorResponse),
         (status = NOT_FOUND, description = "No such list or member", body = ErrorResponse),
@@ -183,11 +242,22 @@ async fn set_role(
 async fn remove(
     State(state): State<AppState>,
     caller: Caller,
+    user: AuthUser,
     PathParams((list, account)): PathParams<(String, Uuid)>,
-) -> Result<StatusCode, HttpError> {
-    state.sharing.remove(caller.user_id, &list, account).await?;
+    JsonBody(body): JsonBody<RemoveMemberRequest>,
+) -> Result<Json<RemovedMember>, HttpError> {
+    let (keys, answer) = groups::step(
+        &state.auth,
+        user.into_principal(),
+        Change::parse(body.keys)?,
+    );
+    let membership = state
+        .sharing
+        .remove(caller.user_id, &list, account, keys)
+        .await;
+    let keys = answer.finish(membership)?;
     tracing::info!(user_id = %caller.user_id, member_id = %account, "api.sharing.removed");
-    Ok(StatusCode::NO_CONTENT)
+    Ok(Json(RemovedMember { keys }))
 }
 
 /// The caller's open invitations.
@@ -248,9 +318,21 @@ async fn invitations(
 async fn accept(
     State(state): State<AppState>,
     caller: Caller,
+    user: AuthUser,
     PathParams(id): PathParams<Uuid>,
 ) -> Result<StatusCode, HttpError> {
-    state.sharing.accept(caller.user_id, id).await?;
+    let invitations = state.sharing.invitations(caller.user_id).await?;
+    let invitation = invitations
+        .iter()
+        .find(|invitation| invitation.id == id)
+        .ok_or_else(|| DomainError::not_found("Invitation", id.to_string()))?;
+    let change = group_of(&invitation.project)
+        .map(|group| GroupId::parse(group, "group").map(Change::Accept))
+        .transpose()
+        .map_err(|_| groups::key_not_accepted())?;
+    let (keys, answer) = groups::step(&state.auth, user.into_principal(), change);
+    let membership = state.sharing.accept(caller.user_id, id, keys).await;
+    answer.finish(membership)?;
     tracing::info!(user_id = %caller.user_id, invitation = %id, "api.sharing.accepted");
     Ok(StatusCode::NO_CONTENT)
 }
@@ -276,6 +358,13 @@ async fn decline(
 ) -> Result<StatusCode, HttpError> {
     state.sharing.decline(caller.user_id, id).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+fn account_not_found() -> DomainError {
+    DomainError::business_rule(
+        "No account here has this username or email address.",
+        "ACCOUNT_NOT_FOUND",
+    )
 }
 
 fn role(value: &str) -> Result<Role, DomainError> {

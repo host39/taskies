@@ -65,6 +65,7 @@ taskies-storage = { workspace = true, features = ["s3"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
+sqlx = { workspace = true, features = ["postgres"] }
 tokio = { workspace = true, features = ["sync"] }
 tower = { workspace = true, features = ["util"] }
 tracing = { workspace = true }
