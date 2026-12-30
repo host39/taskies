@@ -91,7 +91,7 @@ async function account(user?: string) {
   };
 }
 
-function addPerson(server: FakeSharing, id = crypto.randomUUID()) {
+function addPerson(server: FakeSharing, id: string = crypto.randomUUID()) {
   const { vault } = createVault(id, serverPublicKey(), 1);
   if (server.people.has(id)) server.updatePerson(id, vault.sharing.publicKey);
   else server.people.set(id, { publicKey: vault.sharing.publicKey, open: false });
