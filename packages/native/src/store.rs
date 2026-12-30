@@ -109,8 +109,8 @@ pub enum StoreError {
     Credentials,
     #[error("SQLite failed: {0}")]
     Sqlite(#[from] rusqlite::Error),
-    #[error("A task changed before this edit could be saved. Try again after refreshing the task.")]
-    StaleTaskWrite,
+    #[error("A record changed in another tab. Copy any unsaved text, then reload before retrying.")]
+    StaleRecordWrite,
     #[error("An attachment file was not ready to save. Try again.")]
     AttachmentStaging,
     #[error("Unknown record kind `{0}`.")]
@@ -191,23 +191,30 @@ fn require_unsealed(db: &Connection) -> Result<(), StoreError> {
     Ok(())
 }
 
-fn verify_tasks(transaction: &Connection, expected: &Rows) -> Result<(), StoreError> {
+fn verify_records(transaction: &Connection, expected: &Change) -> Result<(), StoreError> {
     let mut read =
-        transaction.prepare_cached("SELECT value FROM records WHERE kind = 'tasks' AND id = ?1")?;
-    for task in &expected.put {
-        let Id { id } = serde_json::from_str(task.get())?;
-        let saved: Option<String> = read.query_row([id.as_ref()], |row| row.get(0)).optional()?;
-        let Some(saved) = saved else {
-            return Err(StoreError::StaleTaskWrite);
-        };
-        let saved: serde_json::Value = serde_json::from_str(&saved)?;
-        if saved != serde_json::from_str::<serde_json::Value>(task.get())? {
-            return Err(StoreError::StaleTaskWrite);
+        transaction.prepare_cached("SELECT value FROM records WHERE kind = ?1 AND id = ?2")?;
+    for (kind, rows) in expected {
+        if !KINDS.contains(&kind.as_str()) {
+            return Err(StoreError::Kind(kind.clone()));
         }
-    }
-    for id in &expected.delete {
-        if read.exists([id])? {
-            return Err(StoreError::StaleTaskWrite);
+        for previous in &rows.put {
+            let Id { id } = serde_json::from_str(previous.get())?;
+            let saved: Option<String> = read
+                .query_row(params![kind, id], |row| row.get(0))
+                .optional()?;
+            let Some(saved) = saved else {
+                return Err(StoreError::StaleRecordWrite);
+            };
+            let saved: serde_json::Value = serde_json::from_str(&saved)?;
+            if saved != serde_json::from_str::<serde_json::Value>(previous.get())? {
+                return Err(StoreError::StaleRecordWrite);
+            }
+        }
+        for id in &rows.delete {
+            if read.exists(params![kind, id])? {
+                return Err(StoreError::StaleRecordWrite);
+            }
         }
     }
     Ok(())
@@ -348,7 +355,7 @@ impl Store {
 
     /// Applies every part in one transaction: either all of it is stored, or none.
     pub fn write(&self, change: Change) -> Result<(), StoreError> {
-        self.write_if_tasks_match(change, None)
+        self.write_sync(change, None, None, None).map(|_| ())
     }
 
     pub fn create_secret(&self, id: &str, secret: &str) -> Result<bool, StoreError> {
@@ -376,29 +383,10 @@ impl Store {
         Ok(created == 1)
     }
 
-    /// Rejects the entire write if another transaction changed the expected task rows.
-    pub fn write_if_tasks_match(
-        &self,
-        change: Change,
-        expected_tasks: Option<&Rows>,
-    ) -> Result<(), StoreError> {
-        self.write_with_blobs(change, expected_tasks, None)
-    }
-
-    pub fn write_with_blobs(
-        &self,
-        change: Change,
-        expected_tasks: Option<&Rows>,
-        blobs: Option<&BlobBatch>,
-    ) -> Result<(), StoreError> {
-        self.write_sync(change, expected_tasks, None, blobs)
-            .map(|_| ())
-    }
-
     pub fn write_sync(
         &self,
         change: Change,
-        expected_tasks: Option<&Rows>,
+        expected: Option<&Change>,
         expected_revision: Option<i64>,
         blobs: Option<&BlobBatch>,
     ) -> Result<Option<i64>, StoreError> {
@@ -418,8 +406,8 @@ impl Store {
             return Ok(None);
         }
         let revision = next_revision(&transaction, stored)?;
-        if let Some(expected) = expected_tasks {
-            verify_tasks(&transaction, expected)?;
+        if let Some(expected) = expected {
+            verify_records(&transaction, expected)?;
         }
         if let Some(batch) = blobs {
             promote_blobs(&transaction, &change, batch)?;

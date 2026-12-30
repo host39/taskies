@@ -2,6 +2,7 @@ import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import type { Project } from "@taskies/wasm";
 import { useDragging } from "@web/components/Drag/useDragging";
+import { useRename } from "@web/components/Rename/useRename";
 import { toggleCollapsed } from "@web/components/Shell/collapsed";
 import { useUi } from "@web/components/Shell/ui";
 import { AddProject } from "@web/components/Sidebar/AddProject";
@@ -12,7 +13,7 @@ import { isJoined } from "@web/sync/shares";
 import { colorHex } from "@web/views/colors";
 import { dragId } from "@web/views/drag";
 import { useWorkspace } from "@web/workspace/hooks";
-import { type CSSProperties, type FormEvent, useState } from "react";
+import { type CSSProperties, useState } from "react";
 import { LuChevronDown, LuEye, LuGripVertical, LuUsers } from "react-icons/lu";
 import { NavLink } from "react-router-dom";
 
@@ -33,9 +34,10 @@ export function ProjectItem({ project, count, depth, subprojects, collapsed }: P
   const workspace = useWorkspace();
   const { run } = useUi();
   const dragging = useDragging();
-  const [renaming, setRenaming] = useState(false);
+  const rename = useRename(project.name, (name) =>
+    run(() => workspace.renameProject(project.id, name))
+  );
   const [adding, setAdding] = useState(false);
-  const [name, setName] = useState(project.name);
   const share = useProjectShare(project.id);
   const role = share?.role;
   const joined = isJoined(role);
@@ -45,15 +47,6 @@ export function ProjectItem({ project, count, depth, subprojects, collapsed }: P
     data: { type: "project", id: project.id, label: project.name },
   });
   const target = sortable.isOver && dragging?.type === "task";
-
-  const rename = async (event?: FormEvent) => {
-    event?.preventDefault();
-    if (!renaming) return;
-    setRenaming(false);
-    if (name.trim() && name.trim() !== project.name) {
-      await run(() => workspace.renameProject(project.id, name.trim()));
-    }
-  };
 
   // The nesting depth sets the left padding (`.project-indent` in main.css); phones start wider.
   const indent = { "--indent": `${depth * INDENT}px` } as CSSProperties;
@@ -67,25 +60,15 @@ export function ProjectItem({ project, count, depth, subprojects, collapsed }: P
       }}
       className={sortable.isDragging ? "opacity-40" : undefined}
     >
-      {renaming ? (
-        <form onSubmit={rename} className="px-1" style={{ paddingLeft: 4 + depth * INDENT }}>
+      {rename.editing ? (
+        <form onSubmit={rename.submit} className="px-1" style={{ paddingLeft: 4 + depth * INDENT }}>
           <input
             // biome-ignore lint/a11y/noAutofocus: the field appears because the user chose Rename
             autoFocus
             aria-label="Project name"
             className="text-field py-1.5"
-            value={name}
             maxLength={120}
-            onFocus={(event) => event.target.select()}
-            onChange={(event) => setName(event.target.value)}
-            onBlur={() => rename()}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") {
-                event.preventDefault();
-                setName(project.name);
-                setRenaming(false);
-              }
-            }}
+            {...rename.input}
           />
         </form>
       ) : (
@@ -149,10 +132,7 @@ export function ProjectItem({ project, count, depth, subprojects, collapsed }: P
             <ProjectMenu
               project={project}
               className="md:opacity-0 md:group-focus-within:opacity-100 md:group-hover:opacity-100 md:focus-visible:opacity-100 md:aria-expanded:opacity-100"
-              onRename={() => {
-                setName(project.name);
-                setRenaming(true);
-              }}
+              onRename={rename.start}
               onAddSubproject={() => {
                 toggleCollapsed(`project:${project.id}`, false);
                 setAdding(true);

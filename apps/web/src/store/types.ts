@@ -101,6 +101,12 @@ export type Rows<T> = { put?: T[]; delete?: string[] };
 /** One atomic write: either every part is stored, or none is. */
 export type Change = { [K in Kind]?: Rows<Snapshot[K][number]> };
 
+export class StaleRecordWrite extends Error {
+  constructor() {
+    super("A record changed in another tab. Copy any unsaved text, then reload before retrying.");
+  }
+}
+
 /** A sync credential (Taskies session token, CalDAV password), keyed by account id. */
 export type Secret = { id: string; secret: string };
 
@@ -260,14 +266,14 @@ export interface Store {
   /**
    * Applies records, their device data (including the outbox), and new files in one transaction.
    * Rejects, changing nothing, if any part fails.
-   * When supported, expectedTasks contains the old rows (put) and previously absent IDs (delete).
-   * The same transaction rejects a task write whose saved rows no longer match those expectations.
+   * With expectations, compare old rows (put) and previously absent IDs (delete) in the same
+   * transaction. Reject the entire write if they no longer match.
    * A write with an expected revision returns null if another transaction has changed the store.
    */
   write(
     change: Change,
     device?: DeviceChange,
-    expectedTasks?: Rows<Task>,
+    expected?: Change,
     blobs?: BlobRow[],
     expectedRevision?: number
   ): Promise<number | null | undefined>;

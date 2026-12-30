@@ -43,7 +43,7 @@ const implementations: [string, () => Promise<Store>][] = [
 type FakeChange = Record<string, { put?: unknown[]; delete?: string[] }>;
 type FakeWrite = {
   change: FakeChange;
-  expectedTasks?: { put?: Task[]; delete?: string[] };
+  expected?: Record<string, { put?: { id: string }[]; delete?: string[] }>;
   blobBatch?: { id: string; attachments: string[] };
   expectedRevision?: number;
 };
@@ -98,6 +98,17 @@ function fakeApp(): Invoke {
           .map(([, value]) => JSON.parse(value)),
       ])
     );
+  const verify = (expected: FakeWrite["expected"]) => {
+    for (const [kind, rows] of Object.entries(expected ?? {})) {
+      const current = records.get(kind);
+      if (
+        rows.put?.some((row) => current?.get(row.id) !== JSON.stringify(row)) ||
+        rows.delete?.some((id) => current?.has(id))
+      ) {
+        throw new Error("A record changed in another tab.");
+      }
+    }
+  };
   const commands: Record<string, (args: never, headers?: Record<string, string>) => unknown> = {
     store_load: () => read(KINDS),
     store_load_device: ({ scope }: { scope?: string } = {}) => {
@@ -112,15 +123,9 @@ function fakeApp(): Invoke {
       revision = Math.max(Date.now(), revision + 1);
       return true;
     },
-    store_write: ({ change, expectedTasks, expectedRevision, blobBatch }: FakeWrite) => {
+    store_write: ({ change, expected, expectedRevision, blobBatch }: FakeWrite) => {
       if (expectedRevision !== undefined && expectedRevision !== revision) return null;
-      const tasks = records.get("tasks");
-      if (
-        expectedTasks?.put?.some((task) => tasks?.get(task.id) !== JSON.stringify(task)) ||
-        expectedTasks?.delete?.some((id) => tasks?.has(id))
-      ) {
-        throw new Error("A task changed before this edit could be saved.");
-      }
+      verify(expected);
       const files = blobBatch ? stagedFiles(blobBatch, change) : [];
       const next = Math.max(Date.now(), revision + 1);
       const stamped = structuredClone(change);
@@ -340,6 +345,69 @@ test("a stale task editor cannot overwrite another tab's saved notes", async () 
   });
 });
 
+test("a stale project rename cannot overwrite defaults saved by another tab", async () => {
+  const name = `test-${++counter}`;
+  const first = await IndexedDbStore.open(name);
+  const second = await IndexedDbStore.open(name);
+  opened.push(first, second);
+  const clock = () => 1_800_000_000_000;
+  const author = await Workspace.open(first, clock);
+  const project = await author.addProject("Saved project");
+  const stale = await Workspace.open(second, clock);
+
+  await author.setProjectDefaults(project.id, { priority: 2 });
+  await expect(stale.renameProject(project.id, "Stale rename")).rejects.toThrow(
+    "changed in another tab"
+  );
+  const current = (await second.load()).projects.find(({ id }) => id === project.id);
+  expect(current).toMatchObject({ name: "Saved project", defaults: { priority: 2 } });
+
+  const refreshed = await Workspace.open(second, clock);
+  await refreshed.renameProject(project.id, "Retried rename");
+  expect((await first.load()).projects.find(({ id }) => id === project.id)).toMatchObject({
+    name: "Retried rename",
+    defaults: { priority: 2 },
+  });
+});
+
+test("a rejected stale rename keeps a concurrent task creation visible", async () => {
+  const name = `test-${++counter}`;
+  const first = await IndexedDbStore.open(name);
+  const second = await IndexedDbStore.open(name);
+  opened.push(first, second);
+  const author = await Workspace.open(first);
+  const project = await author.addProject("Saved project");
+  const older = await Workspace.open(second);
+  await author.setProjectDefaults(project.id, { priority: 2 });
+
+  const rename = older.renameProject(project.id, "Stale rename");
+  const creation = older.addTask({ title: "Keep this new task" });
+  await expect(rename).rejects.toThrow("changed in another tab");
+  const created = await creation;
+
+  expect(older.task(created.id)).toEqual(created);
+  expect((await second.load()).tasks).toContainEqual(created);
+});
+
+test("a stale label rename cannot overwrite a colour saved by another tab", async () => {
+  const name = `test-${++counter}`;
+  const first = await IndexedDbStore.open(name);
+  const second = await IndexedDbStore.open(name);
+  opened.push(first, second);
+  const clock = () => 1_800_000_000_000;
+  const author = await Workspace.open(first, clock);
+  const label = await author.addLabel("Saved-label");
+  const stale = await Workspace.open(second, clock);
+
+  await author.recolorLabel(label.id, "violet");
+  await expect(stale.renameLabel(label.id, "Stale-rename")).rejects.toThrow(
+    "changed in another tab"
+  );
+  expect((await first.load()).labels).toMatchObject([
+    { id: label.id, name: "Saved-label", color: "violet" },
+  ]);
+});
+
 test("a stale native task edit leaves the newer task and device metadata intact", async () => {
   const app = fakeApp();
   const first = new NativeStore(app);
@@ -352,9 +420,9 @@ test("a stale native task edit leaves the newer task and device metadata intact"
     second.write(
       { tasks: { put: [{ ...task, notes: "Stale edit" }] } },
       { meta: { put: [{ id: "sync-cursor", seq: 4 }] } },
-      { put: [task] }
+      { tasks: { put: [task] } }
     )
-  ).rejects.toThrow("A task changed");
+  ).rejects.toThrow("changed in another tab");
   expect((await first.load()).tasks[0]?.notes).toEqual("Saved on the other device");
   expect((await first.loadDevice()).meta).toEqual([]);
 });

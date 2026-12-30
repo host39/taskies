@@ -1,6 +1,5 @@
 // In-memory store for tests and for browsers where IndexedDB is unavailable (some private
 // windows). Data is lost on reload.
-import type { Task } from "@taskies/wasm";
 import {
   type BlobRow,
   type Change,
@@ -16,6 +15,7 @@ import {
   type Rows,
   type Secret,
   type Snapshot,
+  StaleRecordWrite,
   type Store,
   type SyncSnapshot,
 } from "@web/store/types";
@@ -72,11 +72,20 @@ export class MemoryStore implements Store {
   async write(
     change: Change,
     device: DeviceChange = {},
-    _expectedTasks?: Rows<Task>,
+    expected?: Change,
     blobs: BlobRow[] = [],
     expectedRevision?: number
   ): Promise<number | null | undefined> {
     if (expectedRevision !== undefined && expectedRevision !== this.revision) return null;
+    for (const [kind, rows] of Object.entries(expected ?? {})) {
+      const current = this.data.get(kind);
+      if (
+        rows.put?.some((row) => JSON.stringify(current?.get(row.id)) !== JSON.stringify(row)) ||
+        rows.delete?.some((id) => current?.has(id))
+      ) {
+        throw new StaleRecordWrite();
+      }
+    }
     const next = Math.max(Date.now(), this.revision + 1);
     if (device.outbox?.put) {
       device = {

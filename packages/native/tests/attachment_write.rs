@@ -19,7 +19,7 @@ fn publishes_staged_files_with_their_records_or_keeps_the_previous_bytes() {
     };
 
     assert!(matches!(
-        store.write_with_blobs(change(), None, Some(&batch)),
+        store.write_sync(change(), None, None, Some(&batch)),
         Err(StoreError::AttachmentStaging)
     ));
     assert_eq!(
@@ -33,7 +33,7 @@ fn publishes_staged_files_with_their_records_or_keeps_the_previous_bytes() {
         .stage_blob("restore", "two", b"second")
         .expect("stage");
     store
-        .write_with_blobs(change(), None, Some(&batch))
+        .write_sync(change(), None, None, Some(&batch))
         .expect("save");
     assert_eq!(
         store.blob("one").expect("first file"),

@@ -6,11 +6,12 @@ import { ConfirmDialog } from "@web/components/Dialog/ConfirmDialog";
 import { ErrorBoundary } from "@web/components/Error/ErrorBoundary";
 import { Menu, type MenuItem } from "@web/components/Menu/Menu";
 import { AddTask } from "@web/components/QuickAdd/AddTask";
+import { useRename } from "@web/components/Rename/useRename";
 import { type Defaults, useUi } from "@web/components/Shell/ui";
 import { useRole } from "@web/sync/hooks";
 import { shiftSection } from "@web/views/board";
 import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
-import { type FormEvent, useId, useState } from "react";
+import { useId, useState } from "react";
 import {
   LuArrowLeft,
   LuArrowRight,
@@ -177,53 +178,27 @@ function SectionTitle({
   const workspace = useWorkspace();
   const { run } = useUi();
   const viewOnly = useRole(section.projectId) === "viewer";
-  const [renaming, setRenaming] = useState(false);
-  const [name, setName] = useState(section.name);
+  const rename = useRename(section.name, (name) =>
+    run(() => workspace.renameSection(section.id, name))
+  );
 
-  const rename = async (event?: FormEvent) => {
-    event?.preventDefault();
-    if (!renaming) return;
-    setRenaming(false);
-    if (name.trim() && name.trim() !== section.name) {
-      await run(() => workspace.renameSection(section.id, name.trim()));
-    }
-  };
-
-  if (!renaming) {
+  if (!rename.editing) {
     return (
       <div className="flex min-w-0 flex-1 items-center">
         <Title id={headingId} title={section.name} count={count} />
-        {!viewOnly && (
-          <RenameButton
-            name={section.name}
-            onRename={() => {
-              setName(section.name);
-              setRenaming(true);
-            }}
-          />
-        )}
+        {!viewOnly && <RenameButton name={section.name} onRename={rename.start} />}
       </div>
     );
   }
   return (
-    <form onSubmit={rename} className="flex-1">
+    <form onSubmit={rename.submit} className="flex-1">
       <input
         // biome-ignore lint/a11y/noAutofocus: the field appears because the user chose Rename
         autoFocus
         aria-label="Section name"
         className="text-field py-1 font-bold"
-        value={name}
         maxLength={120}
-        onFocus={(event) => event.target.select()}
-        onChange={(event) => setName(event.target.value)}
-        onBlur={() => rename()}
-        onKeyDown={(event) => {
-          if (event.key === "Escape") {
-            event.preventDefault();
-            setName(section.name);
-            setRenaming(false);
-          }
-        }}
+        {...rename.input}
       />
     </form>
   );

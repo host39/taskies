@@ -82,6 +82,23 @@ describe("backup import", () => {
     expect(target.getState().tasks.map((task) => task.title)).toEqual(["Only here"]);
   });
 
+  test("a valid backup replaces a damaged Inbox on this device", async () => {
+    const { workspace: source } = await filled();
+    const { data } = openBackup(exportBackup(source.snapshot(), { app: "test", now: Date.now() }));
+    const store = new MemoryStore();
+    await store.write({ projects: { put: [{ ...source.inbox(), name: "" }] } });
+    const target = await Workspace.open(store, () => source.inbox().createdAt + 1);
+    expect(target.quarantined("projects", INBOX)).toBe(true);
+
+    const plan = planImport(data, target.snapshot(), { mode: "replace", now: 1, inbox: INBOX });
+    expect(plan.change.projects?.put).toContainEqual(source.inbox());
+    await target.importBackup(plan.change);
+
+    expect((await store.load()).projects).toContainEqual(source.inbox());
+    expect(target.quarantined("projects", INBOX)).toBe(false);
+    expect(target.snapshot()).toEqual(source.snapshot());
+  });
+
   test("merging the same backup twice changes nothing the second time", async () => {
     const { workspace: source } = await filled();
     const bytes = exportBackup(source.snapshot(), { app: "test", now: Date.now() });

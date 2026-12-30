@@ -2,11 +2,12 @@ import type { Label } from "@taskies/wasm";
 import { ConfirmDialog } from "@web/components/Dialog/ConfirmDialog";
 import { Menu } from "@web/components/Menu/Menu";
 import { ColorDialog } from "@web/components/Pickers/ColorDialog";
+import { useRename } from "@web/components/Rename/useRename";
 import { useUi } from "@web/components/Shell/ui";
 import { labelPath } from "@web/routes/path";
 import { colorHex } from "@web/views/colors";
 import { useWorkspace } from "@web/workspace/hooks";
-import { type FormEvent, useState } from "react";
+import { useState } from "react";
 import { LuPalette, LuPencil, LuTag, LuTrash2 } from "react-icons/lu";
 import { NavLink, useMatch, useNavigate } from "react-router-dom";
 
@@ -21,18 +22,8 @@ export function LabelItem({ label, count }: LabelItemProps) {
   const { run } = useUi();
   const navigate = useNavigate();
   const here = useMatch(labelPath(label.id)) !== null;
-  const [renaming, setRenaming] = useState(false);
-  const [name, setName] = useState(label.name);
+  const rename = useRename(label.name, (name) => run(() => workspace.renameLabel(label.id, name)));
   const [dialog, setDialog] = useState<"color" | "delete" | null>(null);
-
-  const rename = async (event?: FormEvent) => {
-    event?.preventDefault();
-    if (!renaming) return;
-    setRenaming(false);
-    if (name.trim() && name.trim() !== label.name) {
-      if (!(await run(() => workspace.renameLabel(label.id, name.trim())))) setName(label.name);
-    }
-  };
 
   const remove = async () => {
     setDialog(null);
@@ -42,25 +33,15 @@ export function LabelItem({ label, count }: LabelItemProps) {
 
   return (
     <li className="group relative">
-      {renaming ? (
-        <form onSubmit={rename} className="px-1">
+      {rename.editing ? (
+        <form onSubmit={rename.submit} className="px-1">
           <input
             // biome-ignore lint/a11y/noAutofocus: the field appears because the user chose Rename
             autoFocus
             aria-label="Label name"
             className="text-field py-1.5"
-            value={name}
             maxLength={60}
-            onFocus={(event) => event.target.select()}
-            onChange={(event) => setName(event.target.value)}
-            onBlur={() => rename()}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") {
-                event.preventDefault();
-                setName(label.name);
-                setRenaming(false);
-              }
-            }}
+            {...rename.input}
           />
         </form>
       ) : (
@@ -88,10 +69,7 @@ export function LabelItem({ label, count }: LabelItemProps) {
                 {
                   label: "Rename",
                   icon: LuPencil,
-                  onSelect: () => {
-                    setName(label.name);
-                    setRenaming(true);
-                  },
+                  onSelect: rename.start,
                 },
                 { label: "Colour", icon: LuPalette, onSelect: () => setDialog("color") },
                 {
