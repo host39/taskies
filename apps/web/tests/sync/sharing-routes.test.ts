@@ -86,6 +86,23 @@ describe("RSAuth sharing routes", () => {
 });
 
 describe("Taskies sharing routes", () => {
+  test("requires a current membership to authorize comparison of lists", async () => {
+    const owner = { id: "owner", name: "Owner", role: "owner", joined: true, you: false };
+    const caller = { id: "caller", name: "Caller", role: "viewer", joined: true, you: true };
+    const sharing = new Sharing(input.account.url, "token", async (url) => {
+      const path = new URL(url).pathname;
+      if (path.endsWith("/missing/members")) return new Response(null, { status: 404 });
+      if (path.endsWith("/unavailable/members")) return new Response(null, { status: 503 });
+      const joined = path.endsWith("/joined/members");
+      return Response.json({ items: [owner, { ...caller, joined }], total: 2 });
+    });
+
+    expect(await sharing.role("joined")).toBe("viewer");
+    expect(await sharing.role("pending")).toBeUndefined();
+    expect(await sharing.role("missing")).toBeUndefined();
+    await expect(sharing.role("unavailable")).rejects.toThrow("The server answered 503.");
+  });
+
   test("finds a person and sends the invitation and key plan together", async () => {
     const id = crypto.randomUUID();
     const keys = { history: crypto.randomUUID(), position: 9 };

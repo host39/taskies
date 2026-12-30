@@ -13,6 +13,7 @@ import {
   completeAll,
   completeForever,
   completeTree,
+  copyList,
   createAttachment,
   createEntry,
   createFilter,
@@ -24,7 +25,9 @@ import {
   type EntryPatch,
   type FilterInput,
   type Label,
+  type ListData,
   type Move,
+  mergeList,
   moveCard,
   moveToAccount,
   type NewEntry,
@@ -810,6 +813,53 @@ export class Workspace {
     }
   }
 
+  /** Makes an independent list with fresh IDs under the selected account. */
+  async importListCopy(source: ListData, account: string): Promise<Project> {
+    const { project, sections, tasks } = copyList(
+      source,
+      this.id(),
+      account,
+      source.sections.map(() => this.id()),
+      source.tasks.map(() => this.id())
+    );
+    await this.commit("List copied", {
+      projects: { put: [project] },
+      sections: { put: sections },
+      tasks: { put: tasks },
+    });
+    return project;
+  }
+
+  /** Writes only the reviewed merge. The normal store transaction also checks touched task rows. */
+  async mergeReviewedLists(
+    source: ListData,
+    destination: ListData,
+    account: string
+  ): Promise<void> {
+    const before = this.state;
+    if (!matchesList(before, source) || !matchesList(before, destination)) {
+      throw new Error("One of the lists changed. Review the current lists before merging again.");
+    }
+    const owners = recordAccounts(
+      [source, destination].map(({ project }) => ({ kind: "projects" as const, id: project.id })),
+      before
+    );
+    if (!account || !owners.every((owner) => owner === account)) {
+      throw new Error("Both lists must belong to this Taskies account.");
+    }
+    const { sections, tasks } = mergeList(
+      { ...source, project: { ...source.project, account } },
+      { ...destination, project: { ...destination.project, account } },
+      source.sections.map(() => this.id()),
+      source.tasks.map(() => this.id())
+    );
+    if (!sections.length && !tasks.length) return;
+    await this.commit("Lists merged", {
+      ...(sections.length ? { sections: { put: sections } } : {}),
+      ...(tasks.length ? { tasks: { put: tasks } } : {}),
+    });
+  }
+
   // Sections
 
   async addSection(projectId: string, name: string): Promise<Section> {
@@ -1197,6 +1247,31 @@ export function pick(state: State): Snapshot {
     timeEntries: state.timeEntries,
     attachments: state.attachments,
   };
+}
+
+/** Reads the project and the rows that belong to that list. */
+export function listData(
+  data: Pick<Snapshot, "projects" | "sections" | "tasks">,
+  id: string
+): ListData | undefined {
+  const project = data.projects.find((item) => item.id === id);
+  if (!project || project.inbox) return;
+  return {
+    project,
+    sections: data.sections.filter((row) => row.projectId === id),
+    tasks: data.tasks.filter((row) => row.projectId === id),
+  };
+}
+
+function matchesList(state: State, expected: ListData): boolean {
+  const live = listData(state, expected.project.id);
+  return (
+    live?.project === expected.project &&
+    live.sections.length === expected.sections.length &&
+    live.sections.every((row, i) => row === expected.sections[i]) &&
+    live.tasks.length === expected.tasks.length &&
+    live.tasks.every((row, i) => row === expected.tasks[i])
+  );
 }
 
 /** Lowercase hexadecimal. */

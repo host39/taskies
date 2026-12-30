@@ -10,8 +10,9 @@ import { PrefBlock, PrefGroup, PrefItem, PrefOption } from "@web/components/Sett
 import { message } from "@web/components/Shell/ui";
 import { StatusNotice } from "@web/components/Status/StatusNotice";
 import { log } from "@web/logging";
+import { useSync, useSyncState } from "@web/sync/hooks";
 import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
-import { INBOX, pick } from "@web/workspace/workspace";
+import { INBOX, listData, pick } from "@web/workspace/workspace";
 import { type ChangeEvent, type FormEvent, useId, useMemo, useRef, useState } from "react";
 import { LuFileArchive, LuTriangleAlert, LuUpload } from "react-icons/lu";
 
@@ -219,12 +220,114 @@ export function ImportBackup() {
         />
       )}
 
+      {stage === "preview" && opened && (
+        <ImportListCopy
+          opened={opened}
+          onApply={(list, account) => {
+            const source = listData(opened.data, list);
+            if (!source) return;
+            setError(null);
+            setStage("working");
+            setStep("Importing the list copy");
+            void workspace.importListCopy(source, account).then(
+              (project) => {
+                setResult(`Created ${project.name} as a separate list.`);
+                reset();
+                setStage("done");
+              },
+              (error: unknown) => {
+                setError(message(error));
+                setStage("preview");
+              }
+            );
+          }}
+        />
+      )}
+
       {stage === "done" && result && (
         <p role="status" className="px-4 text-sm text-today">
           Backup imported. {result}
         </p>
       )}
     </div>
+  );
+}
+
+/** Copy one named list without applying a backup merge or replacement. */
+function ImportListCopy({
+  opened,
+  onApply,
+}: {
+  opened: OpenedBackup;
+  onApply: (project: string, account: string) => void;
+}) {
+  const sync = useSync();
+  const { accounts } = useSyncState();
+  const id = useId();
+  const [pickedList, setPickedList] = useState("");
+  const [pickedAccount, setPickedAccount] = useState("");
+  const lists = opened.data.projects.filter((project) => !project.inbox && project.id !== INBOX);
+  const destinations = accounts.filter(
+    (account) =>
+      account.kind === "taskies" && sync?.secret(account.id) && sync.encryption(account.id).unlocked
+  );
+  if (!lists.length || !destinations.length) return null;
+  const list = lists.find(({ id }) => id === pickedList) ?? lists[0];
+  const destination = destinations.find(({ id }) => id === pickedAccount) ?? destinations[0];
+  return (
+    <PrefGroup title="Import a List Copy">
+      <PrefBlock>
+        <form
+          className="space-y-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            onApply(list.id, destination.id);
+          }}
+        >
+          <p>
+            Copies the list, its sections, and its tasks into the selected account. Attachments,
+            labels, reminders, links, tracked time, and personal settings stay in the backup.
+          </p>
+          <div className="flex flex-wrap gap-3">
+            <label className="field-label" htmlFor={`${id}-list`}>
+              List
+              <select
+                id={`${id}-list`}
+                className="text-field"
+                value={list.id}
+                onChange={(event) => setPickedList(event.target.value)}
+              >
+                {lists.map((project) => (
+                  <option key={project.id} value={project.id}>
+                    {project.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field-label" htmlFor={`${id}-account`}>
+              Taskies Account
+              <select
+                id={`${id}-account`}
+                className="text-field"
+                value={destination.id}
+                onChange={(event) => setPickedAccount(event.target.value)}
+              >
+                {destinations.map((account) => (
+                  <option key={account.id} value={account.id}>
+                    {account.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <div className="pref-actions">
+            <button type="submit" className="primary-button">
+              Import as Separate List
+            </button>
+          </div>
+        </form>
+      </PrefBlock>
+    </PrefGroup>
   );
 }
 
