@@ -69,6 +69,7 @@ import {
   type SharingSeen,
   sharingSeenSchema,
 } from "@web/sync/groups";
+import { projectAccounts } from "@web/sync/outbox";
 import { accountRequest } from "@web/sync/request";
 import {
   joinedRestoreRecords,
@@ -359,13 +360,13 @@ type Opened = { data: unknown; current: boolean };
 /** A record to write back in the current form: its data, and the version it was read at. */
 type Repair = { kind: Kind; id: string; data: unknown; updatedAt: number; base: number };
 
-/** One run's work and results. */
 /** Keeps errors about malformed file keys independent of their contents. */
 function fileKeyText(key: unknown): string {
   if (typeof key !== "string") throw new Error(UNREADABLE);
   return key;
 }
 
+/** One run's work and results. */
 class Run {
   readonly remote: Change = {};
   readonly observed = new Map<string, boolean>();
@@ -432,7 +433,8 @@ class Run {
     private readonly attachmentRecords: RunInput["attachmentRecords"],
     private readonly readRetired: () => Promise<RetiredKey[]>
   ) {
-    const own = snapshot.projects.filter((project) => project.account === account);
+    const accounts = projectAccounts(snapshot.projects);
+    const own = snapshot.projects.filter(({ id }) => accounts.get(id) === account);
     this.present = new Set(own.map(({ id }) => id));
     this.listNames = new Map(own.map(({ id, name }) => [id, name]));
     this.mine = new Set([...this.present].filter((id) => !this.joined(id)));

@@ -10,7 +10,7 @@ This change requires a fresh server database. Keep a separate copy of the old da
 
 [RSAuth](https://github.com/atb00ker/rsauth/blob/8a9bf23d790d3cffe1d76754bcb9e326219d3cbc/docs/integration.md#14-encrypting-application-data) creates and manages the account vault and sharing key. The vault header records who can open the vault. Each client remembers the last verified vault state for that server and account. Before opening or writing data, it uses RSAuth to compare that memory, the header and the verified history of retired keys.
 
-With server access enabled, a signed-in device can open through `/api/auth/vault/open` without a separate passphrase. A new device with an **Only My Devices** vault needs an unlock method established on an open device. The client pauses if it cannot verify that the vault belongs to the account it remembers. A vault reset is distinct from key rotation and leaves earlier data on previously synced devices, subject to local data availability.
+With server access enabled, a signed-in device can open through `/api/auth/vault/open` without a separate passphrase. A new device with an **Only My Devices** vault needs an unlock method established on an open device. The client pauses if it cannot verify that the vault belongs to the account it remembers. **Start Over** deletes the account’s synced data, including lists it owns and shares with other people. Earlier data may still be available on a previously synced device or in a backup.
 
 ### Where a Device Keeps the Key
 
@@ -92,6 +92,10 @@ An authorized server job can open data only while the account permits server acc
 ## Shared Lists
 
 You can share an encrypted list without comparing codes. An invitation shows who sent it. Choose **Open Invitation** to accept their sharing key and see the list name. Choose **Join** to join the list, or **Decline** to turn it down.
+
+A list uses an RSAuth group key from its first synced save. The first invitation reuses that key, so existing records stay sealed. The Inbox uses account encryption.
+
+If the list you join and an accessible list came from the same original, Taskies offers to keep both or merge tasks into an editable list. When both lists have a version of a task, the newer edit wins. The merge keeps destination-only tasks and leaves the incoming list available.
 
 With **Only My Devices**, open the list of people and choose **Not Compared** under a name to check the person's code. Ask them to read you their sharing code in person or on a call. Check every digit before marking it **Compared**. The other person can check your code in the same way. Until you compare, you cannot tell whether the server gave you someone else's key.
 

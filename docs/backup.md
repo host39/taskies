@@ -137,6 +137,8 @@ The report counts, per collection, rows added, updated, skipped, and removed, an
 
 The app imports into this device’s workspace. An existing project keeps its current account, and a new project starts locally. An account ID from the backup does not choose a server. Changes to projects already in an account follow the normal sync and sharing rules.
 
+**Import as Separate List** copies one list, its sections and its tasks into the selected Taskies account. It starts private, with new IDs. Taskies stores the original identities in the encrypted data so it can identify a matching list after someone joins it. Attachments, labels, reminders, links, tracked time and personal settings remain in the backup and can be restored using the full import.
+
 ## Selected Projects
 
 "Selected projects" exports those projects with their sub-projects, their sections and tasks, the time entries and attachments (records and files) of those tasks, the labels those tasks use, and the view settings of those projects and labels. Saved filters and unknown collections are left out, and `manifest.projects` lists the chosen ids. Imported into another device, references to projects outside the backup are repaired as above.

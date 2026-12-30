@@ -8,7 +8,7 @@ import type { Snapshot } from "@web/store/types";
 import { GroupError, type Groups, type PersonKey } from "@web/sync/groups";
 import { useSync, useSyncState } from "@web/sync/hooks";
 import { projectAccounts } from "@web/sync/outbox";
-import type { ListInvitation, ListRole, Sharing } from "@web/sync/shares";
+import { isJoined, type ListInvitation, type ListRole, type Sharing } from "@web/sync/shares";
 import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
 import { listData } from "@web/workspace/workspace";
 import { type ReactNode, useEffect, useState } from "react";
