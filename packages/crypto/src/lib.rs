@@ -9,6 +9,8 @@ use rsauth::vault::encoding::decode;
 use rsauth::vault::{Envelope, FileOpener, FileSealer, Kid, RECORD_PADDING, Random, VaultError};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
+use uuid::Builder;
 
 #[cfg(feature = "testing")]
 pub mod testing;
@@ -30,6 +32,20 @@ const OWN: &str = "taskies/own/v1";
 const FILE: &str = "taskies/file/v1";
 /// How every encrypted file starts.
 const FILE_MAGIC: &[u8] = b"RSF1";
+
+/// A stable RSAuth group ID for a list in the owner's account.
+pub fn list_group(owner: &str, list: &str) -> String {
+    let mut digest = Sha256::new();
+    digest.update(b"taskies/list-group/v1\0");
+    for field in [owner, list] {
+        digest.update((field.len() as u64).to_be_bytes());
+        digest.update(field.as_bytes());
+    }
+    let digest = digest.finalize();
+    let mut bytes = [0; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    Builder::from_custom_bytes(bytes).into_uuid().to_string()
+}
 
 /// A record of a shared list, encrypted for its members. The server reads the list, to know who
 /// gets the record, and the group, to check the key.
