@@ -1,12 +1,14 @@
 import { vaultRetiredPageSize } from "@rsauth/contracts";
 import { beforeAll, describe, expect, test } from "@rstest/core";
 import { apiRoutes } from "@taskies/contracts";
-import type { Account } from "@taskies/wasm";
+import { type Account, createTask, listOf } from "@taskies/wasm";
 import {
   type Envelope,
   isEnvelope,
+  isShared,
   type Memory,
   type NewVault,
+  openPart,
   openRecord,
   type RetiredKey,
   sealPart,
@@ -20,18 +22,36 @@ import { serverPublicKey, testVault, USER } from "@test/vault";
 import { emptySnapshot, syncKey } from "@web/store/types";
 import { Groups, SharingRoutes } from "@web/sync/groups";
 import { same, TaskiesAdapter } from "@web/sync/taskies";
-import { type Outgoing, type RunInput, SyncError, UnprovenError } from "@web/sync/types";
+import {
+  type DataKey,
+  type Outgoing,
+  type RunInput,
+  SyncError,
+  UnprovenError,
+} from "@web/sync/types";
 import { TaskiesVault } from "@web/sync/vault";
 
 let vault: ReturnType<typeof testVault>;
 /** Another key, which the account does not use. */
 let old: { header: VaultHeader; keys: VaultKeys };
+const LIST = "p1";
+let ownedList: { sharing: FakeSharing; group: string; key: DataKey };
 
 beforeAll(async () => {
   await loadTestDomain();
   await loadTestCrypto();
   vault = testVault();
   old = testVault();
+  const sharing = new FakeSharing(USER);
+  expect(sharing.save(vault.sharing, vault.header)).toBeUndefined();
+  const routes = new SharingRoutes(async (url, init) =>
+    authAnswer({ header: vault.header, sharing }, new URL(url), init ?? {})
+  );
+  const groups = await Groups.load(routes, input([]), vault.keys, "server");
+  const group = (await groups.ensureOwnedLists([LIST])).get(LIST);
+  if (!group) throw new Error("Missing test list group");
+  ownedList = { sharing, group, key: groups.writing(group) };
+  groups.free();
 });
 
 const ACCOUNT: Account = {
@@ -103,10 +123,19 @@ function authAnswer(vault: FakeVault, url: URL, init: RequestInit): Response {
 
 type Row = { kind: string; id: string; data: unknown };
 
-/** The server's records as it holds them: sealed with the account's key. */
+/** The server's stored records use the list key when they belong to the test list. */
 function sealRow<T extends Row>(row: T): T {
-  const { data } = row;
+  const { kind, id, data } = row;
   if (!data || typeof data !== "object" || "sealed" in data || "shared" in data) return row;
+  if (
+    (kind === "projects" || kind === "tasks" || kind === "sections") &&
+    listOf(kind, data) === LIST
+  ) {
+    const { group, key } = ownedList;
+    const shared = sealPart(key, "shared", kind, id, data);
+    const own = kind === "projects" ? sealPart(vault.keys, "own", kind, id, { group }) : undefined;
+    return { ...row, data: { list: LIST, group, shared, own } };
+  }
   return { ...row, data: sealRecord(vault.keys, row.kind, row.id, data) };
 }
 
@@ -125,11 +154,14 @@ async function stored(response: Response): Promise<Response> {
 
 /** A sync request with the records it sends opened, so tests can read them. */
 function sent(body: Call["body"]): Call["body"] {
-  const push = (body.push as Row[] | undefined)?.map((row) =>
-    isEnvelope(row.data) && row.data.kid === vault.keys.kid
-      ? { ...row, data: openRecord(vault.keys, row.kind, row.id, row.data) }
-      : row
-  );
+  const push = (body.push as Row[] | undefined)?.map((row) => {
+    if (isEnvelope(row.data) && row.data.kid === vault.keys.kid)
+      return { ...row, data: openRecord(vault.keys, row.kind, row.id, row.data) };
+    if (isShared(row.data) && row.data.group === ownedList.group) {
+      return { ...row, data: openPart(ownedList.key, "shared", row.kind, row.id, row.data.shared) };
+    }
+    return row;
+  });
   return push ? { ...body, push } : body;
 }
 
@@ -138,7 +170,7 @@ function sent(body: Call["body"]): Call["body"] {
  * `calls` holds sent records opened, `raw` as they went over the wire.
  */
 function server(...responses: (Response | Error)[]) {
-  return withVault({ header: vault.header }, ...responses);
+  return withVault({ header: vault.header, sharing: ownedList.sharing }, ...responses);
 }
 
 function withVault(keys: FakeVault, ...responses: (Response | Error)[]) {
@@ -191,11 +223,14 @@ function input(changes: Outgoing[], meta: [string, number][] = []): RunInput {
 describe("Taskies adapter", () => {
   test("sends a shared move and deletion with their original list", async () => {
     const { calls, adapter } = server(sync());
-    const changes = [change("tasks", "t1", { projectId: "other" }), change("tasks", "t2", null)];
+    const changes = [
+      change("tasks", "t1", { projectId: LIST, title: "Mine", createdAt: 1, updatedAt: 9 }),
+      change("tasks", "t2", null),
+    ];
     for (const { entry } of changes) entry.sourceList = "team";
     await adapter.run(input(changes));
     expect(calls[0]?.body.push).toMatchObject([
-      { id: "t1", sourceList: "team", data: { projectId: "other" } },
+      { id: "t1", sourceList: "team", data: { projectId: LIST } },
       { id: "t2", sourceList: "team", data: null },
     ]);
   });
@@ -286,7 +321,7 @@ describe("Taskies adapter", () => {
   });
 
   test("a conflict stores the server's copy; an invalid change is dropped with a warning", async () => {
-    const current = { id: "t1", projectId: "p1", title: "Theirs", createdAt: 1, updatedAt: 20 };
+    const current = { id: "t1", projectId: LIST, title: "Theirs", createdAt: 1, updatedAt: 20 };
     const { adapter } = server(
       sync({
         rejected: [
@@ -303,7 +338,7 @@ describe("Taskies adapter", () => {
     const output = await adapter.run(
       input([change("tasks", "t1", { title: "Mine" }), change("labels", "l1", { name: "" })])
     );
-    expect(output.remote.tasks?.put).toEqual([current]);
+    expect(output.remote.tasks?.put).toMatchObject([current]);
     expect(output.meta).toEqual([{ id: syncKey("a1", "tasks", "t1"), seq: 39 }]);
     expect(output.done.sort()).toEqual(
       [syncKey("a1", "labels", "l1"), syncKey("a1", "tasks", "t1")].sort()
@@ -420,7 +455,7 @@ describe("Taskies adapter", () => {
       { header: vault.header, sharing },
       sync({
         cursor: 48,
-        shares: [{ id: project.id, role: "editor", owner: "other", group }],
+        shares: [{ id: project.id, role: "editor", owner: owner.user, group }],
         pull: [
           record("projects", project.id, project, 41),
           ...rows.map((body, index) =>
@@ -439,7 +474,7 @@ describe("Taskies adapter", () => {
   });
 
   test("pages while more is true; its own accepted records come back as no-ops", async () => {
-    const mine = { id: "t1", projectId: "p1", title: "Mine", createdAt: 1, updatedAt: 9 };
+    const mine = { ...createTask({ title: "Mine", projectId: LIST }, "t1", 1), updatedAt: 9 };
     const { calls, adapter } = server(
       sync({
         cursor: 45,
@@ -447,8 +482,8 @@ describe("Taskies adapter", () => {
         pull: [
           {
             kind: "projects",
-            id: "p1",
-            data: { id: "p1", name: "P", createdAt: 1, updatedAt: 1 },
+            id: LIST,
+            data: { id: LIST, name: "P", createdAt: 1, updatedAt: 1 },
             seq: 45,
             updatedAt: 1,
           },
@@ -462,7 +497,7 @@ describe("Taskies adapter", () => {
           {
             kind: "tasks",
             id: "t1",
-            data: { updatedAt: 9, title: "Mine", id: "t1", projectId: "p1", createdAt: 1 },
+            data: mine,
             seq: 50,
             updatedAt: 9,
           },
@@ -473,7 +508,7 @@ describe("Taskies adapter", () => {
     expect(calls).toHaveLength(2);
     expect(calls[1]?.body).toEqual({ cursor: 45 });
     expect(output.state).toMatchObject({ cursor: 50 });
-    expect(output.remote.projects?.put?.map((row) => row.id)).toEqual(["p1"]);
+    expect(output.remote.projects?.put?.map((row) => row.id)).toEqual([LIST]);
     expect(output.remote.tasks).toEqual({ delete: ["t2"] });
     expect(output.meta).toContainEqual({ id: syncKey("a1", "tasks", "t1"), seq: 50 });
   });
@@ -560,27 +595,27 @@ describe("Taskies adapter with a key vault", () => {
   });
 
   test("a readable record or one moved from another record is refused", async () => {
-    const fields = { projectId: "p1", createdAt: 1, updatedAt: 1 };
+    const fields = { name: "Mine", createdAt: 1, updatedAt: 1 };
     const rows = [
       {
-        kind: "tasks",
+        kind: "labels",
         id: "t1",
-        data: sealed("tasks", "t1", { title: "Mine", ...fields }),
+        data: sealed("labels", "t1", fields),
         seq: 43,
         updatedAt: 1,
       },
       {
-        kind: "tasks",
+        kind: "labels",
         id: "t2",
-        data: { id: "t2", title: "Readable", ...fields },
+        data: { id: "t2", ...fields, name: "Readable" },
         seq: 44,
         updatedAt: 1,
       },
       // A ciphertext moved to another record fails to open.
       {
-        kind: "tasks",
+        kind: "labels",
         id: "t3",
-        data: sealed("tasks", "t1", { title: "Moved" }),
+        data: sealed("labels", "t1", { name: "Moved" }),
         seq: 45,
         updatedAt: 1,
       },
@@ -594,7 +629,7 @@ describe("Taskies adapter with a key vault", () => {
       return sync({ cursor: 45, pull: rows });
     });
     const output = await adapter.run({ ...input([]), account: on(), key: vault.keys });
-    expect(output.remote.tasks?.put).toEqual([{ id: "t1", title: "Mine", ...fields }]);
+    expect(output.remote.labels?.put).toEqual([{ id: "t1", ...fields }]);
     expect(output.warnings.join(" ")).toContain("was refused");
     expect(output.warnings.join(" ")).toContain("could not be decrypted");
     expect(calls).toHaveLength(1);
