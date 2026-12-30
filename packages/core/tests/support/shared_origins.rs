@@ -4,12 +4,13 @@ use serde_json::json;
 use taskies_crypto::list_group;
 
 use crate::domains::sharing::{KeyStep, NewMember, Role, list_of};
-use crate::domains::sync::{Change, Kind};
-use crate::testing::sharing::{Device, World, at, list, refusal, sealed, task};
+use crate::domains::sync::{Change, Kind, SyncService};
+use crate::testing::e2ee;
+use crate::testing::sharing::{Device, REPLACED, World, at, list, refusal, rule, sealed, task};
 
 impl World {
     /// Each editor sees the first joined list. Only a change originating there may affect it.
-    pub async fn checks_origins(&self, encrypted: bool) {
+    pub async fn checks_origins(&mut self, encrypted: bool) {
         self.seed_origins(encrypted).await;
         let home = (self.owner, "home");
         let away = (self.stranger, "club");
@@ -78,8 +79,9 @@ impl World {
         }
     }
 
-    async fn seed_origins(&self, encrypted: bool) {
+    async fn seed_origins(&mut self, encrypted: bool) {
         if encrypted {
+            self.sync = SyncService::new(self.records.clone()).vaults(self.vaults.clone());
             for user in [self.owner, self.stranger, self.editor, self.viewer] {
                 self.vaults.0.lock().expect("vault").insert(user);
                 self.enter(user, &list_group(&self.owner.to_string(), "home"));
@@ -140,5 +142,85 @@ impl World {
             base: None,
         };
         assert_eq!(original.sync(self, vec![restore]).await.accepted.len(), 1);
+    }
+}
+
+impl World {
+    pub async fn checks_private_group(&mut self) {
+        self.sync = SyncService::new(self.records.clone()).vaults(self.vaults.clone());
+        let group = list_group(&self.owner.to_string(), "books");
+        for user in [self.owner, self.viewer] {
+            self.vaults.0.lock().expect("vault").insert(user);
+            self.enter(user, &group);
+        }
+        let mut owner = Device::new(self.owner);
+        let mut viewer = Device::new(self.viewer);
+        let project = sealed(
+            self.owner,
+            Kind::Projects,
+            "books",
+            "books",
+            "Books",
+            Some("mine"),
+        );
+        let task = sealed(
+            self.owner,
+            Kind::Tasks,
+            "read",
+            "books",
+            "Read",
+            Some("mine"),
+        );
+        let mut account_only = project.clone();
+        account_only.data = Some(e2ee::envelope("projects", "books", &json!({"id":"books"})));
+        assert_eq!(rule(&owner.sync(self, vec![account_only]).await), REPLACED);
+        assert_eq!(
+            rule(&viewer.sync(self, vec![project.clone()]).await),
+            REPLACED
+        );
+
+        let saved = owner.sync(self, vec![project.clone(), task.clone()]).await;
+        assert_eq!(saved.accepted.len(), 2, "{:?}", saved.rejected);
+        let mut second = Device::new(self.owner);
+        let private = second.sync(self, Vec::new()).await;
+        assert!(private.shares.expect("shares").is_empty());
+        assert_eq!(second.get(Kind::Projects, "books"), project.data.as_ref());
+        assert_eq!(second.get(Kind::Tasks, "read"), task.data.as_ref());
+
+        let member = NewMember {
+            user: self.viewer,
+            role: Role::Viewer,
+            invited_as: "viewer".into(),
+        };
+        self.sharing
+            .invite(self.owner, "books", member, KeyStep::none())
+            .await
+            .expect("invite");
+        viewer.sync(self, Vec::new()).await;
+        assert!(viewer.records.is_empty());
+        let open = self.sharing.invitations(self.viewer).await.expect("open");
+        self.accept(self.viewer, open[0].id).await.expect("accept");
+        let joined = viewer.sync(self, Vec::new()).await;
+        let shares = joined.shares.expect("joined");
+        assert_eq!(shares.len(), 1);
+        assert_eq!(shares[0].group.as_deref(), Some(group.as_str()));
+        assert_eq!(shares[0].role, Role::Viewer);
+        for (kind, change) in [(Kind::Projects, &project), (Kind::Tasks, &task)] {
+            let row = viewer.get(kind, &change.id).expect("visible");
+            assert_eq!(
+                row["shared"],
+                change.data.as_ref().expect("sealed")["shared"]
+            );
+            assert!(row.get("own").is_none());
+        }
+        let mut edit = at(task.clone(), 20);
+        edit.source_list = Some("books".into());
+        assert_eq!(
+            refusal(&viewer.sync(self, vec![edit]).await),
+            "You can only view this list."
+        );
+        owner.sync(self, Vec::new()).await;
+        assert_eq!(owner.get(Kind::Projects, "books"), project.data.as_ref());
+        assert_eq!(owner.get(Kind::Tasks, "read"), task.data.as_ref());
     }
 }

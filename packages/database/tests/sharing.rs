@@ -537,3 +537,21 @@ async fn a_membership_serialization_failure_rolls_back_the_key_change(pool: PgPo
             .is_empty()
     );
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn a_private_group_keeps_its_records_and_requires_an_accepted_role(pool: PgPool) {
+    let mut world = world(pool.clone()).await;
+    world.checks_private_group().await;
+    let group: String = sqlx::query_scalar(
+        "SELECT group_id FROM records WHERE user_id = $1 AND kind = 'projects' AND id = 'books'",
+    )
+    .bind(world.owner)
+    .fetch_one(&pool)
+    .await
+    .expect("stored list group");
+    assert_eq!(
+        group,
+        taskies_crypto::list_group(&world.owner.to_string(), "books")
+    );
+}
