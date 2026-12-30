@@ -25,6 +25,43 @@ impl SqlxShareRepository {
         Self { pool }
     }
 
+    pub async fn clean_keys(
+        &self,
+        owner: Uuid,
+        groups: &[String],
+        people: &[Uuid],
+        keys: KeyStep,
+    ) -> DomainResult<()> {
+        let failed = transaction_errors("database.shares.keys.cleanup.failed", true);
+        let mut transaction = self.start(&[owner], keys, failed).await?;
+        // Invitations use the same owner lock, including those that carry no key change.
+        let conflict: bool = sqlx::query_scalar(
+            "SELECT EXISTS (
+               SELECT 1 FROM UNNEST($2::text[], $3::uuid[]) AS expected(group_id, user_id)
+               LEFT JOIN records list ON list.user_id = $1 AND list.kind = 'projects'
+                 AND list.group_id = expected.group_id
+               LEFT JOIN list_members member ON member.owner_id = $1
+                 AND member.list_id = list.id AND member.user_id = expected.user_id
+               WHERE list.id IS NULL OR member.user_id IS NOT NULL
+             )",
+        )
+        .bind(owner)
+        .bind(groups)
+        .bind(people)
+        .fetch_one(&mut *transaction)
+        .await
+        .map_err(failed)?;
+        if conflict {
+            transaction.rollback().await.map_err(failed)?;
+            return Err(DomainError::business_rule(
+                "The list's memberships changed. Read the list again.",
+                "LIST_MEMBERS_CHANGED",
+            ));
+        }
+        transaction.commit().await.map_err(failed)?;
+        Ok(())
+    }
+
     async fn start(
         &self,
         users: &[Uuid],

@@ -4,7 +4,7 @@
 // its own. Every test registers its own user.
 
 import { beforeAll, describe, expect, test } from "@rstest/core";
-import { type SyncRequest, syncResponseSchema } from "@taskies/contracts";
+import { apiRoutes, type SyncRequest, syncResponseSchema } from "@taskies/contracts";
 import type { Account, Task } from "@taskies/wasm";
 import { exportBackup, openBackup, planImport } from "@taskies/wasm/backup";
 import { isEnvelope, sealPart } from "@taskies/wasm/crypto";
@@ -278,7 +278,7 @@ async function sharing(role: "editor" | "viewer") {
   await own.accept(invitation.id);
   await member.synced();
   const [, joined] = await people.members(list.id);
-  return { owner, ownerToken, member, memberToken, list, milk, people, joined };
+  return { owner, ownerToken, member, memberToken, list, milk, people, joined, name, group };
 }
 
 async function closeToServer({ sync, account }: Device): Promise<void> {
@@ -567,7 +567,7 @@ async function sealed(
 
     let changes = 0;
     owner.network.lie = async (url, init, honest) => {
-      if (url.endsWith("/api/auth/sharing/changes") && init?.method === "POST") changes++;
+      if (url.endsWith(apiRoutes.cleanListKeys) && init?.method === "POST") changes++;
       return honest(url, init);
     };
     await owner.synced();
@@ -586,6 +586,68 @@ async function sealed(
       expect(owner.task(id)?.title).toBe("After removal");
       expect(member.task(id)).toBeUndefined();
     }
+  }, 90_000);
+
+  test("a renewed invitation survives delayed list key cleanup", async () => {
+    const { owner, ownerToken, member, memberToken, list, milk, joined, name, group } =
+      await sharing("editor");
+    const otherOwner = await Device.open(ownerToken);
+    const previousKey = (await owner.sync.groups(owner.account)).writing(group).kid;
+    const own = new Sharing(SERVER, memberToken);
+    await own.remove(list.id, joined.id);
+
+    let markReached: () => void = () => undefined;
+    let resume: () => void = () => undefined;
+    const reached = new Promise<void>((resolve) => {
+      markReached = resolve;
+    });
+    const delayed = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    let response: number | undefined;
+    owner.network.lie = async (url, init, honest) => {
+      if (!url.endsWith(apiRoutes.cleanListKeys) || init?.method !== "POST")
+        return honest(url, init);
+      markReached();
+      await delayed;
+      const answer = await honest(url, init);
+      response = answer.status;
+      return answer;
+    };
+
+    const cleanup = owner.synced();
+    try {
+      await Promise.race([
+        reached,
+        cleanup.then(() => {
+          throw new Error("The owner did not send the list key cleanup.");
+        }),
+      ]);
+      const inviting = new Sharing(SERVER, ownerToken, otherOwner.network.fetch);
+      const { id } = await inviting.find(list.id, name);
+      const keys = await otherOwner.sync.groups(otherOwner.account);
+      await keys.give(group, id, async (keys) => {
+        expect(keys).toBeUndefined();
+        return (await inviting.invite(list.id, { id, account: name, role: "editor", keys })).keys;
+      });
+    } finally {
+      resume();
+      await cleanup;
+      owner.network.lie = undefined;
+    }
+
+    expect(response).toBe(409);
+    expect((await owner.sync.groups(owner.account)).writing(group).kid).toBe(previousKey);
+    const [invitation] = await own.invitations();
+    expect(invitation).toMatchObject({ list: list.id, role: "editor" });
+    const reader = await member.sync.groups(member.account);
+    expect(await reader.invited(invitation)).toBe("Home");
+    await own.accept(invitation.id);
+    await member.synced();
+    expect(member.task(milk.id)?.title).toBe("Milk");
+    await owner.synced();
+    await member.synced();
+    expect(member.task(milk.id)?.title).toBe("Milk");
   }, 90_000);
 
   test("a pending invitation does not mark unread list records", async () => {

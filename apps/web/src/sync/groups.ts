@@ -10,6 +10,7 @@ import {
   sharingTrustSchema,
   userResponseSchema,
 } from "@rsauth/contracts";
+import { apiRoutes, type CleanListKeysRequest } from "@taskies/contracts";
 import type { Project } from "@taskies/wasm";
 import {
   type Access,
@@ -84,6 +85,13 @@ export class SharingRoutes extends AuthRoutes {
     return (await parsed(response, sharingChangedBodySchema)).data;
   }
 
+  async clean(input: VaultInput, body: CleanListKeysRequest) {
+    return parsed(
+      await this.send(input, apiRoutes.cleanListKeys, "POST", body),
+      sharingChangedSchema
+    );
+  }
+
   accept(input: VaultInput, id: string): Promise<void> {
     return this.tell(input, `${this.path(id)}/accept`, "POST");
   }
@@ -150,6 +158,7 @@ const changedTrust = z.object({ trust: sharingTrustSchema.optional() });
 const CONFLICT = "SHARING_CONFLICT";
 
 type SendChange = (keys?: unknown) => Promise<z.infer<typeof sharingChangedSchema> | undefined>;
+type ListRemoval = CleanListKeysRequest["absent"][number] & { kind: "remove" };
 
 export class Groups {
   private problems = new Map<string, ListProblem>();
@@ -549,8 +558,26 @@ export class Groups {
   }
 
   async settle(peopleByGroup: Map<string, Set<string>>): Promise<boolean> {
-    const removals = () => this.removals(peopleByGroup);
-    let changed = removals().length > 0 && (await this.change(removals, false));
+    let removals = this.removals(peopleByGroup);
+    let changed = false;
+    if (removals.length) {
+      try {
+        changed = await this.change(
+          () => {
+            removals = this.removals(peopleByGroup);
+            return removals;
+          },
+          false,
+          async (keys) => {
+            if (keys === undefined) return;
+            const absent = removals.map(({ group, people }) => ({ group, people }));
+            return this.routes.clean(this.input, { absent, keys });
+          }
+        );
+      } catch (error) {
+        if (!refused(error, "LIST_MEMBERS_CHANGED")) throw error;
+      }
+    }
     const chores = () => this.lists.chores();
     while (chores().length && (await this.change(chores, false))) {
       changed = true;
@@ -563,8 +590,8 @@ export class Groups {
     return group?.manages && !group.private && !this.problems.has(id) ? group : undefined;
   }
 
-  private removals(peopleByGroup: Map<string, Set<string>>): ListOperation[] {
-    const operations: ListOperation[] = [];
+  private removals(peopleByGroup: Map<string, Set<string>>): ListRemoval[] {
+    const operations: ListRemoval[] = [];
     for (const [id, people] of peopleByGroup) {
       const observed = this.observed.get(id);
       if (!observed) continue;

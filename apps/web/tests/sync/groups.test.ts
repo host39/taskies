@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, test } from "@rstest/core";
+import { apiRoutes } from "@taskies/contracts";
 import {
   type Access,
   createVault,
@@ -22,6 +23,7 @@ const input = {
 } as VaultInput;
 const PAGE = "/api/auth/sharing/groups";
 const CHANGES = "/api/auth/sharing/changes";
+const CLEANUP = apiRoutes.cleanListKeys;
 
 async function account(user?: string) {
   const server = new FakeSharing(user);
@@ -42,7 +44,7 @@ async function account(user?: string) {
     if (target.pathname === PAGE && pageFailure !== undefined) {
       return Response.json({ error: "Group read refused." }, { status: pageFailure });
     }
-    if (target.pathname === CHANGES && conflict) {
+    if ((target.pathname === CHANGES || target.pathname === CLEANUP) && conflict) {
       conflict = false;
       return Response.json({ error: "Conflict", code: "SHARING_CONFLICT" }, { status: 409 });
     }
@@ -96,7 +98,9 @@ async function verify(groups: Groups, id: string): Promise<void> {
 }
 
 function listRequests(requests: string[]): string[] {
-  return requests.filter((request) => request.includes(PAGE) || request.includes(CHANGES));
+  return requests.filter(
+    (request) => request.includes(PAGE) || request.includes(CHANGES) || request.includes(CLEANUP)
+  );
 }
 
 describe("the shared-list ring", () => {
@@ -239,7 +243,7 @@ describe("the shared-list ring", () => {
         ])
       )
     ).resolves.toBe(true);
-    expect(listRequests(requests)).toEqual([`GET ${PAGE}`, `POST ${CHANGES}`]);
+    expect(listRequests(requests)).toEqual([`GET ${PAGE}`, `POST ${CLEANUP}`]);
     expect(server.position).toBe(before + 1);
     expect(groups.group(first)?.people.map(({ account }) => account)).toEqual([groups.user]);
     expect(groups.group(second)?.people.map(({ account }) => account)).toEqual([groups.user]);

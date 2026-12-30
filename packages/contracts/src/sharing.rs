@@ -118,6 +118,36 @@ impl fmt::Debug for RemoveMemberRequest {
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AbsentListMembers {
+    #[schema(value_type = String)]
+    #[cfg_attr(test, ts(type = "string"))]
+    pub group: Uuid,
+    #[schema(value_type = Vec<String>)]
+    #[cfg_attr(test, ts(type = "string[]"))]
+    pub people: Vec<Uuid>,
+}
+
+#[derive(Clone, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CleanListKeysRequest {
+    pub absent: Vec<AbsentListMembers>,
+    #[schema(value_type = Object)]
+    #[cfg_attr(test, ts(type = "unknown"))]
+    pub keys: Value,
+}
+
+impl fmt::Debug for CleanListKeysRequest {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("CleanListKeysRequest")
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export, optional_fields))]
 #[serde(rename_all = "camelCase")]
 pub struct RemovedMember {

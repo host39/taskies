@@ -23,8 +23,9 @@ pub use crate::envelopes::{DetailsResponse, ListResponse};
 pub use crate::error::ErrorResponse;
 pub use crate::health::{HealthResponse, ReadyResponse, RootResponse};
 pub use crate::sharing::{
-    FindPersonRequest, FoundPerson, InviteMemberRequest, InvitedMember, ListInvitation, ListMember,
-    MemberRoleRequest, RemoveMemberRequest, RemovedMember, SavedKeys, SharedList,
+    AbsentListMembers, CleanListKeysRequest, FindPersonRequest, FoundPerson, InviteMemberRequest,
+    InvitedMember, ListInvitation, ListMember, MemberRoleRequest, RemoveMemberRequest,
+    RemovedMember, SavedKeys, SharedList,
 };
 pub use crate::sync::{
     AcceptedChange, ClearRecordsRequest, PairedDeletionTarget, PairedLabelRequest,

@@ -6,15 +6,16 @@ use std::collections::HashMap;
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use rsauth::{AuthUser, GroupId, UserId};
+use rsauth::{AuthUser, GroupId, MAX_MEMBERS, UserId};
 use serde_json::Value;
 use taskies_contracts::{
-    ErrorResponse, FindPersonRequest, FoundPerson, InviteMemberRequest, InvitedMember,
-    ListInvitation, ListMember, ListResponse, MemberRoleRequest, RemoveMemberRequest,
-    RemovedMember,
+    CleanListKeysRequest, ErrorResponse, FindPersonRequest, FoundPerson, InviteMemberRequest,
+    InvitedMember, ListInvitation, ListMember, ListResponse, MemberRoleRequest,
+    RemoveMemberRequest, RemovedMember, SavedKeys,
 };
 use taskies_core::domains::sharing::group_of;
 use taskies_core::{DomainError, NewMember, Role, encrypted};
+use taskies_database::repositories::SqlxShareRepository;
 use taskies_middleware::{Caller, HttpError, JsonBody, PathParams};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -32,9 +33,64 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(find_person))
         .routes(routes!(set_role))
         .routes(routes!(remove))
+        .routes(routes!(clean_list_keys))
         .routes(routes!(invitations))
         .routes(routes!(accept))
         .routes(routes!(decline))
+}
+
+#[utoipa::path(
+    post,
+    path = "/v1/lists/cleanup-keys",
+    tag = "sharing",
+    operation_id = "cleanListKeys",
+    security(("bearerAuth" = [])),
+    request_body = CleanListKeysRequest,
+    responses(
+        (status = OK, description = "The key changes committed", body = SavedKeys),
+        (status = BAD_REQUEST, description = "Invalid cleanup batch", body = ErrorResponse),
+        (status = UNAUTHORIZED, description = "Sign in required", body = ErrorResponse),
+        (status = CONFLICT, description = "The group keys or memberships changed", body = ErrorResponse),
+    )
+)]
+async fn clean_list_keys(
+    State(state): State<AppState>,
+    caller: Caller,
+    user: AuthUser,
+    JsonBody(body): JsonBody<CleanListKeysRequest>,
+) -> Result<Json<SavedKeys>, HttpError> {
+    let invalid = || DomainError::validation("The list key cleanup is invalid.");
+    let Some(Change::Save(changes)) = Change::parse(Some(body.keys))? else {
+        return Err(invalid().into());
+    };
+    if changes.groups.is_empty() || !changes.delete.is_empty() {
+        return Err(invalid().into());
+    }
+    let absent: HashMap<_, _> = body
+        .absent
+        .into_iter()
+        .map(|entry| (entry.group.to_string(), entry.people))
+        .collect();
+    let mut groups = Vec::new();
+    let mut people = Vec::new();
+    for edit in &changes.groups {
+        let members = absent.get(&edit.id).ok_or_else(invalid)?;
+        if edit.new || members.is_empty() || members.len() > MAX_MEMBERS {
+            return Err(invalid().into());
+        }
+        groups.extend(std::iter::repeat_n(edit.id.clone(), members.len()));
+        people.extend_from_slice(members);
+    }
+
+    let (keys, answer) = groups::step(
+        &state.auth,
+        user.into_principal(),
+        Some(Change::Save(changes)),
+    );
+    let changed = SqlxShareRepository::new(state.db)
+        .clean_keys(caller.user_id, &groups, &people, keys)
+        .await;
+    Ok(Json(answer.finish(changed)?.ok_or_else(invalid)?))
 }
 
 /// Everyone in a list. Only its owner sees open invitations.

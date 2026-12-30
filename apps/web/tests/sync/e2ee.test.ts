@@ -3,6 +3,7 @@
 
 import { vaultRetiredPageSize } from "@rsauth/contracts";
 import { afterEach, beforeAll, describe, expect, rstest, test } from "@rstest/core";
+import { apiRoutes } from "@taskies/contracts";
 import { createProject } from "@taskies/wasm";
 import {
   createVault,
@@ -101,7 +102,7 @@ class Server {
     if (typeof init.body === "string") this.sent.push(init.body);
     if (path.startsWith("/api/auth/vault")) return this.keys(target, init);
     if (path === "/api/auth/me") return Response.json({ data: { id: this.sharing.user } });
-    if (path.startsWith("/api/auth/sharing")) {
+    if (path === apiRoutes.cleanListKeys || path.startsWith("/api/auth/sharing")) {
       const body: unknown = init.body ? JSON.parse(String(init.body)) : undefined;
       return this.sharing.answer(target, init.method ?? "GET", body, this.vault);
     }

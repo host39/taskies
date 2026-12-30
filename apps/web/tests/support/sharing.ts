@@ -11,6 +11,7 @@ import type {
   SharingPublicKey,
   VaultOwnSlot,
 } from "@rsauth/contracts";
+import { apiRoutes, type CleanListKeysRequest } from "@taskies/contracts";
 import type { SharingState, SharingUpdate, VaultHeader } from "@taskies/wasm/crypto";
 import { USER } from "./vault";
 
@@ -107,7 +108,10 @@ export class FakeSharing {
     this.batched.clear();
   }
 
-  private changes({ groups = [], delete: removed = [], trust }: SharingChangesRequest): Response {
+  private changes(
+    { groups = [], delete: removed = [], trust }: SharingChangesRequest,
+    envelope = true
+  ): Response {
     const state = this.state;
     if (!state) return refusal(404, "SHARING_MISSING");
     if (trust && trust.revision !== state.revision) return refusal(409, "SHARING_CONFLICT");
@@ -129,10 +133,11 @@ export class FakeSharing {
     for (const { id } of groups) this.gone.delete(id);
 
     const data = { history: this.history, position };
-    if (!trust) return Response.json({ data });
+    if (!trust) return Response.json(envelope ? { data } : data);
     const revision = state.revision + 1;
     this.state = { ...state, revision, trust: trust.sealed };
-    return Response.json({ data: { ...data, revision } });
+    const changed = { ...data, revision };
+    return Response.json(envelope ? { data: changed } : changed);
   }
 
   private matches(id: string, headers: Signed[], last?: Signed): boolean {
@@ -245,6 +250,10 @@ export class FakeSharing {
   }
 
   answer(url: URL, method: string, body: unknown, vault?: VaultHeader): Response {
+    if (url.pathname === apiRoutes.cleanListKeys && method === "POST") {
+      const { keys } = body as CleanListKeysRequest;
+      return this.changes(keys as SharingChangesRequest, false);
+    }
     const path = url.pathname.replace("/api/auth/sharing", "");
     if (path === "" && method === "GET") {
       return this.state ? Response.json({ data: this.state }) : refusal(404, "SHARING_MISSING");

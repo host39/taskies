@@ -51,6 +51,7 @@ export type { BackupInfo } from "@contracts/generated/BackupInfo";
 export type { BackupOverview } from "@contracts/generated/BackupOverview";
 export type { BackupPreview } from "@contracts/generated/BackupPreview";
 export type { BackupSettings } from "@contracts/generated/BackupSettings";
+export type { CleanListKeysRequest } from "@contracts/generated/CleanListKeysRequest";
 export type { ClearRecordsRequest } from "@contracts/generated/ClearRecordsRequest";
 export type { DetailsResponse } from "@contracts/generated/DetailsResponse";
 export type { ErrorResponse } from "@contracts/generated/ErrorResponse";
@@ -197,6 +198,7 @@ export const apiRoutes = {
   records: "/api/v1/records",
   /** People in shared lists (`docs/sync.md`, "Shared Lists"): `{lists}/{listId}/members`. */
   lists: "/api/v1/lists",
+  cleanListKeys: "/api/v1/lists/cleanup-keys",
   invitations: "/api/v1/invitations",
   attachments: "/api/v1/attachments",
   /** Server backups (`docs/backup.md`, "Server Backups"). */

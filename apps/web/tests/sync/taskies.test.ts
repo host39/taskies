@@ -1,5 +1,6 @@
 import { vaultRetiredPageSize } from "@rsauth/contracts";
 import { beforeAll, describe, expect, test } from "@rstest/core";
+import { apiRoutes } from "@taskies/contracts";
 import type { Account } from "@taskies/wasm";
 import {
   type Envelope,
@@ -93,7 +94,9 @@ function keyRoutes(vault: FakeVault, url: string, init: RequestInit): Response {
 function authAnswer(vault: FakeVault, url: URL, init: RequestInit): Response {
   if (url.pathname.startsWith("/api/auth/vault")) return keyRoutes(vault, url.href, init);
   if (url.pathname === "/api/auth/me") return json({ data: { id: USER } });
-  if (!url.pathname.startsWith("/api/auth/sharing") || !vault.sharing) return denied();
+  if (!vault.sharing) return denied();
+  if (url.pathname !== apiRoutes.cleanListKeys && !url.pathname.startsWith("/api/auth/sharing"))
+    return denied();
   const body: unknown = init.body ? JSON.parse(String(init.body)) : undefined;
   return vault.sharing.answer(url, init.method ?? "GET", body, vault.header);
 }
