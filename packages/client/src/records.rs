@@ -8,12 +8,13 @@ use std::fmt;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use rsauth::vault::{Access, Envelope, Group, Keys, Random, VaultError};
+use rsauth::vault::{Access, Envelope, Keys, Random, VaultError};
 use serde_json::{Value, json};
 use taskies_crypto::{Part, Shared};
 use taskies_domain::sync::{INBOX_ID, Kind, Parts, join_incoming, list_of, member_view, split};
 use taskies_tools::{Put, Record};
 
+use crate::api::Api;
 use crate::error::{BridgeError, BridgeResult};
 use crate::lists::{Lists, Seen};
 
@@ -39,6 +40,7 @@ enum Closed {
     Waits(String),
     Refused(&'static str),
     Invalid,
+    Outdated,
 }
 
 impl From<VaultError> for Closed {
@@ -57,12 +59,18 @@ impl Sealer {
             .unwrap_or(Err(VaultError::OtherKey))
     }
 
-    fn open(&mut self, kind: &str, id: &str, data: &Value) -> Result<Value, Closed> {
+    fn open(
+        &mut self,
+        kind: &str,
+        id: &str,
+        data: &Value,
+        previous: Option<&Entry>,
+    ) -> Result<Value, Closed> {
         if !taskies_crypto::claims(data) {
             return Err(Closed::Refused("not an envelope"));
         }
         if taskies_crypto::claims_shared(data) {
-            return self.open_shared(kind, id, &taskies_crypto::parse_shared(data)?);
+            return self.open_shared(kind, id, &taskies_crypto::parse_shared(data)?, previous);
         }
         let envelope = taskies_crypto::parse(data)?;
         let mut opened = self.any(|keys| taskies_crypto::open(keys, kind, id, &envelope))?;
@@ -84,12 +92,25 @@ impl Sealer {
         Ok(opened)
     }
 
-    fn open_shared(&mut self, kind: &str, id: &str, data: &Shared) -> Result<Value, Closed> {
+    fn open_shared(
+        &mut self,
+        kind: &str,
+        id: &str,
+        data: &Shared,
+        previous: Option<&Entry>,
+    ) -> Result<Value, Closed> {
         if data.list == INBOX_ID {
             return Err(Closed::Refused("the Inbox cannot be shared"));
         }
-        let Some(keys) = self.lists.key(&data.group, &data.shared.kid) else {
-            return Err(Closed::Waits(data.group.clone()));
+        let (keys, outdated) = match self.lists.admit(&data.group, &data.shared.kid) {
+            Ok(keys) => (keys, false),
+            Err(VaultError::OtherKey) => {
+                let Some(keys) = self.lists.key(&data.group, &data.shared.kid) else {
+                    return Err(Closed::Waits(data.group.clone()));
+                };
+                (keys, true)
+            }
+            Err(error) => return Err(error.into()),
         };
         let shared = taskies_crypto::open_part(&keys, Part::Shared, kind, id, &data.shared)?;
         let parsed = Kind::parse(kind).ok_or(Closed::Refused("unknown kind"))?;
@@ -103,6 +124,22 @@ impl Sealer {
         let group = own.remove("group");
         let mut opened = join_incoming(parsed, id, &data.list, Parts { shared, own })
             .map_err(|_| Closed::Invalid)?;
+        if parsed == Kind::Projects {
+            opened["inbox"] = Value::Bool(false);
+        }
+        // A join may repeat an old record with a new sequence. Check its shared fields
+        // before letting a project change the list binding.
+        if outdated {
+            let copy = previous
+                .filter(|entry| list_of(parsed, &entry.data) == Some(data.list.as_str()))
+                .and_then(|entry| split(parsed, &entry.data));
+            if !copy
+                .zip(split(parsed, &opened))
+                .is_some_and(|(old, new)| old.shared == new.shared)
+            {
+                return Err(Closed::Outdated);
+            }
+        }
         if parsed == Kind::Projects
             && let Some(group) = group
         {
@@ -110,12 +147,7 @@ impl Sealer {
             self.lists.set_own(&data.list, agreed);
         }
         match self.lists.group(&data.list) {
-            Some(group) if group == data.group => {
-                if parsed == Kind::Projects {
-                    opened["inbox"] = Value::Bool(false);
-                }
-                Ok(opened)
-            }
+            Some(group) if group == data.group => Ok(opened),
             Some(_) => Err(Closed::Refused("another group")),
             // The list's project may still come.
             None => Err(Closed::Waits(data.group.clone())),
@@ -134,10 +166,14 @@ impl Sealer {
         let own = &self.keys[0];
         let parsed = Kind::parse(kind);
         let list = parsed.and_then(|kind| list_of(kind, data));
-        let sealed = match (parsed, list, list.and_then(|list| self.lists.seals(list))) {
+        let sealed = match (
+            parsed,
+            list,
+            list.and_then(|list| self.lists.seals(own, list)),
+        ) {
             (Some(parsed), Some(list), Some((group, keys))) => {
                 let keys = keys.ok_or_else(|| {
-                    BridgeError::Refused("the key of this shared list cannot be read here".into())
+                    BridgeError::Refused("The key of this list cannot be used here at the moment. Open Taskies on a device, let it sync, then try again.".into())
                 })?;
                 let mut parts = split(parsed, data)
                     .ok_or_else(|| BridgeError::Internal(format!("a tool wrote a bad {kind}")))?;
@@ -254,7 +290,7 @@ impl Cache {
                 })
                 .map(|(_, id)| id.clone()),
         );
-        self.sealer.lists.release_groups();
+        self.sealer.lists.release_keys();
         self.records.clear();
         self.waiting.clear();
         self.skipped = 0;
@@ -264,7 +300,7 @@ impl Cache {
     /// Move ownership checks into a fresh cache, or back out after a hosted tool finishes.
     /// Always drop open groups before their list bindings can leave the call.
     pub fn swap_bindings(&mut self, bindings: &mut Bindings) {
-        self.sealer.lists.release_groups();
+        self.sealer.lists.release_keys();
         std::mem::swap(&mut self.sealer.lists, &mut bindings.lists);
         std::mem::swap(&mut self.pinned, &mut bindings.pinned);
         std::mem::swap(&mut self.sharing, &mut bindings.sharing);
@@ -293,23 +329,38 @@ impl Cache {
         self.waiting.len()
     }
 
-    /// The groups whose keys the tools' writes need.
-    pub fn written(&self, puts: &[Put]) -> BTreeSet<String> {
-        puts.iter()
-            .filter_map(|put| list_of(Kind::parse(&put.kind)?, put.data.as_ref()?))
-            .filter_map(|list| Some(self.sealer.lists.seals(list)?.0.to_owned()))
-            .collect()
+    /// Read a complete key round for the current account.
+    pub async fn read_keys(&mut self, server: &impl Api, token: &str) -> BridgeResult<()> {
+        let Sealer {
+            access,
+            keys,
+            lists,
+        } = &mut self.sealer;
+        lists
+            .read(server, token, &keys[0], *access, &mut self.sharing)
+            .await
     }
 
-    /// Keeps an open group, and stores the records that waited for it.
-    pub fn hold(&mut self, group: Group) {
-        let id = group.header().group.clone();
-        self.sealer.lists.hold(group);
-        let mut waited: Vec<Value> = self
-            .waiting
-            .values()
-            .filter(|(group, _)| *group == id)
-            .map(|(_, item)| item.clone())
+    pub(crate) fn before_records(&self) -> BTreeMap<String, String> {
+        self.sealer.lists.before_records()
+    }
+
+    pub(crate) fn after_records(&mut self, before: &BTreeMap<String, String>) {
+        self.sealer.lists.after_records(before, &self.wanted());
+    }
+
+    /// Whether a write needs fresh list keys.
+    pub(crate) fn names_group(&self, puts: &[Put]) -> bool {
+        puts.iter()
+            .filter_map(|put| list_of(Kind::parse(&put.kind)?, put.data.as_ref()?))
+            .any(|list| self.sealer.lists.group(list).is_some())
+    }
+
+    /// Read a project's binding before retrying tasks that depend on it.
+    pub fn retry(&mut self) {
+        let mut waited: Vec<Value> = std::mem::take(&mut self.waiting)
+            .into_values()
+            .map(|(_, item)| item)
             .collect();
         // A project says which group its list has.
         waited.sort_by_key(|item| item["kind"] != Kind::Projects.as_str());
@@ -341,6 +392,7 @@ impl Cache {
     pub fn records(&self) -> Vec<Record> {
         self.records
             .iter()
+            .filter(|(key, _)| !self.waiting.contains_key(*key))
             .map(|((kind, id), entry)| Record {
                 kind: kind.clone(),
                 id: id.clone(),
@@ -473,13 +525,20 @@ impl Cache {
             self.records.remove(&key);
             return;
         }
-        match self.sealer.open(kind, id, data) {
+        match self.sealer.open(kind, id, data, self.records.get(&key)) {
             Ok(data) => {
                 let data = self.kept(kind, data);
                 self.records.insert(key, Entry { seq, data });
             }
+            Err(Closed::Outdated) => {
+                tracing::warn!(
+                    kind,
+                    list = data["list"].as_str(),
+                    "client.records.outdated"
+                );
+                self.skipped += 1;
+            }
             Err(Closed::Waits(group)) => {
-                self.records.remove(&key);
                 self.waiting.insert(key, (group, item.clone()));
             }
             Err(Closed::Invalid) => {
@@ -508,7 +567,8 @@ pub fn brief(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use rsauth::vault::{Caller, DataKey, Identity, Kid, Seat, Trust};
+    use crate::support::{Group, Server};
+    use rsauth::vault::{DataKey, Kid};
 
     use super::*;
 
@@ -613,25 +673,9 @@ mod tests {
     fn shared_lists_use_their_groups_key() {
         const OWNER: &str = "018f0000-0000-7000-8000-000000000001";
         let mut random = |bytes: &mut [u8]| getrandom::fill(bytes).expect("random");
-        let owner = Identity::generate(&mut random, OWNER).expect("identity");
-        let seat = Seat {
-            account: OWNER.into(),
-            key: owner.public(),
-            manager: true,
-        };
-        let id = rsauth::vault::new_id(&mut random);
-        let (group, _) = Group::create(
-            &mut random,
-            Caller {
-                identity: &owner,
-                keys: &keys(9),
-                access: Access::Server,
-            },
-            &mut Trust::new(),
-            &id,
-            &[seat],
-        )
-        .expect("group");
+        let mut server = Server::new(keys(9));
+        let group = server.create(true);
+        let id = group.id.clone();
         let shared = |kind: &str, record: &str, shared: Value, own: Option<Value>| {
             let mut random = |bytes: &mut [u8]| getrandom::fill(bytes).expect("random");
             let mut part = |keys: &Keys, part, data: &Value| {
@@ -641,7 +685,7 @@ mod tests {
             json!(Shared {
                 list: "p1".into(),
                 group: id.clone(),
-                shared: part(group.keys(), Part::Shared, &shared),
+                shared: part(&group.keys, Part::Shared, &shared),
                 own: own.map(|own| part(&keys(9), Part::Own, &own)),
             })
         };
@@ -677,7 +721,8 @@ mod tests {
             cache.pull(&pull(own)).expect("pull");
             assert!(cache.records().is_empty());
             assert_eq!(cache.wanted(), BTreeSet::from([id.clone()]));
-            cache.hold(group.clone());
+            server.read(&mut cache).expect("round");
+            cache.retry();
             assert_eq!((cache.waiting(), cache.take_skipped()), (0, 1));
             let records = cache.records();
             assert_eq!(records.len(), 2);
@@ -698,12 +743,12 @@ mod tests {
             renamed["title"] = json!("Oat milk");
             renamed["labels"] = json!(["l2"]);
             let puts = [put(&renamed)];
-            assert_eq!(cache.written(&puts), BTreeSet::from([id.clone()]));
+            assert!(cache.names_group(&puts));
             let changes = cache.changes(&puts, &mut random).expect("changes");
             assert!(!changes[0].to_string().contains("Oat milk"));
             let sent = taskies_crypto::parse_shared(&changes[0]["data"]).expect("shared");
             let view =
-                taskies_crypto::open_part(group.keys(), Part::Shared, "tasks", "t1", &sent.shared)
+                taskies_crypto::open_part(&group.keys, Part::Shared, "tasks", "t1", &sent.shared)
                     .expect("open");
             assert_eq!(
                 (&view["title"], &view["labels"]),
@@ -721,38 +766,15 @@ mod tests {
 
     #[test]
     fn a_shared_list_only_takes_records_of_its_own_group() {
-        const MEMBER: &str = "018f0000-0000-7000-8000-000000000002";
-        let mut random = |bytes: &mut [u8]| getrandom::fill(bytes).expect("random");
-        let member = Identity::generate(&mut random, MEMBER).expect("identity");
-        let mut create = || {
-            let seat = Seat {
-                account: MEMBER.into(),
-                key: member.public(),
-                manager: true,
-            };
-            let id = rsauth::vault::new_id(&mut random);
-            let (group, _) = Group::create(
-                &mut random,
-                Caller {
-                    identity: &member,
-                    keys: &keys(9),
-                    access: Access::Server,
-                },
-                &mut Trust::new(),
-                &id,
-                &[seat],
-            )
-            .expect("group");
-            group
-        };
-        let (right, other) = (create(), create());
+        let mut server = Server::new(keys(9));
+        let (right, other) = (server.create(true), server.create(true));
         let row = |group: &Group, kind: &str, id: &str, data: Value, seq: i64| {
             let mut random = |bytes: &mut [u8]| getrandom::fill(bytes).expect("random");
             let sealed = Shared {
                 list: "p1".into(),
-                group: group.header().group.clone(),
+                group: group.id.clone(),
                 shared: taskies_crypto::seal_part(
-                    group.keys(),
+                    &group.keys,
                     &mut random,
                     Part::Shared,
                     kind,
@@ -765,7 +787,7 @@ mod tests {
             json!({ "kind": kind, "id": id, "seq": seq, "data": sealed })
         };
         let task = |id: &str| json!({ "id": id, "projectId": "p1", "title": id, "createdAt": 1, "updatedAt": 1 });
-        let shares = |group: &Group| json!([{ "id": "p1", "role": "editor", "owner": "o", "group": group.header().group }]);
+        let shares = |group: &Group| json!([{ "id": "p1", "role": "editor", "owner": "o", "group": group.id }]);
 
         let mut cache = cache();
         cache
@@ -774,8 +796,8 @@ mod tests {
                 row(&right, "tasks", "t1", task("t1"), 2),
             ] }))
             .expect("pull");
-        cache.hold(right.clone());
-        cache.hold(other.clone());
+        server.read(&mut cache).expect("round");
+        cache.retry();
         assert_eq!(cache.records().len(), 2);
 
         // The server names another group for the list, and has a record of it.
@@ -791,10 +813,8 @@ mod tests {
             data: Some(task("t1")),
             updated_at: 4,
         }];
-        assert_eq!(
-            cache.written(&puts),
-            BTreeSet::from([right.header().group.clone()])
-        );
+        assert!(cache.names_group(&puts));
+        assert_eq!(cache.sealer.lists.group("p1"), Some(right.id.as_str()));
     }
 
     #[test]
@@ -814,7 +834,7 @@ mod tests {
             data: Some(task.clone()),
             updated_at: 2,
         }];
-        assert!(cache.written(&puts).is_empty());
+        assert!(!cache.names_group(&puts));
         let mut random = |bytes: &mut [u8]| bytes.fill(2);
         let changes = cache.changes(&puts, &mut random).expect("changes");
         let envelope = taskies_crypto::parse(&changes[0]["data"]).expect("envelope");

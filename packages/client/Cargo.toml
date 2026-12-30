@@ -28,6 +28,7 @@ zeroize = { workspace = true }
 [dev-dependencies]
 futures-util = { workspace = true }
 getrandom = { workspace = true }
+rsauth-vault = { git = "https://github.com/atb00ker/rsauth", rev = "1138bac3f7636fdfc0816d489393153fbfe26fa4", default-features = false }
 
 [lints]
 workspace = true

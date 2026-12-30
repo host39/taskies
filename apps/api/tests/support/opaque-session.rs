@@ -15,7 +15,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use axum::http::Method;
 use rsauth::base64url::{decode, encode};
 use rsauth::opaque::Registration;
-use rsauth::vault::{Access, Caller, Group, Keys, Memory, OsRandom, Seat, Sharing, new_id};
+use rsauth::vault::{
+    Access, Caller, KeyRing, Keys, Memory, Operation, OsRandom, People, Planned, Sharing, new_id,
+};
 use serde_json::{Value, json};
 use taskies_client::{Api, sync};
 use taskies_crypto::{Part, seal, seal_file, seal_part};
@@ -69,7 +71,12 @@ async fn register(
 }
 
 /// The unknown-account check happens only after the project has a sharing group.
-async fn group(server: &Server, token: &str, account: &str, keys: &Keys) -> Result<Group, Failure> {
+async fn group(
+    server: &Server,
+    token: &str,
+    account: &str,
+    keys: &Keys,
+) -> Result<(String, Keys), Failure> {
     let answer = server
         .send(Method::GET, "api/auth/sharing", Some(token), None)
         .await?;
@@ -77,31 +84,44 @@ async fn group(server: &Server, token: &str, account: &str, keys: &Keys) -> Resu
         return Err(answer.error().into());
     }
     let sharing: Sharing = serde_json::from_value(answer.body["data"].clone())?;
-    let (identity, mut trust) = sharing.open(keys, account, 0, Access::Server)?;
-    let owner = Seat {
-        account: account.to_owned(),
-        key: identity.public(),
-        manager: true,
-    };
+    let (identity, trust) = sharing.open(keys, account, 0, Access::Server)?;
     let caller = Caller {
         identity: &identity,
         keys,
         access: Access::Server,
     };
     let id = new_id(&mut OsRandom);
-    let (group, change) = Group::create(&mut OsRandom, caller, &mut trust, &id, &[owner])?;
+    let operations = [Operation::Create {
+        group: id.clone(),
+        parent: None,
+    }];
+    let Planned::Ready(plan) = KeyRing::new().plan(
+        &mut OsRandom,
+        caller,
+        (&trust, sharing.revision),
+        &operations,
+        &People::default(),
+    )?
+    else {
+        return Err("the list key plan did not create a group".into());
+    };
     let created = server
         .send(
             Method::POST,
-            "api/auth/sharing/groups",
+            "api/auth/sharing/changes",
             Some(token),
-            Some(&json!(change)),
+            Some(&json!(plan.request())),
         )
         .await?;
     if !created.ok() {
         return Err(created.error().into());
     }
-    Ok(group)
+    let key = plan
+        .group(&id)
+        .ok_or("the plan omitted the list key")?
+        .keys()
+        .clone();
+    Ok((id, key))
 }
 
 /// Only public ids, ciphertext and the smoke account's session go to the local runner.
@@ -110,14 +130,15 @@ fn fixtures(
     username: &str,
     token: &str,
     keys: &Keys,
-    group: &Group,
+    group: &(String, Keys),
 ) -> Result<(), Failure> {
     const NOW: i64 = 1_796_376_600_000;
+    let (group_id, group_keys) = group;
     let named = |id: &str, name: &str, updated: i64| json!({ "id": id, "name": name, "createdAt": NOW, "updatedAt": updated });
     let label =
         |id, name, updated| seal(keys, &mut OsRandom, "labels", id, &named(id, name, updated));
     let project = seal_part(
-        group.keys(),
+        group_keys,
         &mut OsRandom,
         Part::Shared,
         "projects",
@@ -151,7 +172,7 @@ fn fixtures(
         "  rules: {}",
         label("l-rules", "errands", NOW)?.sealed
     )?;
-    writeln!(output, "  group: {}", group.header().group)?;
+    writeln!(output, "  group: {group_id}")?;
     writeln!(output, "  groupKid: {}", project.kid)?;
     writeln!(output, "  project: {}", project.sealed)?;
     writeln!(output, "  attachment: {}", attachment.sealed)?;
