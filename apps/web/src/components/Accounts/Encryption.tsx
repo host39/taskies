@@ -150,6 +150,7 @@ export function Encryption({ account }: { account: Account }) {
   const offered = useOffered(account.url);
   const { status } = useSyncState();
   const [mode, setMode] = useState<Mode | null>(null);
+  const [savingPolicy, setSavingPolicy] = useState(false);
   const { run } = useUi();
   if (!sync) return null;
   const { access, unlocked, pending } = sync.encryption(account.id);
@@ -173,6 +174,31 @@ export function Encryption({ account }: { account: Account }) {
         disabled={locked || !unlocked}
         onChange={(checked) => setMode(checked ? "close" : "open")}
       />
+      {personal && !locked && unlocked && state?.sharing && (
+        <PrefSwitch
+          icon={<LuShieldCheck aria-hidden size={24} />}
+          title="Stop Sharing When a Key Changes"
+          summary={
+            state.sharing.stopsOnChange
+              ? "When somebody's key changes, you share nothing more with them until you compare the codes."
+              : "When somebody's key changes, you see a notice and sharing goes on."
+          }
+          checked={state.sharing.stopsOnChange}
+          disabled={savingPolicy}
+          onChange={(on) =>
+            run(async () => {
+              setSavingPolicy(true);
+              try {
+                const groups = await sync.groups(account.id);
+                await groups.stopOnChange(on);
+                await sync.runAccount(account.id, true);
+              } finally {
+                setSavingPolicy(false);
+              }
+            })
+          }
+        />
+      )}
       {state?.unproven && <Unproven account={account} />}
       {!locked && pending && <Rewriting progress={state?.progress} />}
       {personal && <Stale account={account} />}
@@ -254,7 +280,7 @@ export function Encryption({ account }: { account: Account }) {
   );
 }
 
-/** The code people compare before they share a list with this account. */
+/** This account’s code for comparing with other people. */
 function SharingCode({ account }: { account: Account }) {
   const sync = useSync();
   const kid = sync?.vault(account.id)?.kid;

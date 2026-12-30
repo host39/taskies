@@ -1009,6 +1009,7 @@ class Run {
       ...(this.header ? { vault: this.header } : {}),
       ...(this.unlocked && this.key ? { key: this.key } : {}),
       ...(this.memory ? { memory: this.memory } : {}),
+      ...(this.groups?.access === "end_to_end" ? { sharing: this.groups.status } : {}),
     };
   }
 }

@@ -810,6 +810,7 @@ export class Sync {
       this.setStatus(account.id, {
         status: "synced",
         syncedAt: this.now(),
+        ...(output.sharing ? { sharing: output.sharing } : {}),
         message: warnings.length ? warnings.join(" ") : undefined,
       });
     } catch (error) {

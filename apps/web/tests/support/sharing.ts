@@ -99,6 +99,14 @@ export class FakeSharing {
     return group?.own?.kid ?? (current && parsed(current).kid);
   }
 
+  updatePerson(account: string, publicKey: SharingPublicKey, open = false): void {
+    this.people.set(account, { publicKey, open });
+    const position = ++this.position;
+    for (const group of this.batched.values()) {
+      if (group.grants.has(account)) group.position = position;
+    }
+  }
+
   reset(): void {
     this.state = undefined;
     if (!this.batched.size) return;
@@ -201,6 +209,7 @@ export class FakeSharing {
           return {
             account,
             signing: (self ? this.state?.publicKey : peer?.publicKey)?.signing ?? signing,
+            vouch: (self ? this.state?.publicKey : peer?.publicKey)?.vouch,
             accepted: self,
             open: self
               ? (vault?.slots.some(({ kind }) => kind === "server") ?? false)

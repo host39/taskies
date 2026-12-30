@@ -15,7 +15,7 @@ import type {
   VaultRotation,
 } from "@taskies/wasm/crypto";
 import type { Change, OutboxEntry, Snapshot, SyncMeta } from "@web/store/types";
-import type { Groups } from "@web/sync/groups";
+import type { Groups, SharingStatus } from "@web/sync/groups";
 
 /** What the UI shows for an account. */
 export type Status = "synced" | "syncing" | "offline" | "error" | "signedOut" | "locked";
@@ -27,6 +27,7 @@ export type DataKey = VaultKeys;
 export type Progress = { done: number; total: number };
 
 export type AccountStatus = {
+  sharing?: SharingStatus;
   status: Status;
   /** The device could not open the saved credentials. This is separate from the account vault. */
   credentialsLocked?: boolean;
@@ -71,6 +72,7 @@ export type RunInput = {
 };
 
 export type RunOutput = {
+  sharing?: SharingStatus;
   /** Continue a multi-step operation only after this state commits. */
   followUp?: boolean;
   /** The account's new `state`. */

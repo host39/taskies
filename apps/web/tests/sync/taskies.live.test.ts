@@ -383,7 +383,7 @@ async function sealed(
     expect(owner.task(milk.id)?.title).toBe("Oat milk");
   });
 
-  test("an encrypted list is shared with the people whose key its owner accepted", async () => {
+  test("an encrypted list works before comparison and after a member replaces their key", async () => {
     const [ownerToken, name] = [await user(), newName()];
     const memberToken = await user(NO_SETUP, name);
     const [owner, member] = [await Device.open(ownerToken), await Device.open(memberToken)];
@@ -414,12 +414,11 @@ async function sealed(
     await expect(own.accept(early.id)).rejects.toThrow("Accept the key of this list first.");
     const group = groupOf(owner.row, list.id) as string;
     const keys = await owner.sync.groups(owner.account);
-    await expect(keys.admit(group, joining.id)).rejects.toThrow("Check this person's key");
     const person = await keys.person(joining.id);
     expect(person).toMatchObject({ code: theirs.code, familiarity: "new" });
     if (!person) throw new Error("Missing sharing account");
-    await keys.accept(person, true);
     await keys.admit(group, joining.id);
+    expect((await keys.person(joining.id))?.familiarity).toBe("accepted");
     expect(await keys.lacking(group, [joining.id])).toEqual([]);
 
     const [invitation] = await own.invitations();
@@ -429,8 +428,9 @@ async function sealed(
     await expect(reader.invited(invitation)).rejects.toMatchObject({ person: invitation.owner });
     const inviter = await reader.person(invitation.owner);
     expect(inviter?.code).toBe(keys.code);
-    if (inviter) await reader.accept(inviter, true);
-    expect(await reader.invited(invitation)).toBe("Home");
+    expect(inviter?.familiarity).toBe("new");
+    expect(await reader.openInvitation(invitation)).toBe("Home");
+    expect((await reader.person(invitation.owner))?.familiarity).toBe("accepted");
     await own.accept(invitation.id);
     await member.synced();
     expect(member.task(milk.id)).toMatchObject({ title: "Milk", labels: [] });
@@ -449,17 +449,24 @@ async function sealed(
     await second.synced();
     expect(second.records()).toEqual(owner.records());
 
-    // A member who replaces their account key gets a new sharing key, so both check again.
+    await keys.accept(person, true);
+    if (inviter) await reader.accept(inviter, true);
+    expect((await keys.person(joining.id))?.familiarity).toBe("verified");
+    expect((await reader.person(invitation.owner))?.familiarity).toBe("verified");
     const next = await member.sync.prepareKey(member.account, "another passphrase for all");
     await member.sync.replaceKey(member.account, next);
     await owner.synced();
     const renewed = await owner.sync.groups(owner.account);
-    expect(await renewed.lacking(group, [joining.id])).toEqual([joining.id]);
+    expect(await renewed.lacking(group, [joining.id])).toEqual([]);
     const changed = await renewed.person(joining.id);
-    expect(changed?.familiarity).toBe("changed");
+    expect(changed?.familiarity).toBe("accepted");
     expect(changed?.code).toBe((await member.sync.groups(member.account)).code);
-    if (changed) await renewed.accept(changed, true);
-    await renewed.admit(group, joining.id);
+    expect(owner.status.sharing?.notices).toContainEqual({
+      account: joining.id,
+      code: changed?.code,
+      change: "not_confirmed",
+      held: false,
+    });
     await owner.workspace.updateTask(milk.id, { title: "Rice milk" });
     await owner.synced();
     await member.synced();

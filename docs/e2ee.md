@@ -8,7 +8,7 @@ This change requires a fresh server database. Keep a separate copy of the old da
 
 ## Key Vault
 
-[RSAuth](https://github.com/atb00ker/rsauth/blob/1138bac3f7636fdfc0816d489393153fbfe26fa4/docs/integration.md#14-encrypting-application-data) creates and manages the account vault and sharing key. The vault header records who can open the vault. Each client remembers the last verified vault state for that server and account. Before opening or writing data, it uses RSAuth to compare that memory, the header and the verified history of retired keys.
+[RSAuth](https://github.com/atb00ker/rsauth/blob/8a9bf23d790d3cffe1d76754bcb9e326219d3cbc/docs/integration.md#14-encrypting-application-data) creates and manages the account vault and sharing key. The vault header records who can open the vault. Each client remembers the last verified vault state for that server and account. Before opening or writing data, it uses RSAuth to compare that memory, the header and the verified history of retired keys.
 
 With server access enabled, a signed-in device can open through `/api/auth/vault/open` without a separate passphrase. A new device with an **Only My Devices** vault needs an unlock method established on an open device. The client pauses if it cannot verify that the vault belongs to the account it remembers. A vault reset is distinct from key rotation and leaves earlier data on previously synced devices, subject to local data availability.
 
@@ -91,11 +91,17 @@ An authorized server job can open data only while the account permits server acc
 
 ## Shared Lists
 
-RSAuth manages a list's group key and its distribution. When server access is allowed, members can share without comparing a code. **Only My Devices** can require reviewing keys and comparing codes. Moving to **Only My Devices** rotates the account key and renews managed groups. Previously delivered content can still exist on devices that received it.
+You can share an encrypted list without comparing codes. An invitation shows who sent it. Choose **Open Invitation** to accept their sharing key and see the list name. Choose **Join** to join the list, or **Decline** to turn it down.
+
+With **Only My Devices**, open the list of people and choose **Not Compared** under a name to check the person's code. Ask them to read you their sharing code in person or on a call. Check every digit before marking it **Compared**. The other person can check your code in the same way. Until you compare, you cannot tell whether the server gave you someone else's key.
+
+By default, when a key changes, sharing continues. A notice shows the person, the new code and what changed. A new key starts as **Not Compared**. An earlier key can confirm a new one when someone turns on end-to-end encryption, but the server could open their account before that switch. If they turn encryption off, their server can read what you share with them.
+
+Turn on **Stop Sharing When a Key Changes** under **Enable End-to-End Encryption** to pause sharing with anyone whose key changes until you compare the new code. The setting applies to all your devices. It also protects lists you joined. It cannot take back data already delivered. See [RSAuth's guidance on changed keys](https://github.com/atb00ker/rsauth/blob/8a9bf23d790d3cffe1d76754bcb9e326219d3cbc/docs/integration.md#changed-keys) and [security limits](https://github.com/atb00ker/rsauth/blob/8a9bf23d790d3cffe1d76754bcb9e326219d3cbc/SECURITY.md).
 
 Each device stores an encrypted RSAuth key ring with its synced records. An unlocked account can read matching cached list keys offline. Sync and sharing changes require a fresh round with the server. An owner can renew the keys of several lists in one request when removing a member from them.
 
-When a device can open a list key, it sends an invitation or removal together with the corresponding RSAuth key change. The API saves both in one transaction. With **Only My Devices**, the owner can check a new or changed key before sending the invitation. If the owner removes someone from a device that cannot open the key, the membership change still takes effect and an authorized device can replace the key on a later sync.
+When a device can open a list key, it sends an invitation or removal together with the corresponding RSAuth key change. The API saves both in one transaction. If the owner removes someone from a device that cannot open the key, the membership change still takes effect and an authorized device can replace the key on a later sync.
 
 After a device completes a sync that began with the new list key, it keeps its current copy when a record arrives with a changed value under a replaced list key. The device can still read older records during its first complete sync with the new key and accept unchanged records on later syncs.
 

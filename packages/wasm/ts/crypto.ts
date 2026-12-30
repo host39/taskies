@@ -116,6 +116,13 @@ export type SharingUpdate = SharingState & { proof: string };
 /** What is known about a person's key. */
 export type Familiarity = "new" | "accepted" | "verified" | "changed";
 
+export type KeyNotice = {
+  account: string;
+  code: string;
+  change: "not_confirmed" | "end_to_end" | "server_can_open";
+  held: boolean;
+};
+
 export type ListOperation =
   | { kind: "create"; group: string }
   | { kind: "share"; group: string; people: string[]; inside: [] }
@@ -163,6 +170,11 @@ export type ListKeys = {
   codeOf(account: string, key: PublicKey): string;
   familiarity(account: string, key: PublicKey): Familiarity;
   accept(account: string, key: PublicKey, verified: boolean): void;
+  take(account: string, key: PublicKey): boolean;
+  keyNotices(): KeyNotice[];
+  dismissNotice(account: string): void;
+  stopsOnChange(): boolean;
+  stopOnChange(on: boolean): void;
   changed(): string[];
 
   rotate(

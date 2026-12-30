@@ -34,6 +34,7 @@ async function account(user?: string) {
   const pages: { since: string | null; groups: number }[] = [];
   let conflict = false;
   let pageFailure: number | undefined;
+  let rejectSave = false;
   const routes = new SharingRoutes(async (url, init) => {
     const target = new URL(url);
     const method = init?.method ?? "GET";
@@ -41,6 +42,10 @@ async function account(user?: string) {
     if (target.pathname === "/api/auth/me") return Response.json({ data: { id: server.user } });
     if (target.pathname === PAGE && pageFailure !== undefined) {
       return Response.json({ error: "Group read refused." }, { status: pageFailure });
+    }
+    if (method === "PUT" && rejectSave) {
+      rejectSave = false;
+      return Response.json({ error: "Could not save." }, { status: 503 });
     }
     if (target.pathname === CHANGES && conflict) {
       conflict = false;
@@ -77,6 +82,9 @@ async function account(user?: string) {
     failGroupReads: (status: number) => {
       pageFailure = status;
     },
+    rejectNextSave: () => {
+      rejectSave = true;
+    },
     conflictOnce: () => {
       conflict = true;
     },
@@ -85,7 +93,8 @@ async function account(user?: string) {
 
 function addPerson(server: FakeSharing, id = crypto.randomUUID()) {
   const { vault } = createVault(id, serverPublicKey(), 1);
-  server.people.set(id, { publicKey: vault.sharing.publicKey, open: false });
+  if (server.people.has(id)) server.updatePerson(id, vault.sharing.publicKey);
+  else server.people.set(id, { publicKey: vault.sharing.publicKey, open: false });
   return id;
 }
 
@@ -125,7 +134,11 @@ describe("the shared-list ring", () => {
     await reader.read();
     await expect(reader.invited(invitation)).rejects.toMatchObject({ person: server.user });
 
+    expect((await reader.person(server.user))?.familiarity).toBe("new");
+    expect(await reader.openInvitation(invitation)).toBe("Groceries");
+    expect((await reader.person(server.user))?.familiarity).toBe("accepted");
     await verify(reader, server.user);
+    expect((await reader.person(server.user))?.familiarity).toBe("verified");
     await expect(reader.invited({ ...invitation, owner: member })).rejects.toThrow(
       "cannot be read"
     );
@@ -285,7 +298,7 @@ describe("the shared-list ring", () => {
     expect(groups.group(id)).toMatchObject({ private: true, manages: true });
   });
 
-  test("the invitation sender waits for trust and replans after a conflict", async () => {
+  test("the first invitation needs no comparison and replans after a conflict", async () => {
     const { load, replace, requests, server } = await account();
     const owner = await load(await replace(), "end_to_end");
     const group = await owner.create();
@@ -300,11 +313,17 @@ describe("the shared-list ring", () => {
     };
     requests.length = 0;
 
-    await expect(owner.give(group, peer, send)).rejects.toMatchObject({ person: peer });
+    expect((await owner.person(peer))?.familiarity).toBe("new");
+    await expect(
+      owner.give(group, peer, async () => ({ history: server.history, position: 1 }))
+    ).rejects.toThrow("did not confirm");
+    expect((await owner.person(peer))?.familiarity).toBe("new");
     expect(sent).toEqual([]);
     expect(owner.group(group)?.private).toBe(true);
-    await verify(owner, peer);
     await owner.give(group, peer, send);
+    expect((await owner.person(peer))?.familiarity).toBe("accepted");
+    await verify(owner, peer);
+    expect((await owner.person(peer))?.familiarity).toBe("verified");
     expect(sent).toHaveLength(2);
     expect(owner.group(group)?.people.map(({ account }) => account)).toContain(peer);
     expect(requests).not.toContain(`POST ${CHANGES}`);
@@ -377,9 +396,84 @@ describe("the shared-list ring", () => {
     expect(sent).toEqual([expect.any(Object)]);
   });
 
-  test("a changed key stops an invitation but not a removal", async () => {
+  test("a changed key renews the list and keeps an unverified notice across devices", async () => {
+    const { load, replace, server } = await account();
+    const key = await replace();
+    const owner = await load(key, "end_to_end");
+    const group = await owner.create();
+    const peer = addPerson(server);
+    await owner.admit(group, peer);
+    await verify(owner, peer);
+    const old = owner.writing(group).kid;
+    addPerson(server, peer);
+    await owner.read();
+    const changed = await owner.person(peer);
+    expect(changed?.familiarity).toBe("accepted");
+    expect(owner.status).toEqual({
+      stopsOnChange: false,
+      notices: [{ account: peer, code: changed?.code, change: "not_confirmed", held: false }],
+    });
+    expect(await owner.settle(new Map())).toBe(true);
+    expect(owner.writing(group).kid).not.toBe(old);
+    expect(await owner.lacking(group, [peer])).toEqual([]);
+    const second = await load(key, "end_to_end");
+    expect(second.status).toEqual(owner.status);
+    const notice = second.status.notices[0];
+    addPerson(server, peer);
+    await second.dismissNotice(notice);
+    expect(second.status.notices[0].code).not.toBe(notice.code);
+    await second.dismissNotice(second.status.notices[0]);
+    await owner.read();
+    expect(owner.status.notices).toEqual([]);
+    expect((await owner.person(peer))?.familiarity).toBe("accepted");
+  }, 20_000);
+
+  test("a strict account holds writes on every device until the current code matches", async () => {
+    const { load, replace, server, rejectNextSave } = await account();
+    const key = await replace();
+    const owner = await load(key, "end_to_end");
+    const second = await load(key, "end_to_end");
+    const group = await owner.create();
+    const peer = addPerson(server);
+    rejectNextSave();
+    await expect(owner.stopOnChange(true)).rejects.toThrow();
+    expect(owner.status.stopsOnChange).toBe(false);
+    await owner.stopOnChange(true);
+    await owner.admit(group, peer);
+    await second.read();
+    expect(second.status.stopsOnChange).toBe(true);
+    const before = await second.person(peer);
+    if (!before) throw new Error("Missing test key");
+    addPerson(server, peer);
+    await owner.read();
+    await second.read();
+    const [notice] = owner.status.notices;
+    expect(notice).toMatchObject({ account: peer, held: true });
+    expect(() => owner.writing(group)).toThrow();
+    expect(() => second.writing(group)).toThrow();
+    await expect(second.dismissNotice(notice)).rejects.toThrow("Compare");
+    await expect(second.accept(before, true)).rejects.toThrow("code changed");
+    rejectNextSave();
+    await expect(verify(second, peer)).rejects.toThrow();
+    expect(() => second.writing(group)).toThrow();
+    await verify(second, peer);
+    await owner.read();
+    expect(owner.status.notices).toEqual([]);
+    expect((await owner.person(peer))?.familiarity).toBe("verified");
+    await owner.settle(new Map());
+    expect(owner.writing(group).kid).toBeTruthy();
+    addPerson(server, peer);
+    await owner.read();
+    expect(() => owner.writing(group)).toThrow();
+    await owner.stopOnChange(false);
+    expect(owner.status.notices[0].held).toBe(false);
+    expect((await owner.person(peer))?.familiarity).toBe("accepted");
+  }, 20_000);
+
+  test("a changed key stops an invitation but not a removal in strict mode", async () => {
     const { load, replace, server } = await account();
     const owner = await load(await replace(), "end_to_end");
+    await owner.stopOnChange(true);
     const first = addPerson(server);
     const second = addPerson(server);
     await verify(owner, first);
@@ -408,18 +502,24 @@ describe("the shared-list ring", () => {
     const initial = contact.server.state?.publicKey;
     if (!initial) throw new Error("Missing test contact's key");
     owner.server.people.set(id, { publicKey: initial, open: true });
-    await verify(owner.groups, id);
-
+    const groups = await owner.load(await owner.replace(), "end_to_end");
+    await verify(groups, id);
+    const group = await groups.create();
+    await groups.admit(group, id);
     await contact.replace();
     const rotated = contact.server.state?.publicKey;
     if (!rotated) throw new Error("Missing rotated test key");
     expect(rotated.vouch).toEqual(expect.any(String));
-    owner.server.people.set(id, { publicKey: rotated, open: false });
+    owner.server.updatePerson(id, rotated);
 
-    expect(await owner.groups.person(id)).toMatchObject({
-      key: rotated,
-      familiarity: "changed",
-    });
+    expect(await groups.person(id)).toMatchObject({ key: rotated, familiarity: "changed" });
+    await groups.read();
+    expect(groups.status.notices[0]).toMatchObject({ account: id, change: "end_to_end" });
+    await groups.settle(new Map());
+    await groups.dismissNotice(groups.status.notices[0]);
+    owner.server.updatePerson(id, rotated, true);
+    await groups.read();
+    expect(groups.status.notices[0]).toMatchObject({ account: id, change: "server_can_open" });
   });
 
   test("an account key that another device replaced is noticed", async () => {
