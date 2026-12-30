@@ -14,7 +14,7 @@ use tauri_plugin_http::reqwest::header::{HeaderMap, HeaderName, HeaderValue, ORI
 use tauri_plugin_http::reqwest::redirect::Policy;
 use tauri_plugin_http::reqwest::{Client, Method, Url};
 
-use crate::store::{Change, KINDS, Rows, Store, StoreError};
+use crate::store::{BlobBatch, Change, KINDS, Rows, Store, StoreError};
 
 /// The origin of the page, the same as in the app's window.
 pub const PAGE: &str = "http://tauri.localhost";
@@ -29,6 +29,7 @@ const REDIRECTS: usize = 10;
 struct Write {
     change: Change,
     expected_tasks: Option<Rows>,
+    blob_batch: Option<BlobBatch>,
 }
 
 #[derive(Deserialize)]
@@ -39,11 +40,15 @@ struct Blob {
 #[derive(Deserialize)]
 struct Blobs {
     ids: Vec<String>,
+    batch: Option<String>,
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct NewBlob {
     id: String,
+    batch: Option<String>,
+    expected_checksum: Option<String>,
     bytes: String,
 }
 
@@ -108,11 +113,12 @@ impl Headless {
                 let Write {
                     change,
                     expected_tasks,
+                    blob_batch,
                 } = parse(args)?;
                 json(
                     &self
                         .store
-                        .write_if_tasks_match(change, expected_tasks.as_ref())
+                        .write_with_blobs(change, expected_tasks.as_ref(), blob_batch.as_ref())
                         .map_err(text)?,
                 )
             }
@@ -122,13 +128,27 @@ impl Headless {
                 json(&bytes.map(|bytes| STANDARD.encode(bytes)))
             }
             "blob_put" => {
-                let NewBlob { id, bytes } = parse(args)?;
+                let NewBlob {
+                    id,
+                    batch,
+                    expected_checksum,
+                    bytes,
+                } = parse(args)?;
                 let bytes = STANDARD.decode(bytes).map_err(text)?;
-                json(&self.store.put_blob(&id, &bytes).map_err(text)?)
+                let result = match (batch, expected_checksum) {
+                    (Some(batch), _) => self.store.stage_blob(&batch, &id, &bytes).map(|()| true),
+                    (None, Some(checksum)) => self.store.cache_blob(&id, &bytes, &checksum),
+                    (None, None) => self.store.put_blob(&id, &bytes).map(|()| true),
+                };
+                json(&result.map_err(text)?)
             }
             "blob_delete" => {
-                let Blobs { ids } = parse(args)?;
-                json(&self.store.delete_blobs(&ids).map_err(text)?)
+                let Blobs { ids, batch } = parse(args)?;
+                let result = match batch {
+                    Some(batch) => self.store.discard_blob_batch(&batch),
+                    None => self.store.delete_blobs(&ids),
+                };
+                json(&result.map_err(text)?)
             }
             "blob_ids" => json(&self.store.blob_ids().map_err(text)?),
             "key_load" => {

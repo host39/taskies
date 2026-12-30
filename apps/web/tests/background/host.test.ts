@@ -33,7 +33,10 @@ describe("hostInvoke", () => {
     const store = new NativeStore(
       hostInvoke(
         port((command, { id, bytes }) => {
-          if (command === "blob_put") files.set(id, bytes);
+          if (command === "blob_put") {
+            files.set(id, bytes);
+            return "+true";
+          }
           return `+${JSON.stringify(files.get(id) ?? null)}`;
         })
       )

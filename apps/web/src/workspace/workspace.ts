@@ -68,6 +68,7 @@ import {
 import { newId } from "@web/ids";
 import { log } from "@web/logging";
 import {
+  type BlobRow,
   type Change,
   type DeviceChange,
   deviceSnapshot,
@@ -226,16 +227,6 @@ export class Workspace {
       return fixed;
     });
     if (inboxProjects.length) await store.write({ projects: { put: inboxProjects } });
-    // Blobs outlive their attachment while an undo may bring it back; undo history ends with
-    // the page, so blobs without an attachment are dropped here.
-    const attached = new Set(snapshot.attachments.map((attachment) => attachment.id));
-    for (const id of recovery.hidden.get("attachments") ?? []) attached.add(id);
-    try {
-      const orphans = (await store.blobIds()).filter((blob) => !attached.has(blob));
-      await store.deleteBlobs(orphans);
-    } catch (error) {
-      log("warn", "web.store.blobs.clean-failed", { error: message(error) });
-    }
     return new Workspace(store, snapshot, now, id, recovery);
   }
 
@@ -592,10 +583,6 @@ export class Workspace {
     return this.state.attachments.find((attachment) => attachment.id === id);
   }
 
-  /**
-   * Attaches a file to a task. The domain checks the size and cleans the name and type; the
-   * bytes go to the blob store first, so a stored record always has its file on this device.
-   */
   async addAttachment(
     taskId: string,
     file: { name: string; type: string; bytes: ArrayBuffer }
@@ -613,12 +600,12 @@ export class Workspace {
       this.id(),
       this.now()
     );
-    await this.store.putBlob({ id: attachment.id, bytes: new Blob([file.bytes]) });
-    await this.commit("File attached", { attachments: { put: [attachment] } });
+    await this.commit("File attached", { attachments: { put: [attachment] } }, [
+      { id: attachment.id, bytes: new Blob([file.bytes]) },
+    ]);
     return attachment;
   }
 
-  /** Removes an attachment. Undoable: its bytes stay on the device until the next start. */
   async deleteAttachment(id: string): Promise<void> {
     if (!this.attachment(id)) {
       throw new Error("This attachment no longer exists");
@@ -631,9 +618,8 @@ export class Workspace {
     return this.store.getBlob(id);
   }
 
-  /** Keeps bytes fetched from a sync account (or a backup) on this device. */
-  saveBlob(id: string, bytes: Blob): Promise<void> {
-    return this.store.putBlob({ id, bytes });
+  cacheAttachment(attachment: Attachment, bytes: Blob): Promise<boolean> {
+    return this.store.putBlob({ id: attachment.id, bytes }, attachment.sha256);
   }
 
   /** The ids of the attachments whose bytes are on this device. */
@@ -716,6 +702,7 @@ export class Workspace {
     if (source && account) {
       const before = this.state;
       const plan = copyProject(before, moved, id, source, account, this.id);
+      const files: BlobRow[] = [];
       for (const [original, copy] of plan.files) {
         const bytes = (await this.blob(original)) ?? (await this.recorder?.download?.(original));
         const row = this.attachment(original);
@@ -728,11 +715,11 @@ export class Workspace {
         ) {
           throw new Error("An attachment could not be verified. The original project was kept.");
         }
-        await this.saveBlob(copy, bytes);
+        files.push({ id: copy, bytes });
       }
       if (before !== this.state) throw new Error("The project changed. Try moving it again.");
       prepareViews?.(plan.projects);
-      await this.write(plan.put, undefined, plan.move);
+      await this.write(plan.put, undefined, plan.move, files);
       return plan.id;
     }
     const ids = new Set(moved.map((project) => project.id));
@@ -1069,11 +1056,6 @@ export class Workspace {
     return pick(this.state);
   }
 
-  /**
-   * Applies an imported backup (`planImport` in `@taskies/wasm/backup`) as one store write: all
-   * of it is stored, or nothing is. It is undoable as one step. The files of the attachments it
-   * puts are stored first, so every imported attachment has its bytes.
-   */
   async importBackup(
     imported: Change,
     files: { id: string; bytes: ArrayBuffer }[] = []
@@ -1083,12 +1065,10 @@ export class Workspace {
       return;
     }
     const wanted = new Set((change.attachments?.put ?? []).map((attachment) => attachment.id));
-    for (const file of files) {
-      if (wanted.has(file.id)) {
-        await this.store.putBlob({ id: file.id, bytes: new Blob([file.bytes]) });
-      }
-    }
-    await this.commit("Backup imported", change);
+    const blobs = files
+      .filter((file) => wanted.has(file.id))
+      .map(({ id, bytes }) => ({ id, bytes: new Blob([bytes]) }));
+    await this.commit("Backup imported", change, blobs);
   }
 
   // AI helper (`docs/assistant.md`)
@@ -1164,9 +1144,9 @@ export class Workspace {
     return label;
   }
 
-  private async commit(label: string, change: Change): Promise<void> {
+  private async commit(label: string, change: Change, blobs?: BlobRow[]): Promise<void> {
     const undo: Undo = { label, change: inverse(this.state, change) };
-    await this.write(change);
+    await this.write(change, undefined, undefined, blobs);
     this.rememberUndo(undo);
   }
 
@@ -1204,38 +1184,38 @@ export class Workspace {
   private async write(
     change: Change,
     secrets?: DeviceChange["secrets"],
-    move?: ProjectMove
+    move?: ProjectMove,
+    blobs?: BlobRow[]
   ): Promise<void> {
     const before = this.state;
     const after = apply(before, change);
     const recorded = this.recorder?.record(pick(before), after, change, move);
     const device = secrets ? { ...recorded, secrets } : recorded;
-    this.set({ ...after, error: null });
+    const hasFiles = !!blobs?.length;
+    if (!hasFiles) this.set({ ...after, error: null });
     try {
-      const expected = expectedTasks(before, change);
-      if (expected?.delete && this.recovery.tasks.size) {
-        expected.delete = expected.delete.filter((id) => {
-          const stored = this.recovery.tasks.get(id);
-          if (!stored) return true;
-          expected.put ??= [];
-          expected.put.push(stored);
-          return false;
-        });
-      }
-      await this.store.write(change, device, expected);
-      // A successful local replacement (for example an import) can sync again.
-      for (const [kind, ids] of this.recovery.hidden) {
-        for (const row of change[kind]?.put ?? []) {
-          ids.delete(row.id);
-          if (!ids.size) this.recovery.hidden.delete(kind);
-          if (kind === "tasks") this.recovery.tasks.delete(row.id);
-        }
-      }
+      const expected = expectedTasks(before, change, this.recovery.tasks);
+      await this.store.write(change, device, expected, blobs);
+      if (hasFiles) this.set({ ...apply(this.state, change), error: null });
+      this.clearReplacedUnreadableRows(change);
       this.recorder?.written(device);
     } catch (error) {
       log("error", "web.store.write.failed", { error: message(error) });
-      this.set({ ...pick(before), error: `Could not save: ${message(error)}` });
+      this.set({
+        ...(hasFiles ? {} : pick(before)),
+        error: `Could not save: ${message(error)}`,
+      });
       throw error;
+    }
+  }
+
+  private clearReplacedUnreadableRows(change: Change): void {
+    for (const [kind, ids] of this.recovery.hidden) {
+      for (const row of change[kind]?.put ?? []) {
+        ids.delete(row.id);
+        if (!ids.size) this.recovery.hidden.delete(kind);
+        if (kind === "tasks") this.recovery.tasks.delete(row.id);
+      }
     }
   }
 
@@ -1292,8 +1272,22 @@ function hex(buffer: ArrayBuffer): string {
   return [...new Uint8Array(buffer)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-function expectedTasks(before: Snapshot, change: Change): Rows<Task> | undefined {
-  return change.tasks ? inverse(before, { tasks: change.tasks }).tasks : undefined;
+function expectedTasks(
+  before: Snapshot,
+  change: Change,
+  hidden?: ReadonlyMap<string, Task>
+): Rows<Task> | undefined {
+  if (!change.tasks) return;
+  const expected = inverse(before, { tasks: change.tasks }).tasks;
+  if (!expected?.delete || !hidden?.size) return expected;
+  expected.delete = expected.delete.filter((id) => {
+    const stored = hidden.get(id);
+    if (!stored) return true;
+    expected.put ??= [];
+    expected.put.push(stored);
+    return false;
+  });
+  return expected;
 }
 
 /** The change that takes `change` back, given the state before it. */

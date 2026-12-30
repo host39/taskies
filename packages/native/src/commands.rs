@@ -6,10 +6,12 @@ use serde::Deserialize;
 use tauri::State;
 use tauri::ipc::{InvokeBody, Request, Response};
 
-use crate::store::{Change, DeviceRecords, KINDS, Records, Rows, Store, StoreError};
+use crate::store::{BlobBatch, Change, DeviceRecords, KINDS, Records, Rows, Store, StoreError};
 
 /// The header that names the attachment of a `blob_put` body.
 const BLOB_ID: &str = "x-blob-id";
+const BLOB_BATCH: &str = "x-blob-batch";
+const BLOB_CHECKSUM: &str = "x-blob-checksum";
 
 /// The bytes of a command body. Desktop web views send a `Uint8Array` as a raw body; Android's
 /// web view cannot read request bodies, so Tauri posts it as a JSON array of numbers there.
@@ -49,10 +51,11 @@ pub async fn store_write(
     store: State<'_, Store>,
     change: Change,
     expected_tasks: Option<Rows>,
+    blob_batch: Option<BlobBatch>,
 ) -> Result<(), StoreError> {
     let store = store.inner().clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
-        store.write_if_tasks_match(change, expected_tasks.as_ref())
+        store.write_with_blobs(change, expected_tasks.as_ref(), blob_batch.as_ref())
     })
     .await
     .map_err(|_| StoreError::Interrupted)?;
@@ -71,19 +74,40 @@ pub async fn blob_get(store: State<'_, Store>, id: String) -> Result<Response, S
 
 /// The body is the bytes (`bytes`); the `x-blob-id` header names the attachment.
 #[tauri::command]
-pub async fn blob_put(store: State<'_, Store>, request: Request<'_>) -> Result<(), String> {
+pub async fn blob_put(store: State<'_, Store>, request: Request<'_>) -> Result<bool, String> {
     let bytes = bytes(request.body(), "attachment")?;
     let id = request
         .headers()
         .get(BLOB_ID)
         .and_then(|value| value.to_str().ok())
         .ok_or_else(|| format!("Name the blob in the `{BLOB_ID}` header."))?;
-    logged(store.put_blob(id, &bytes), "native.store.blob-put.failed").map_err(|e| e.to_string())
+    let batch = request
+        .headers()
+        .get(BLOB_BATCH)
+        .and_then(|value| value.to_str().ok());
+    let checksum = request
+        .headers()
+        .get(BLOB_CHECKSUM)
+        .and_then(|value| value.to_str().ok());
+    let written = match (batch, checksum) {
+        (Some(batch), _) => store.stage_blob(batch, id, &bytes).map(|()| true),
+        (None, Some(checksum)) => store.cache_blob(id, &bytes, checksum),
+        (None, None) => store.put_blob(id, &bytes).map(|()| true),
+    };
+    logged(written, "native.store.blob-put.failed").map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub async fn blob_delete(store: State<'_, Store>, ids: Vec<String>) -> Result<(), StoreError> {
-    logged(store.delete_blobs(&ids), "native.store.blob-delete.failed")
+pub async fn blob_delete(
+    store: State<'_, Store>,
+    ids: Vec<String>,
+    batch: Option<String>,
+) -> Result<(), StoreError> {
+    let result = match batch {
+        Some(batch) => store.discard_blob_batch(&batch),
+        None => store.delete_blobs(&ids),
+    };
+    logged(result, "native.store.blob-delete.failed")
 }
 
 #[tauri::command]

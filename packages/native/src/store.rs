@@ -9,7 +9,7 @@
 #[path = "credentials.rs"]
 pub(crate) mod credentials;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -71,6 +71,8 @@ pub enum StoreError {
     Sqlite(#[from] rusqlite::Error),
     #[error("A task changed before this edit could be saved. Try again after refreshing the task.")]
     StaleTaskWrite,
+    #[error("An attachment file was not ready to save. Try again.")]
+    AttachmentStaging,
     #[error("Unknown record kind `{0}`.")]
     Kind(String),
     #[error("A record has no string `id`: {0}")]
@@ -99,6 +101,12 @@ pub struct Rows {
 
 /// One atomic write, by kind (`Change` and `DeviceChange` in the web app).
 pub type Change = BTreeMap<String, Rows>;
+
+#[derive(Debug, Deserialize)]
+pub struct BlobBatch {
+    pub id: String,
+    pub attachments: Vec<String>,
+}
 
 /// Records by kind, as the JSON the web app stored.
 pub type Records = BTreeMap<String, Vec<Box<RawValue>>>;
@@ -195,6 +203,14 @@ impl Store {
             transaction.pragma_update(None, "user_version", VERSION)?;
             transaction.commit()?;
         }
+        connection.execute_batch(
+            "CREATE TEMP TABLE attachment_staging (
+               batch text NOT NULL,
+               attachment text NOT NULL,
+               bytes blob NOT NULL,
+               PRIMARY KEY (batch, attachment)
+             ) WITHOUT ROWID",
+        )?;
         Ok(Self {
             connection: Arc::new(Mutex::new(connection)),
         })
@@ -273,6 +289,15 @@ impl Store {
         change: Change,
         expected_tasks: Option<&Rows>,
     ) -> Result<(), StoreError> {
+        self.write_with_blobs(change, expected_tasks, None)
+    }
+
+    pub fn write_with_blobs(
+        &self,
+        change: Change,
+        expected_tasks: Option<&Rows>,
+        blobs: Option<&BlobBatch>,
+    ) -> Result<(), StoreError> {
         let secrets = change
             .get("secrets")
             .is_some_and(|rows| !rows.put.is_empty() || !rows.delete.is_empty());
@@ -283,7 +308,7 @@ impl Store {
             None
         };
         let mut connection = self.lock();
-        let behavior = if expected_tasks.is_some() {
+        let behavior = if expected_tasks.is_some() || blobs.is_some() {
             TransactionBehavior::Immediate
         } else {
             TransactionBehavior::Deferred
@@ -291,6 +316,9 @@ impl Store {
         let transaction = connection.transaction_with_behavior(behavior)?;
         if let Some(expected) = expected_tasks {
             verify_tasks(&transaction, expected)?;
+        }
+        if let Some(batch) = blobs {
+            promote_blobs(&transaction, &change, batch)?;
         }
         #[cfg(target_os = "android")]
         if secrets {
@@ -336,6 +364,20 @@ impl Store {
         Ok(())
     }
 
+    pub fn stage_blob(&self, batch: &str, id: &str, bytes: &[u8]) -> Result<(), StoreError> {
+        self.lock().execute(
+            "INSERT INTO attachment_staging (batch, attachment, bytes) VALUES (?1, ?2, ?3)",
+            params![batch, id, bytes],
+        )?;
+        Ok(())
+    }
+
+    pub fn discard_blob_batch(&self, batch: &str) -> Result<(), StoreError> {
+        self.lock()
+            .execute("DELETE FROM attachment_staging WHERE batch = ?1", [batch])?;
+        Ok(())
+    }
+
     pub fn blob(&self, id: &str) -> Result<Option<Vec<u8>>, StoreError> {
         let connection = self.lock();
         Ok(connection
@@ -352,6 +394,19 @@ impl Store {
             params![id, bytes],
         )?;
         Ok(())
+    }
+
+    pub fn cache_blob(&self, id: &str, bytes: &[u8], checksum: &str) -> Result<bool, StoreError> {
+        let written = self.lock().execute(
+            "INSERT INTO blobs (id, bytes)
+             SELECT ?1, ?2 WHERE EXISTS (
+               SELECT 1 FROM records
+               WHERE kind = 'attachments' AND id = ?1 AND json_extract(value, '$.sha256') = ?3
+             )
+             ON CONFLICT (id) DO UPDATE SET bytes = excluded.bytes",
+            params![id, bytes, checksum],
+        )?;
+        Ok(written == 1)
     }
 
     pub fn delete_blobs(&self, ids: &[String]) -> Result<(), StoreError> {
@@ -375,6 +430,36 @@ impl Store {
             .collect::<Result<Vec<String>, _>>()?;
         Ok(ids)
     }
+}
+
+fn promote_blobs(
+    transaction: &rusqlite::Transaction<'_>,
+    change: &Change,
+    batch: &BlobBatch,
+) -> Result<(), StoreError> {
+    let attachment_rows = change
+        .get("attachments")
+        .ok_or(StoreError::AttachmentStaging)?;
+    let records = attachment_rows
+        .put
+        .iter()
+        .map(|row| serde_json::from_str::<Id<'_>>(row.get()).map(|id| id.id))
+        .collect::<Result<HashSet<_>, _>>()?;
+    let mut promote = transaction.prepare_cached(
+        "INSERT INTO blobs (id, bytes)
+         SELECT attachment, bytes FROM attachment_staging WHERE batch = ?1 AND attachment = ?2
+         ON CONFLICT (id) DO UPDATE SET bytes = excluded.bytes",
+    )?;
+    for id in &batch.attachments {
+        if !records.contains(id.as_str()) || promote.execute(params![batch.id, id])? != 1 {
+            return Err(StoreError::AttachmentStaging);
+        }
+    }
+    transaction.execute(
+        "DELETE FROM attachment_staging WHERE batch = ?1",
+        [&batch.id],
+    )?;
+    Ok(())
 }
 
 #[cfg(test)]
