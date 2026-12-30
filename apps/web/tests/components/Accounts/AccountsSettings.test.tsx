@@ -455,6 +455,7 @@ describe("accounts", () => {
     expect(html).toContain("Who Can Open My Data");
     expect(html).toContain("Enable End-to-End Encryption");
     expect(html).toContain("the server can open your data");
+    expect(html).not.toContain("Stop Sharing When a Key Changes");
     expect(html).toMatch(/role="switch"[^>]*aria-checked="false"/);
     expect(html).not.toContain("Change Passphrase");
   });
@@ -483,6 +484,7 @@ describe("accounts", () => {
     };
     const recovery = { ...passphrase, id: "s2", kind: "recovery_key" as const, label: "Spare" };
     let slots = [passphrase, recovery];
+    let stopsOnChange = false;
     const engine = await Sync.open(
       space,
       store,
@@ -496,6 +498,7 @@ describe("accounts", () => {
             warnings: [],
             key: { kid: "k1", key: "secret" },
             memory: PERSONAL,
+            sharing: { stopsOnChange, notices: [] },
             vault: { scheme: "rsauth/v1", kid: "k1", epoch: 2, verifier: "v", seal: "s", slots },
           }),
         },
@@ -506,17 +509,21 @@ describe("accounts", () => {
     let html = detail(engine, space);
     expect(html).toContain("Change Passphrase");
     expect(html).toContain("Spare");
+    expect(html).toContain("Stop Sharing When a Key Changes");
+    expect(html).toContain("you see a notice and sharing goes on.");
     expect(html).toContain("Last used");
     expect(html).toContain("Make a New Recovery Key");
     // The last recovery key stays.
     expect(html).not.toContain('aria-label="Remove Spare"');
     expect(html).toContain('aria-label="Remove Passphrase"');
 
+    stopsOnChange = true;
     slots = [recovery, { ...recovery, id: "s3", label: "Safe" }];
     await engine.run("acc-1");
     html = detail(engine, space);
     expect(html).toContain('aria-label="Remove Spare"');
     expect(html).toContain('aria-label="Remove Safe"');
+    expect(html).toContain("you share nothing more with them until you compare the codes.");
     expect(html).not.toContain("Change Passphrase");
   });
 

@@ -25,7 +25,8 @@ class FakeAdapter implements Adapter {
   });
 
   async run({ progress: _, ...input }: RunInput): Promise<RunOutput> {
-    this.calls.push(structuredClone(input));
+    const { stillRestorable: _restorable, restoreFileAvailable: _file, ...recorded } = input;
+    this.calls.push(structuredClone(recorded));
     return this.answer(input);
   }
 }

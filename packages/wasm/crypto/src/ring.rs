@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use rsauth::vault::{
@@ -111,6 +112,23 @@ impl ListKeys {
             header,
             seen: epoch(seen)?,
         })
+    }
+
+    // A first invitation must save the new contact only if the list change commits.
+    fn planned_trust(&self, operations: &[Operation]) -> Result<Cow<'_, Trust>, VaultError> {
+        let mut trust = Cow::Borrowed(&self.trust);
+        for operation in operations {
+            if let Operation::Share { people, .. } | Operation::Add { people, .. } = operation {
+                for account in people {
+                    if let Some(Some(key)) = self.people.get(account)
+                        && trust.familiarity(account, key)? == Familiarity::New
+                    {
+                        trust.to_mut().accept(account, key, false)?;
+                    }
+                }
+            }
+        }
+        Ok(trust)
     }
 
     fn remember(&mut self, revision: i64) {
@@ -271,10 +289,11 @@ impl ListKeys {
     pub fn plan(&mut self, operations: JsValue) -> Result<JsValue, JsValue> {
         self.plan = None;
         let operations: Vec<Operation> = read(operations)?;
+        let trust = self.planned_trust(&operations).map_err(thrown)?;
         let result = self.ring.plan(
             &mut system,
             self.owner.caller(),
-            (&self.trust, self.revision),
+            (&trust, self.revision),
             &operations,
             &self.people,
         );
@@ -434,6 +453,45 @@ impl ListKeys {
         self.trust
             .accept(account, &read(key)?, verified)
             .map_err(thrown)
+    }
+
+    pub fn take(&mut self, account: &str, key: JsValue) -> Result<bool, JsValue> {
+        self.trust.take(account, &read(key)?).map_err(thrown)
+    }
+
+    #[wasm_bindgen(js_name = keyNotices)]
+    pub fn key_notices(&self) -> Result<JsValue, JsValue> {
+        let notices = self
+            .trust
+            .notices()
+            .map(|(account, notice)| {
+                let code = notice.code().map_err(thrown)?;
+                Ok(json!({
+                    "account": account,
+                    "code": code,
+                    "change": notice.change,
+                    "held": self.trust.held(account)
+                }))
+            })
+            .collect::<Result<Vec<_>, JsValue>>()?;
+        write(&notices)
+    }
+
+    #[wasm_bindgen(js_name = dismissNotice)]
+    pub fn dismiss_notice(&mut self, account: &str) {
+        if !self.trust.held(account) {
+            self.trust.dismiss(account);
+        }
+    }
+
+    #[wasm_bindgen(js_name = stopsOnChange)]
+    pub fn stops_on_change(&self) -> bool {
+        self.trust.stops_on_change()
+    }
+
+    #[wasm_bindgen(js_name = stopOnChange)]
+    pub fn stop_on_change(&mut self, on: bool) {
+        self.trust.stop_on_change(on);
     }
 
     pub fn changed(&self) -> Vec<String> {

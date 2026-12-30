@@ -237,6 +237,7 @@ pub struct PairedLabelRequest {
 
 /// One pushed change. `data: null` deletes the record.
 /// `sourceList` identifies the joined list the device read from before any move or deletion.
+/// With `createIfMissing: true`, an existing live row or tombstone wins.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize, ToSchema)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
@@ -258,6 +259,9 @@ pub struct PushChange {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub source_list: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub create_if_missing: Option<bool>,
 }
 
 /// `POST /api/v1/sync` response. Not wrapped in `{ data }`: `docs/sync.md` defines this shape.

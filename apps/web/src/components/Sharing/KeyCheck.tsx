@@ -6,10 +6,6 @@ export function KeyCode({ code }: { code: string }) {
   return <code className="block font-mono text-sm tracking-wide tabular-nums">{code}</code>;
 }
 
-/**
- * Asks to compare a person's code before this account trusts their key. Only the comparison
- * shows that the server did not put another key in between.
- */
 export function KeyCheck({
   name,
   person,
@@ -24,7 +20,7 @@ export function KeyCheck({
   confirm: string;
   busy: boolean;
   children?: ReactNode;
-  onAccept: (verified: boolean) => void;
+  onAccept: () => void;
   onCancel?: () => void;
 }) {
   const id = useId();
@@ -33,7 +29,7 @@ export function KeyCheck({
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    onAccept(compared);
+    if (compared && !busy) onAccept();
   };
 
   return (
@@ -49,7 +45,10 @@ export function KeyCheck({
           Compare the code before you go on.
         </p>
       )}
-      <p>Ask {name}, in person or on a call, to read out their code. It has to be this one:</p>
+      <p>
+        Ask {name} to read you their code in person or on a call. Check every digit against this
+        code.
+      </p>
       <KeyCode code={person.code} />
       <label htmlFor={id} className="flex items-center gap-2 pointer-coarse:min-h-11">
         <input
@@ -60,8 +59,8 @@ export function KeyCheck({
         />
         We compared the codes and they match
       </label>
-      <div className="flex gap-2">
-        <button type="submit" className="primary-button" disabled={busy || (changed && !compared)}>
+      <div className="flex flex-wrap gap-2">
+        <button type="submit" className="primary-button" disabled={busy || !compared}>
           {confirm}
         </button>
         {onCancel && (

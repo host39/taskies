@@ -7,7 +7,7 @@ use std::time::Duration;
 use taskies_api::helpers::bootstrap::ApiContext;
 use taskies_api::helpers::serve::{Limits, serve as serve_app};
 use taskies_core::BoxError;
-use taskies_database::operations::{migrate, unlock};
+use taskies_database::operations::{migrate, restore, unlock};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -17,6 +17,10 @@ async fn main() -> Result<ExitCode, BoxError> {
     match (args.next(), args.next(), args.next()) {
         (None, None, None) => Ok(run().await),
         (Some(command), None, None) if command == "migrate" => Ok(migrate::execute().await),
+        (Some(command), None, None) if command == "after-restore" => {
+            restore::execute().await?;
+            Ok(ExitCode::SUCCESS)
+        }
         (Some(command), None, None) if command == "health" => Ok(
             match tokio::time::timeout(Duration::from_secs(4), ready()).await {
                 Ok(Ok(true)) => ExitCode::SUCCESS,
@@ -28,7 +32,7 @@ async fn main() -> Result<ExitCode, BoxError> {
             unlock::execute(username).await?;
             Ok(ExitCode::SUCCESS)
         }
-        _ => Err("usage: server [health | migrate | unlock <username>]".into()),
+        _ => Err("usage: server [health | migrate | after-restore | unlock <username>]".into()),
     }
 }
 

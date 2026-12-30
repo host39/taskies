@@ -45,8 +45,13 @@ impl SyncService {
         target: PairedDeletionTarget,
     ) -> DomainResult<Synced> {
         let (id, reference) = target.reference()?;
+        let mut targets = vec![(Kind::Tasks, id.clone())];
+        if let Some(parent) = self.proof_parent(user, &id).await? {
+            targets.push((Kind::Tasks, parent));
+        }
         self.paired(
             user,
+            &targets,
             "PAIRED_DELETE_UNAVAILABLE",
             |mut transaction| async move {
                 let current = transaction
@@ -95,6 +100,7 @@ impl SyncService {
         }
         self.paired(
             user,
+            &[(Kind::Tasks, id.clone())],
             "PAIRED_DELETE_UNAVAILABLE",
             |mut transaction| async move {
                 let current = transaction

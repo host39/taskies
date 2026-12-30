@@ -1,12 +1,13 @@
 //! The sync service's view of rsauth's current account and group keys.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 
 use async_trait::async_trait;
-use rsauth::{AuthError, GroupId, RsAuth, UserId, VaultStatus};
-use sqlx::PgConnection;
-use taskies_core::domains::sync::repositories::VaultJob;
+use rsauth::vault::{Access, Caller, KeyRing, Keys, Trust, to_group, to_keys, to_sharing};
+use rsauth::{AuthError, AuthResult, GroupId, JobVault, RsAuth, UserId, VaultStatus};
+use sqlx::{PgConnection, Postgres, Transaction};
+use taskies_core::domains::sync::repositories::{CheckedVault, JobRecords, OpenAccount, VaultJob};
 use taskies_core::{DomainError, DomainResult, Vaults};
 use taskies_database::repositories::groups::GroupKeys;
 use uuid::Uuid;
@@ -25,29 +26,113 @@ impl AuthVaults {
     pub fn new(auth: RsAuth) -> Self {
         Self { auth }
     }
+
+    /// Finish the authorized lookups before the job takes a record connection.
+    async fn private_lists(
+        &self,
+        vault: &JobVault,
+        keys: &Keys,
+        groups: &[String],
+    ) -> AuthResult<(KeyRing, Trust)> {
+        let mut ring = KeyRing::new();
+        let ids: BTreeSet<_> = groups
+            .iter()
+            .filter_map(|id| GroupId::parse(id, "group").ok())
+            .collect();
+        if ids.is_empty() {
+            return Ok((ring, Trust::new()));
+        }
+
+        let sharing = self.auth.sharing().for_job(vault);
+        let access = Access::Server;
+        let (identity, mut trust) = to_sharing(&sharing.get().await?)
+            .open(keys, &vault.user().to_string(), 0, access)
+            .map_err(|_| AuthError::ServerKeyLost)?;
+        let mut answers = Vec::new();
+        for id in ids {
+            match sharing.group(id, None).await {
+                // Only a private list has its own account slot. Never open a member grant.
+                Ok(view) if view.own.is_some() && view.headers.is_empty() => {
+                    answers.push((id.to_string(), Some(to_group(&view))));
+                }
+                Ok(_) | Err(AuthError::NotFound { .. }) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        let caller = Caller {
+            identity: &identity,
+            keys,
+            access,
+        };
+        let _ = ring.begin(access, &trust);
+        let refused = ring
+            .retry(caller, &mut trust, answers)
+            .map_err(|_| AuthError::ServerKeyLost)?;
+        for (group, error) in refused {
+            tracing::warn!(group, %error, "api.vault.milestones.group-refused");
+        }
+        Ok((ring, trust))
+    }
 }
 
 #[async_trait]
 impl Vaults for AuthVaults {
-    async fn with_milestones(&self, user: Uuid, job: VaultJob<'_>) -> DomainResult<()> {
+    async fn with_milestones(
+        &self,
+        user: Uuid,
+        groups: &[String],
+        records: JobRecords<'_>,
+        job: VaultJob<'_>,
+    ) -> DomainResult<()> {
         let opened = self
             .auth
             .vault()
-            .open_for(
+            .open_for_job(
                 UserId::from(user),
                 "Milestones paired records",
-                |key| async move {
-                    let keys =
-                        rsauth::vault::to_keys(&key).map_err(|_| AuthError::ServerKeyLost)?;
-                    Ok::<_, AuthError>(job(keys).await)
+                async move |vault| {
+                    let keys = to_keys(vault.key()).map_err(|_| AuthError::ServerKeyLost)?;
+                    let (ring, trust) = self.private_lists(vault, &keys, groups).await?;
+                    let locked: BTreeSet<_> = ring
+                        .groups()
+                        .map(|(id, _)| id)
+                        .chain(records.groups.iter().map(String::as_str))
+                        .collect();
+                    let locked: Vec<_> = locked.into_iter().map(str::to_owned).collect();
+                    let transaction = records
+                        .repository
+                        .begin_vault_job(user, &locked, records.shared, vault)
+                        .await;
+                    Ok::<_, AuthError>(match transaction {
+                        Ok(Some((transaction, checked))) => {
+                            job(
+                                OpenAccount {
+                                    keys,
+                                    ring,
+                                    trust,
+                                    retired: checked.retired,
+                                    status: checked.status,
+                                },
+                                transaction,
+                            )
+                            .await
+                        }
+                        Ok(None) => Ok(()),
+                        Err(error) => Err(error),
+                    })
                 },
             )
             .await;
         match opened {
             Ok(result) => result,
-            Err(AuthError::VaultClosed | AuthError::VaultMissing | AuthError::ServerKeyLost) => {
-                Ok(())
-            }
+            Err(
+                AuthError::VaultClosed
+                | AuthError::VaultMissing
+                | AuthError::ServerKeyLost
+                | AuthError::VaultConflict
+                | AuthError::Unauthorized
+                | AuthError::AccountPending,
+            ) => Ok(()),
             Err(error) => Err(DomainError::internal("api.vault.milestones.failed", error)),
         }
     }
@@ -63,6 +148,44 @@ impl Vaults for AuthVaults {
 
 #[async_trait]
 impl GroupKeys for AuthVaults {
+    async fn check_job(
+        &self,
+        transaction: &mut Transaction<'_, Postgres>,
+        job: &JobVault,
+    ) -> DomainResult<Option<CheckedVault>> {
+        let (status, retired) = match self.auth.check_job_on(transaction, job).await {
+            Ok(checked) => checked,
+            Err(
+                AuthError::VaultClosed
+                | AuthError::VaultMissing
+                | AuthError::VaultConflict
+                | AuthError::Unauthorized
+                | AuthError::AccountPending,
+            ) => return Ok(None),
+            Err(error) => return Err(DomainError::internal("api.vault.job.check.failed", error)),
+        };
+        let retired = retired
+            .into_iter()
+            .map(|retired| {
+                let (next_kid, seal, wrap) = retired.next.map_or((None, None, None), |next| {
+                    (
+                        Some(next.kid.as_str().to_owned()),
+                        Some(next.seal.as_str().to_owned()),
+                        Some(next.wrap.as_str().to_owned()),
+                    )
+                });
+                rsauth::vault::RetiredKey {
+                    kid: retired.kid.as_str().to_owned(),
+                    epoch: retired.epoch,
+                    next_kid,
+                    seal,
+                    wrap,
+                }
+            })
+            .collect();
+        Ok(Some(CheckedVault { status, retired }))
+    }
+
     async fn hold(
         &self,
         connection: &mut PgConnection,
@@ -114,3 +237,7 @@ impl GroupKeys for AuthVaults {
             .collect())
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/helpers/vaults.rs"]
+mod tests;

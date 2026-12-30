@@ -217,11 +217,13 @@ Once started, a restore continues if the client disconnects. If preparation fail
 
 A restore never touches the vault. Records of a key that was replaced since open through the vault's retired keys. The restoring device reads the whole account again and writes those records with the current account key. It also writes restored records from lists it owns with each list’s current key. Other devices with a newer record or list key can apply the restored content after that rewrite. Attachment files that still exist are kept as they are (a file never changes under one attachment id). Server backups cover the Taskies server's data only: CalDAV accounts keep their data on the CalDAV server and rely on app backups and that server's own backups; operator database backups (`pg_dump`) stay the operator's job.
 
-After restoring a full PostgreSQL database and before restarting Taskies, give the restored RSAuth sharing history a new identifier so devices read their groups again:
+After restoring a full PostgreSQL database, keep all Taskies instances and jobs stopped. Run the server binary against the restored database with the database credentials used for migration.
 
-```sql
-UPDATE auth.sharing_clock SET history = gen_random_uuid();
+```bash
+server after-restore
 ```
+
+In the container image, pass `after-restore` in the same position as [`migrate`](./deployment-container.md). Wait for the command to succeed before you restart Taskies. RSAuth ends restored sessions, access tokens, enrollment links, and unfinished sign-ins in one transaction. It also renews the sharing history so devices read their groups again after sign-in. Review restored accounts, credentials, and permissions before reopening the service.
 
 ## API
 

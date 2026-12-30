@@ -208,9 +208,7 @@ pub enum Verdict {
     Conflict,
 }
 
-/// The conflict rule: a change is accepted when the record does not exist or the device saw its
-/// latest version (`base` equals the stored `seq`). Otherwise the later `updated_at` wins, and
-/// on a tie the stored copy wins.
+/// Accepts an exact `base` or a later `updated_at` than the stored copy.
 pub fn judge(change: &Change, stored: Option<&Record>) -> Verdict {
     match stored {
         None => Verdict::Accept,

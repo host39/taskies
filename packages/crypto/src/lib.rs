@@ -17,8 +17,8 @@ mod tests;
 
 #[cfg(feature = "server")]
 pub use rsauth::vault::OsRandom;
-pub use rsauth::vault::{Keys, RetiredKey, sealed_size};
-pub use rsauth::{Refusal, VaultStatus, admit};
+pub use rsauth::vault::{HeldGroup, KeyRing, Keys, RetiredKey, Trust, sealed_size};
+pub use rsauth::{JobVault, Refusal, VaultStatus, admit};
 
 /// The label of every encrypted record.
 const RECORD: &str = "taskies/record/v1";

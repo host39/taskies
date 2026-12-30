@@ -3,6 +3,7 @@
 
 import { vaultRetiredPageSize } from "@rsauth/contracts";
 import { afterEach, beforeAll, describe, expect, rstest, test } from "@rstest/core";
+import { apiRoutes } from "@taskies/contracts";
 import { createProject } from "@taskies/wasm";
 import {
   createVault,
@@ -40,7 +41,14 @@ beforeAll(async () => {
 });
 
 type Stored = { kind: string; id: string; data: unknown; seq: number; updatedAt: number };
-type Push = { kind: string; id: string; data: unknown; updatedAt: number; base: number | null };
+type Push = {
+  kind: string;
+  id: string;
+  data: unknown;
+  updatedAt: number;
+  base: number | null;
+  createIfMissing?: boolean;
+};
 
 function refusal(status: number, code: string): Response {
   return Response.json({ error: code, code }, { status });
@@ -101,7 +109,7 @@ class Server {
     if (typeof init.body === "string") this.sent.push(init.body);
     if (path.startsWith("/api/auth/vault")) return this.keys(target, init);
     if (path === "/api/auth/me") return Response.json({ data: { id: this.sharing.user } });
-    if (path.startsWith("/api/auth/sharing")) {
+    if (path === apiRoutes.cleanListKeys || path.startsWith("/api/auth/sharing")) {
       const body: unknown = init.body ? JSON.parse(String(init.body)) : undefined;
       return this.sharing.answer(target, init.method ?? "GET", body, this.vault);
     }
@@ -262,7 +270,11 @@ class Server {
         continue;
       }
       const current = this.record(change.kind, change.id);
-      if (current && change.base !== current.seq && change.updatedAt <= current.updatedAt) {
+      if (
+        current &&
+        (change.createIfMissing ||
+          (change.base !== current.seq && change.updatedAt <= current.updatedAt))
+      ) {
         rejected.push({ kind: change.kind, id: change.id, reason: "conflict", current });
         continue;
       }
@@ -1574,6 +1586,138 @@ describe("a server that lies", () => {
     expect(reopened.sync.encryption(reopened.id).pending).toBe(false);
   }, 35_000);
 
+  test("a restored database recovers only absent confirmed tasks", async () => {
+    const server = new Server();
+    const laptop = await device(server);
+    const { workspace, sync, id } = laptop;
+    const list = await workspace.addProject({ name: "Owned", account: id });
+    const add = (title: string) => workspace.addTask({ title, projectId: list.id });
+    const survivor = await add("Original");
+    const deleted = await add("Deleted");
+    await sync.run(id);
+    await workspace.updateTask(survivor.id, { title: "Surviving edit" });
+    await workspace.deleteTask(deleted.id);
+    await sync.run(id);
+    const restored = structuredClone(server.records);
+    const position = server.seq;
+    expect(server.record("tasks", deleted.id)?.data).toBeNull();
+
+    await workspace.undo();
+    const orphan = await workspace.addAttachment(deleted.id, {
+      name: "after-undo.txt",
+      type: "text/plain",
+      bytes: new TextEncoder().encode("belongs to the deleted task").buffer,
+    });
+    await workspace.updateTask(survivor.id, { title: "Later edit" });
+    const missing = await add("Confirmed after backup");
+    await sync.run(id);
+    expect(sync.pending(id)).toBe(0);
+    expect(server.record("tasks", deleted.id)?.data).toBeTruthy();
+    expect(server.record("attachments", orphan.id)?.data).toBeTruthy();
+    expect(server.files.delete(orphan.id)).toBe(true);
+    const confirmed = server.record("tasks", missing.id);
+    expect(confirmed?.data).toBeTruthy();
+    expect(readState(sync.account(id)?.state).ring).toBeTruthy();
+
+    server.records = structuredClone(restored);
+    server.seq = position;
+    server.pushes = [];
+    server.sharing.history = crypto.randomUUID();
+    await sync.run(id);
+    await sync.run(id);
+    expect(status(laptop)).toBe("synced");
+    expect(server.record("tasks", survivor.id)).toEqual(restored.get(`tasks|${survivor.id}`));
+    expect(server.record("tasks", deleted.id)?.data).toBeNull();
+    expect(server.pushes.some((row) => row.id === orphan.id && row.data !== null)).toBe(false);
+    expect(server.files.has(orphan.id)).toBe(false);
+    expect(workspace.task(survivor.id)?.title).toBe("Surviving edit");
+    expect(server.record("tasks", missing.id)?.data).toBeTruthy();
+    expect(sync.pending(id)).toBe(0);
+  });
+
+  async function restoreWithAttachment() {
+    const server = new Server();
+    const keys = testKeys();
+    const laptop = await device(server, keys);
+    const { workspace, sync, id } = laptop;
+    const list = await workspace.addProject({ name: "Owned", account: id });
+    await sync.run(id);
+    const backup = structuredClone({ records: server.records, seq: server.seq });
+
+    const parent = await workspace.addTask({ title: "Parent", projectId: list.id });
+    const child = await workspace.addTask({
+      title: "Child",
+      projectId: list.id,
+      parentId: parent.id,
+    });
+    const file = await workspace.addAttachment(child.id, {
+      name: "retained.txt",
+      type: "text/plain",
+      bytes: new TextEncoder().encode("retained bytes").buffer,
+    });
+    await sync.run(id);
+    expect(sync.pending(id)).toBe(0);
+    expect(server.uploadedFiles).toBe(1);
+    expect(server.files.has(file.id)).toBe(true);
+
+    server.records = backup.records;
+    server.seq = backup.seq;
+    server.sharing.history = crypto.randomUUID();
+    server.files.clear();
+    server.pushes = [];
+    return { server, laptop, keys, parent, child, file };
+  }
+
+  test("a restored file resumes after losing the record receipt and restarting", async () => {
+    const { server, laptop, keys, parent, child, file } = await restoreWithAttachment();
+    const { sync, id } = laptop;
+    server.dropAttachmentResponse = true;
+    await sync.run(id);
+    expect(status(laptop)).toBe("offline");
+    expect(server.files.has(file.id)).toBe(false);
+    expect(
+      server.pushes.filter((row) => row.kind === "tasks" || row.kind === "attachments")
+    ).toMatchObject([
+      { id: parent.id, base: null, createIfMissing: true },
+      { id: child.id, base: null, createIfMissing: true },
+      { id: file.id, base: null, createIfMissing: true },
+    ]);
+    const confirmed = server.record("attachments", file.id);
+    expect(confirmed?.data).toBeTruthy();
+    expect(readState(sync.account(id)?.state)).toMatchObject({ databaseRestoreFiles: [file.id] });
+
+    sync.stop();
+    const reopened = await restart(laptop, server, keys);
+    expect(status(reopened)).toBe("synced");
+    expect(server.record("attachments", file.id)).toEqual(confirmed);
+    expect(server.uploadedFiles).toBe(2);
+    expect(await (await reopened.sync.download(file.id, { cache: false }))?.text()).toBe(
+      "retained bytes"
+    );
+    expect(readState(reopened.sync.account(id)?.state)).not.toHaveProperty("databaseRestoreFiles");
+    await reopened.sync.run(id);
+    expect(server.uploadedFiles).toBe(2);
+  });
+
+  test("a restored attachment waits until its local file is available", async () => {
+    const { server, laptop, file } = await restoreWithAttachment();
+    const { workspace, store, sync, id } = laptop;
+    const bytes = await workspace.blob(file.id);
+    if (!bytes) throw new Error("Missing test file");
+    await store.deleteBlobs([file.id]);
+    await sync.run(id);
+    expect(server.record("attachments", file.id)).toBeUndefined();
+    expect(workspace.snapshot().attachments).toContainEqual(file);
+    expect(server.uploadedFiles).toBe(1);
+
+    await store.putBlob({ id: file.id, bytes });
+    await sync.run(id);
+    expect(status(laptop)).toBe("synced");
+    expect(server.record("attachments", file.id)?.data).toBeTruthy();
+    expect(server.uploadedFiles).toBe(2);
+    expect(await (await sync.download(file.id, { cache: false }))?.text()).toBe("retained bytes");
+  });
+
   test("an older server state stops an account that only its devices can open", async () => {
     const server = new Server();
     const laptop = await device(server);
@@ -1617,6 +1761,63 @@ describe("a server that lies", () => {
     await laptop.sync.run(laptop.id);
     return { server, laptop };
   }
+
+  test("only my devices recovers a missing task after confirmation and unlock", async () => {
+    const { server, laptop } = await sharedList();
+    const { sync, workspace, id } = laptop;
+    const list = await workspace.addProject({ name: "Mine", account: id });
+    await sync.run(id);
+    const group = readState(sync.account(id)?.state).groups?.shared;
+    if (!group) throw new Error("Missing shared list group");
+    const [peer] = server.sharePeople;
+    const people = async () =>
+      (await sync.groups(id)).group(group)?.people.map(({ account }) => account);
+    expect(await people()).toContain(peer);
+    const backup = structuredClone({
+      records: server.records,
+      seq: server.seq,
+      sharing: server.sharing,
+    });
+
+    // The backup still includes somebody the owner removed afterwards.
+    server.sharePeople = [];
+    await sync.run(id);
+    expect(await people()).not.toContain(peer);
+    const task = await workspace.addTask({ title: "After the backup", projectId: list.id });
+    await sync.run(id);
+    expect(sync.pending(id)).toBe(0);
+    expect(server.record("tasks", task.id)?.data).toBeTruthy();
+
+    server.records = backup.records;
+    server.seq = backup.seq;
+    Object.assign(server.sharing, backup.sharing);
+    server.sharing.history = crypto.randomUUID();
+    server.sharePeople = [peer];
+    server.pushes = [];
+    await sync.run(id);
+    expect(sync.getState().status[id]).toMatchObject({ unproven: true, databaseRestored: true });
+    expect(workspace.task(task.id)?.title).toBe(task.title);
+    expect(server.record("tasks", task.id)).toBeUndefined();
+    expect(server.pushes).toEqual([]);
+
+    await sync.confirmEnded(id);
+    expect(status(laptop)).toBe("locked");
+    expect(server.pushes).toEqual([]);
+    await sync.unlock(id, PASSPHRASE);
+    await sync.run(id);
+    expect(status(laptop)).toBe("synced");
+    expect(await people()).toContain(peer);
+    const review = readState(sync.account(id)?.state).restoreReview;
+    expect(review?.find(({ list }) => list === "shared")?.members).toContain(peer);
+    expect(server.record("tasks", task.id)?.data).toBeTruthy();
+    expect(server.pushes.filter((row) => row.kind === "tasks" && row.id === task.id)).toHaveLength(
+      1
+    );
+    expect(sync.pending(id)).toBe(0);
+    await sync.dismissRestoreReview(id);
+    await sync.run(id);
+    expect(readState(sync.account(id)?.state).restoreReview).toBeUndefined();
+  }, 40_000);
 
   async function rotateSharedList() {
     const { server, laptop } = await sharedList();

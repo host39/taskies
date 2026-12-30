@@ -13,9 +13,27 @@ use crate::domains::sharing::{Share, group_of};
 use crate::domains::sync::entities::{
     Change, Kind, MAX_PUSH, PULL_BYTES, PULL_LIMIT, RawData, Record, Verdict, Write, judge, key_id,
 };
-use crate::domains::sync::repositories::{RecordRepository, Status, Vaults};
+use crate::domains::sync::repositories::{
+    OpenAccount, RecordRepository, SharedTransaction, Status, Vaults,
+};
 use crate::domains::sync::services::shared_lists::{Outcome, Route, SharedLists, seen};
 use crate::shared::errors::{DomainError, DomainResult};
+
+/// A pushed record with an optional absence precondition.
+#[derive(Debug)]
+pub struct SyncChange {
+    pub change: Change,
+    pub create_if_missing: bool,
+}
+
+impl From<Change> for SyncChange {
+    fn from(change: Change) -> Self {
+        Self {
+            change,
+            create_if_missing: false,
+        }
+    }
+}
 
 /// Why a pushed change was not stored.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -135,9 +153,13 @@ impl SyncService {
     /// more records wait, it stops at the last pulled one, and the accepted changes come back in
     /// a later pull (their seqs are higher than every waiting record).
     pub async fn sync(&self, user: Uuid, cursor: i64, push: Vec<Change>) -> DomainResult<Synced> {
-        self.exchange(user, cursor, push)
-            .await?
-            .map_pull(Record::decoded)
+        self.exchange(
+            user,
+            cursor,
+            push.into_iter().map(SyncChange::from).collect(),
+        )
+        .await?
+        .map_pull(Record::decoded)
     }
 
     /// Atomically retire one locally verified project copy. Only the caller's own live rows
@@ -153,10 +175,10 @@ impl SyncService {
                 "Send one complete project and its latest cursor.",
             ));
         }
-        let (valid, rejected) = sort(push);
+        let (valid, rejected) = sort(push.into_iter().map(SyncChange::from).collect());
         if !rejected.is_empty()
-            || !valid.iter().any(|(kind, _)| *kind == Kind::Projects)
-            || valid.iter().any(|(kind, change)| {
+            || !valid.iter().any(|(kind, _, _)| *kind == Kind::Projects)
+            || valid.iter().any(|(kind, change, _)| {
                 change.source_list.is_some()
                     || change.data.is_some()
                     || change.base.is_none()
@@ -178,7 +200,7 @@ impl SyncService {
         let shares = transaction.shares().await?;
         let keys: Vec<_> = valid
             .iter()
-            .map(|(kind, change)| (*kind, change.id.clone()))
+            .map(|(kind, change, _)| (*kind, change.id.clone()))
             .collect();
         let current = transaction.lock(&keys).await?;
         let bases: HashMap<_, _> = current
@@ -187,7 +209,7 @@ impl SyncService {
             .map(|row| ((row.kind, row.id.as_str()), row.seq))
             .collect();
         if !transaction.pull(cursor, &[], 1).await?.is_empty()
-            || valid.iter().any(|(kind, change)| {
+            || valid.iter().any(|(kind, change, _)| {
                 bases.get(&(*kind, change.id.as_str())).copied() != change.base
                     || (*kind == Kind::Projects
                         && shares.iter().any(|share| share.list == change.id))
@@ -197,7 +219,7 @@ impl SyncService {
         }
         let writes: Vec<_> = valid
             .into_iter()
-            .map(|(kind, change)| Write {
+            .map(|(kind, change, _)| Write {
                 kind,
                 id: change.id,
                 data: None,
@@ -227,7 +249,7 @@ impl SyncService {
         &self,
         user: Uuid,
         cursor: i64,
-        push: Vec<Change>,
+        push: Vec<SyncChange>,
     ) -> DomainResult<Synced<RawData>> {
         if push.len() > MAX_PUSH {
             return Err(DomainError::business_rule(
@@ -243,17 +265,25 @@ impl SyncService {
         }
 
         let (valid, rejected) = sort(push);
-        if valid.iter().any(|(kind, change)| {
-            *kind == Kind::Tasks && change.data.is_none() && change.source_list.is_none()
-        }) {
+        let vault = self.vault(user).await?;
+        let deletions: Vec<_> = valid
+            .iter()
+            .filter(|(kind, change, _)| {
+                *kind == Kind::Tasks && change.data.is_none() && change.source_list.is_none()
+            })
+            .map(|(kind, change, _)| (*kind, change.id.clone()))
+            .collect();
+        if !deletions.is_empty() {
             // RSAuth uses the same connection pool. Open once before taking the sync lock.
+            let groups = self.records.groups(user, &deletions).await?;
+            let named_groups = changed_groups(&valid);
             return self
-                .with_keys(user, |keys| {
-                    self.exchange_records(user, cursor, valid, rejected, keys)
+                .with_keys(user, &groups, Some(&named_groups), |job| {
+                    self.exchange_records(user, cursor, valid, rejected, vault, job)
                 })
                 .await;
         }
-        self.exchange_records(user, cursor, valid, rejected, None)
+        self.exchange_records(user, cursor, valid, rejected, vault, None)
             .await
     }
 
@@ -261,23 +291,28 @@ impl SyncService {
         &self,
         user: Uuid,
         cursor: i64,
-        valid: Vec<(Kind, Change)>,
+        valid: Vec<(Kind, Change, bool)>,
         mut rejected: Vec<Rejected>,
-        account: Option<taskies_crypto::Keys>,
+        vault: Option<VaultStatus>,
+        job: Option<(OpenAccount, SharedTransaction)>,
     ) -> DomainResult<Synced<RawData>> {
-        // RSAuth cannot hold the account vault on this connection yet. Group keys are read and
-        // held by the record transaction.
-        let vault = self.vault(user).await?;
-        let named_groups: HashSet<&str> = valid
-            .iter()
-            .filter_map(|(_, change)| group_of(change.data.as_ref()?))
-            .collect();
-        let named_groups: Vec<_> = named_groups.into_iter().map(str::to_owned).collect();
-        let (mut transaction, groups) = self.records.begin_shared(user, &named_groups).await?;
+        let (account, (mut transaction, groups)) = match job {
+            Some((account, transaction)) => (Some(account), transaction),
+            None => (
+                None,
+                self.records
+                    .begin_shared(user, &changed_groups(&valid))
+                    .await?,
+            ),
+        };
+        let vault = account
+            .as_ref()
+            .map(|account| &account.status)
+            .or(vault.as_ref());
         let shares = transaction.shares().await?;
         let keys: Vec<(Kind, String)> = valid
             .iter()
-            .map(|(kind, change)| (*kind, change.id.clone()))
+            .map(|(kind, change, _)| (*kind, change.id.clone()))
             .collect();
         let stored: HashMap<(Kind, String), Record> = transaction
             .lock(&keys)
@@ -290,32 +325,38 @@ impl SyncService {
         // Query opaque metadata only for stale owner tasks, never on a normal pull.
         let stale_tasks: Vec<_> = valid
             .iter()
-            .filter(|(kind, change)| {
+            .filter(|(kind, change, _)| {
                 *kind == Kind::Tasks
                     && stored
                         .get(&(*kind, change.id.clone()))
                         .is_some_and(|row| row.data.is_some() && change.base != Some(row.seq))
             })
-            .map(|(_, change)| change.id.clone())
+            .map(|(_, change, _)| change.id.clone())
             .collect();
         let protected = transaction.paired_receipts(&stale_tasks).await?;
 
-        let lists = SharedLists::load(transaction.as_mut(), &shares, &valid, &stored).await?;
+        let lists = SharedLists::load(
+            transaction.as_mut(),
+            &shares,
+            valid.iter().map(|(kind, change, _)| (*kind, change)),
+            &stored,
+        )
+        .await?;
 
         let mut writes = Vec::new();
         let mut revived = Vec::new();
         let mut accepted = Vec::new();
         // Seqs the device need not pull: it holds what they stand for.
         let mut known = Vec::new();
-        for (kind, mut change) in valid {
+        for (kind, mut change, create_if_missing) in valid {
             let current = stored.get(&(kind, change.id.clone()));
-            let route = lists.route(kind, &change, current);
+            let route = lists.route(kind, &change, current, create_if_missing);
             // Without a vault port (tests of the other rules) nothing is encrypted.
             let admitted = match &change.data {
                 Some(data)
                     if self.vaults.is_some() && !route.as_ref().is_some_and(Route::refused) =>
                 {
-                    admit_record(&lists, vault.as_ref(), &groups, (kind, data), current)
+                    admit_record(&lists, vault, &groups, (kind, data), current)
                 }
                 _ => Ok(()),
             };
@@ -345,7 +386,7 @@ impl SyncService {
                 }
                 continue;
             }
-            let verdict = if stale_receipt {
+            let verdict = if stale_receipt || (create_if_missing && current.is_some()) {
                 Verdict::Conflict
             } else {
                 judge_own_record(kind, &mut change, current)
@@ -380,7 +421,13 @@ impl SyncService {
             Vec::new()
         } else {
             let proofs = self
-                .deletion_proofs(transaction.as_mut(), account.as_ref(), &stored, &writes)
+                .deletion_proofs(
+                    transaction.as_mut(),
+                    account.as_ref(),
+                    &groups,
+                    &stored,
+                    &writes,
+                )
                 .await?;
             transaction.write_paired(&writes, &proofs).await?
         };
@@ -544,22 +591,38 @@ fn keeps_group(kind: Kind, stored: Option<&Record>) -> bool {
             .is_some_and(|data| group_of(data).is_some())
 }
 
+fn changed_groups(changes: &[(Kind, Change, bool)]) -> Vec<String> {
+    let groups: HashSet<_> = changes
+        .iter()
+        .filter_map(|(_, change, _)| group_of(change.data.as_ref()?))
+        .collect();
+    groups.into_iter().map(str::to_owned).collect()
+}
+
 /// Splits pushed changes into valid ones (with their kind) and rejected ones. A record pushed
 /// twice in one request keeps its first change; the later ones are rejected.
-fn sort(push: Vec<Change>) -> (Vec<(Kind, Change)>, Vec<Rejected>) {
+fn sort(push: Vec<SyncChange>) -> (Vec<(Kind, Change, bool)>, Vec<Rejected>) {
     let mut valid = Vec::new();
     let mut rejected = Vec::new();
     let mut seen = HashSet::new();
-    for change in push {
+    for SyncChange {
+        change,
+        create_if_missing,
+    } in push
+    {
         let checked = change.check().and_then(|kind| {
-            if seen.insert((kind, change.id.clone())) {
+            if create_if_missing
+                && (change.data.is_none() || change.source_list.is_some() || change.base.is_some())
+            {
+                Err("Create if missing requires a live owned record without a base.".to_owned())
+            } else if seen.insert((kind, change.id.clone())) {
                 Ok(kind)
             } else {
                 Err("The record appears more than once in this push.".to_owned())
             }
         });
         match checked {
-            Ok(kind) => valid.push((kind, change)),
+            Ok(kind) => valid.push((kind, change, create_if_missing)),
             Err(message) => rejected.push(Rejected {
                 kind: change.kind,
                 id: change.id,

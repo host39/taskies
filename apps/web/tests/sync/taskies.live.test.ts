@@ -3,8 +3,11 @@
 // is set; `tests/support/taskies-server.sh` (`make test-sync`) starts a server on a database of
 // its own. Every test registers its own user.
 
+import { existsSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
+import { setTimeout as pause } from "node:timers/promises";
 import { beforeAll, describe, expect, test } from "@rstest/core";
-import { type SyncRequest, syncResponseSchema } from "@taskies/contracts";
+import { apiRoutes, type SyncRequest, syncResponseSchema } from "@taskies/contracts";
 import type { Account, Task } from "@taskies/wasm";
 import { exportBackup, openBackup, planImport } from "@taskies/wasm/backup";
 import { isEnvelope, sealPart } from "@taskies/wasm/crypto";
@@ -12,7 +15,7 @@ import { loadTestBackup, loadTestCaldav, loadTestCrypto, loadTestDomain } from "
 import { Reminders } from "@web/reminders/reminders";
 import { MemoryStore } from "@web/store/memory";
 import { KINDS } from "@web/store/types";
-import { register, wipe } from "@web/sync/auth";
+import { isStep, register, signedInUser, signIn, wipe } from "@web/sync/auth";
 import {
   CaldavAdapter,
   calendarProjects,
@@ -48,8 +51,11 @@ function newName(): string {
 }
 
 /** Registers a user and returns the session token. */
-async function user(setupToken = NO_SETUP, username = newName()): Promise<string> {
-  const password = crypto.randomUUID();
+async function user(
+  setupToken = NO_SETUP,
+  username = newName(),
+  password: string = crypto.randomUUID()
+): Promise<string> {
   const signed = await register(SERVER, { username, displayName: username, password, setupToken });
   wipe(signed);
   return signed.outcome.token;
@@ -108,8 +114,8 @@ class Device {
     const sync = await Device.engine(workspace, store, network, keys);
     const device = new Device(store, workspace, sync, keys);
     Object.assign(device, { network });
-    const { id } = await device.sync.addAccount(
-      { kind: "taskies", name: "Tasks", url: SERVER, order: 0 },
+    const { id } = await device.sync.connectTaskies(
+      { name: "Tasks", url: SERVER, order: 0 },
       token
     );
     device.account = id;
@@ -245,9 +251,9 @@ async function fill(device: Device) {
 }
 
 /** The devices of an owner and a member who joined the owner's list "Home" with a role. */
-async function sharing(role: "editor" | "viewer") {
+async function sharing(role: "editor" | "viewer", password?: string) {
   const [ownerToken, name] = [await user(), newName()];
-  const memberToken = await user(NO_SETUP, name);
+  const memberToken = await user(NO_SETUP, name, password);
   const owner = await Device.open(ownerToken);
   const member = await Device.open(memberToken);
   const list = await owner.workspace.addProject({ name: "Home", account: owner.account });
@@ -278,7 +284,7 @@ async function sharing(role: "editor" | "viewer") {
   await own.accept(invitation.id);
   await member.synced();
   const [, joined] = await people.members(list.id);
-  return { owner, ownerToken, member, memberToken, list, milk, people, joined };
+  return { owner, ownerToken, member, memberToken, list, milk, people, joined, name, group };
 }
 
 async function closeToServer({ sync, account }: Device): Promise<void> {
@@ -330,11 +336,101 @@ async function sealed(
   return { owner, member, memberToken, lists, people, own, name };
 }
 
+// Only taskies-server.sh --restore supplies this temporary directory. The test
+// controls timing, while the script owns both disposable databases and the API.
+const restoreDir = process.env.TASKIES_TEST_RESTORE_DIR;
+
+async function database(phase: "snapshot" | "restore") {
+  const path = `${restoreDir}/${phase}`;
+  await writeFile(path, "", { flag: "wx" });
+  for (let attempt = 0; attempt < 600; attempt++) {
+    if (existsSync(`${path}.ready`)) return;
+    await pause(100);
+  }
+  throw new Error(`The disposable server did not finish the database ${phase}.`);
+}
+
+async function serverTasks(token: string) {
+  const response = await fetch(`${SERVER}/api/v1/sync`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify({ cursor: 0 }),
+  });
+  expect(response.ok).toBe(true);
+  const { pull, more } = syncResponseSchema.parse(await response.json());
+  expect(more).toBe(false);
+  return new Map(pull.filter(({ kind }) => kind === "tasks").map((row) => [row.id, row]));
+}
+
 (SERVER ? describe : describe.skip)("Taskies devices against a real API", () => {
   beforeAll(async () => {
     await Promise.all([loadTestDomain(), loadTestCrypto(), loadTestBackup()]);
     await user(process.env.TASKIES_TEST_SETUP_TOKEN);
   });
+
+  test.skipIf(!restoreDir)(
+    "a PostgreSQL restore recovers only missing confirmed tasks the device owns",
+    async () => {
+      const password = crypto.randomUUID();
+      const {
+        owner,
+        member,
+        memberToken,
+        name: memberName,
+        list,
+      } = await sharing("editor", password);
+      const { workspace, account } = member;
+      expect(member.sync.identityName(account)).toBe(memberName);
+      const own = await workspace.addProject({ name: "Mine", account });
+      const add = (title: string) => workspace.addTask({ projectId: own.id, title });
+      const survivor = await add("Original");
+      const deleted = await add("Deleted");
+      await member.synced();
+      await workspace.updateTask(survivor.id, { title: "Surviving edit" });
+      await workspace.deleteTask(deleted.id);
+      await member.synced();
+      const backup = await serverTasks(memberToken);
+      expect(backup.get(deleted.id)?.data).toBeNull();
+      expect(backup.get(survivor.id)?.data).toBeTruthy();
+      await database("snapshot");
+
+      await workspace.undo();
+      await workspace.updateTask(survivor.id, { title: "Later edit" });
+      const missing = await add("Confirmed after backup");
+      const joined = await owner.workspace.addTask({ projectId: list.id, title: "Someone else's" });
+      await owner.synced();
+      await member.synced();
+      const confirmed = await serverTasks(memberToken);
+      for (const task of [deleted, missing, joined]) {
+        expect(confirmed.get(task.id)?.data).toBeTruthy();
+        expect(member.task(task.id)?.title).toBe(task.title);
+      }
+      expect(readState(member.row.state).ring).toBeTruthy();
+      await database("restore");
+      await expect(signedInUser(SERVER, memberToken)).rejects.toMatchObject({ status: 401 });
+      const signed = await signIn(SERVER, { username: memberName, password });
+      wipe(signed);
+      if (isStep(signed.outcome)) throw new Error("Unexpected second step after the restore.");
+      const restoredToken = signed.outcome.token;
+      expect(await serverTasks(restoredToken)).toEqual(backup);
+
+      await member.sync.setSecret(account, restoredToken);
+      await member.synced();
+      const after = await serverTasks(restoredToken);
+      expect(after.get(deleted.id)).toEqual(backup.get(deleted.id));
+      expect(after.get(survivor.id)).toEqual(backup.get(survivor.id));
+      expect(after.has(joined.id)).toBe(false);
+      expect(after.get(missing.id)?.data).toBeTruthy();
+
+      const fresh = await Device.open(restoredToken);
+      await fresh.synced();
+      expect(fresh.task(missing.id)).toMatchObject({ title: missing.title, projectId: own.id });
+      expect(fresh.task(survivor.id)?.title).toBe("Surviving edit");
+      expect(fresh.task(deleted.id)).toBeUndefined();
+      expect(fresh.task(joined.id)).toBeUndefined();
+    },
+    180_000
+  );
 
   test("a shared list is the same for its owner and an editor", async () => {
     const { owner, member, list, milk, people, joined } = await sharing("editor");
@@ -383,7 +479,7 @@ async function sealed(
     expect(owner.task(milk.id)?.title).toBe("Oat milk");
   });
 
-  test("an encrypted list is shared with the people whose key its owner accepted", async () => {
+  test("an encrypted list works before comparison and after a member replaces their key", async () => {
     const [ownerToken, name] = [await user(), newName()];
     const memberToken = await user(NO_SETUP, name);
     const [owner, member] = [await Device.open(ownerToken), await Device.open(memberToken)];
@@ -414,12 +510,11 @@ async function sealed(
     await expect(own.accept(early.id)).rejects.toThrow("Accept the key of this list first.");
     const group = groupOf(owner.row, list.id) as string;
     const keys = await owner.sync.groups(owner.account);
-    await expect(keys.admit(group, joining.id)).rejects.toThrow("Check this person's key");
     const person = await keys.person(joining.id);
     expect(person).toMatchObject({ code: theirs.code, familiarity: "new" });
     if (!person) throw new Error("Missing sharing account");
-    await keys.accept(person, true);
     await keys.admit(group, joining.id);
+    expect((await keys.person(joining.id))?.familiarity).toBe("accepted");
     expect(await keys.lacking(group, [joining.id])).toEqual([]);
 
     const [invitation] = await own.invitations();
@@ -429,8 +524,9 @@ async function sealed(
     await expect(reader.invited(invitation)).rejects.toMatchObject({ person: invitation.owner });
     const inviter = await reader.person(invitation.owner);
     expect(inviter?.code).toBe(keys.code);
-    if (inviter) await reader.accept(inviter, true);
-    expect(await reader.invited(invitation)).toBe("Home");
+    expect(inviter?.familiarity).toBe("new");
+    expect(await reader.openInvitation(invitation)).toBe("Home");
+    expect((await reader.person(invitation.owner))?.familiarity).toBe("accepted");
     await own.accept(invitation.id);
     await member.synced();
     expect(member.task(milk.id)).toMatchObject({ title: "Milk", labels: [] });
@@ -449,17 +545,24 @@ async function sealed(
     await second.synced();
     expect(second.records()).toEqual(owner.records());
 
-    // A member who replaces their account key gets a new sharing key, so both check again.
+    await keys.accept(person, true);
+    if (inviter) await reader.accept(inviter, true);
+    expect((await keys.person(joining.id))?.familiarity).toBe("verified");
+    expect((await reader.person(invitation.owner))?.familiarity).toBe("verified");
     const next = await member.sync.prepareKey(member.account, "another passphrase for all");
     await member.sync.replaceKey(member.account, next);
     await owner.synced();
     const renewed = await owner.sync.groups(owner.account);
-    expect(await renewed.lacking(group, [joining.id])).toEqual([joining.id]);
+    expect(await renewed.lacking(group, [joining.id])).toEqual([]);
     const changed = await renewed.person(joining.id);
-    expect(changed?.familiarity).toBe("changed");
+    expect(changed?.familiarity).toBe("accepted");
     expect(changed?.code).toBe((await member.sync.groups(member.account)).code);
-    if (changed) await renewed.accept(changed, true);
-    await renewed.admit(group, joining.id);
+    expect(owner.status.sharing?.notices).toContainEqual({
+      account: joining.id,
+      code: changed?.code,
+      change: "not_confirmed",
+      held: false,
+    });
     await owner.workspace.updateTask(milk.id, { title: "Rice milk" });
     await owner.synced();
     await member.synced();
@@ -567,7 +670,7 @@ async function sealed(
 
     let changes = 0;
     owner.network.lie = async (url, init, honest) => {
-      if (url.endsWith("/api/auth/sharing/changes") && init?.method === "POST") changes++;
+      if (url.endsWith(apiRoutes.cleanListKeys) && init?.method === "POST") changes++;
       return honest(url, init);
     };
     await owner.synced();
@@ -586,6 +689,68 @@ async function sealed(
       expect(owner.task(id)?.title).toBe("After removal");
       expect(member.task(id)).toBeUndefined();
     }
+  }, 90_000);
+
+  test("a renewed invitation survives delayed list key cleanup", async () => {
+    const { owner, ownerToken, member, memberToken, list, milk, joined, name, group } =
+      await sharing("editor");
+    const otherOwner = await Device.open(ownerToken);
+    const previousKey = (await owner.sync.groups(owner.account)).writing(group).kid;
+    const own = new Sharing(SERVER, memberToken);
+    await own.remove(list.id, joined.id);
+
+    let markReached: () => void = () => undefined;
+    let resume: () => void = () => undefined;
+    const reached = new Promise<void>((resolve) => {
+      markReached = resolve;
+    });
+    const delayed = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    let response: number | undefined;
+    owner.network.lie = async (url, init, honest) => {
+      if (!url.endsWith(apiRoutes.cleanListKeys) || init?.method !== "POST")
+        return honest(url, init);
+      markReached();
+      await delayed;
+      const answer = await honest(url, init);
+      response = answer.status;
+      return answer;
+    };
+
+    const cleanup = owner.synced();
+    try {
+      await Promise.race([
+        reached,
+        cleanup.then(() => {
+          throw new Error("The owner did not send the list key cleanup.");
+        }),
+      ]);
+      const inviting = new Sharing(SERVER, ownerToken, otherOwner.network.fetch);
+      const { id } = await inviting.find(list.id, name);
+      const keys = await otherOwner.sync.groups(otherOwner.account);
+      await keys.give(group, id, async (keys) => {
+        expect(keys).toBeUndefined();
+        return (await inviting.invite(list.id, { id, account: name, role: "editor", keys })).keys;
+      });
+    } finally {
+      resume();
+      await cleanup;
+      owner.network.lie = undefined;
+    }
+
+    expect(response).toBe(409);
+    expect((await owner.sync.groups(owner.account)).writing(group).kid).toBe(previousKey);
+    const [invitation] = await own.invitations();
+    expect(invitation).toMatchObject({ list: list.id, role: "editor" });
+    const reader = await member.sync.groups(member.account);
+    expect(await reader.invited(invitation)).toBe("Home");
+    await own.accept(invitation.id);
+    await member.synced();
+    expect(member.task(milk.id)?.title).toBe("Milk");
+    await owner.synced();
+    await member.synced();
+    expect(member.task(milk.id)?.title).toBe("Milk");
   }, 90_000);
 
   test("a pending invitation does not mark unread list records", async () => {

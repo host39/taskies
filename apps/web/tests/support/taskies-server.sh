@@ -3,6 +3,7 @@
 # Runs the standard live sync suite unless a test command is supplied as arguments.
 # Needs Postgres (the DB_* variables, by default those of `apps/api/.env.sample`) and `psql`.
 # The standard suite also needs the WebAssembly packages (`make wasm`).
+# Pass --restore to run just the PostgreSQL restore regression on a copy of this database.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"
@@ -26,12 +27,29 @@ sql() {
 }
 
 server=""
-cleanup() {
+created=""
+snapshot=""
+runner=""
+stop_server() {
   if [[ -n "$server" ]]; then
     kill "$server" 2>/dev/null || true
     wait "$server" 2>/dev/null || true
+    server=""
   fi
-  sql "DROP DATABASE IF EXISTS $DB_NAME WITH (FORCE)" || true
+}
+
+cleanup() {
+  if [[ -n "$runner" ]]; then
+    kill "$runner" 2>/dev/null || true
+    wait "$runner" 2>/dev/null || true
+  fi
+  stop_server
+  if [[ -n "$snapshot" ]]; then
+    sql "DROP DATABASE IF EXISTS $snapshot WITH (FORCE)" || true
+  fi
+  if [[ -n "$created" ]]; then
+    sql "DROP DATABASE IF EXISTS $created WITH (FORCE)" || true
+  fi
   rm -rf "$work"
 }
 
@@ -50,20 +68,63 @@ fi
 trap cleanup EXIT
 mkdir "$ATTACHMENTS_DIR"
 sql "CREATE DATABASE $DB_NAME"
+created="$DB_NAME"
 "${env[@]}" "$bin/migrate" >"$work/migrate.log" 2>&1 || { cat "$work/migrate.log" >&2; exit 1; }
-"${env[@]}" "$bin/server" >"$work/server.log" 2>&1 &
-server=$!
 
-for ((attempt = 0; attempt < 100; attempt++)); do
-  if curl --silent --fail "$url/health" >/dev/null; then
-    export TASKIES_TEST_URL="$url" TASKIES_TEST_SETUP_TOKEN="$AUTH_SETUP_TOKEN"
-    if (( $# == 0 )); then
-      set -- pnpm --filter @taskies/web exec rstest run tests/sync/taskies.live.test.ts
+start_server() {
+  DB_NAME="$1" "${env[@]}" "$bin/server" >"$work/server.log" 2>&1 &
+  server=$!
+  for ((attempt = 0; attempt < 100; attempt++)); do
+    if curl --silent --fail "$url/health" >/dev/null; then
+      return
     fi
-    "$@"
-    exit
+    sleep .1
+  done
+  tail -n 20 "$work/server.log" >&2
+  exit 1
+}
+
+# The runner keeps its in-memory devices across both server restarts. Only this
+# script owns the database names, and both are created for this one invocation.
+restore_test() {
+  TASKIES_TEST_RESTORE_DIR="$work" pnpm --filter @taskies/web exec rstest run \
+    tests/sync/taskies.live.test.ts -t 'PostgreSQL restore' &
+  runner=$!
+  for phase in snapshot restore; do
+    until [[ -f "$work/$phase" ]]; do
+      if ! kill -0 "$runner" 2>/dev/null; then
+        wait "$runner" || true
+        runner=""
+        echo "Restore test ended before $phase" >&2
+        return 1
+      fi
+      sleep .1
+    done
+    stop_server
+    if [[ "$phase" == snapshot ]]; then
+      sql "CREATE DATABASE ${DB_NAME}_snapshot TEMPLATE $DB_NAME"
+      snapshot="${DB_NAME}_snapshot"
+      start_server "$DB_NAME"
+    else
+      DB_NAME="$snapshot" "${env[@]}" "$bin/server" after-restore
+      start_server "$snapshot"
+    fi
+    touch "$work/$phase.ready"
+  done
+  local result=0
+  wait "$runner" || result=$?
+  runner=""
+  return "$result"
+}
+
+start_server "$DB_NAME"
+export TASKIES_TEST_URL="$url" TASKIES_TEST_SETUP_TOKEN="$AUTH_SETUP_TOKEN"
+unset TASKIES_TEST_RESTORE_DIR
+if [[ "${1:-}" == --restore ]]; then
+  restore_test
+else
+  if (( $# == 0 )); then
+    set -- pnpm --filter @taskies/web exec rstest run tests/sync/taskies.live.test.ts
   fi
-  sleep .1
-done
-tail -n 20 "$work/server.log" >&2
-exit 1
+  "$@"
+fi

@@ -4,6 +4,6 @@ mod vaults;
 pub use taskies_crypto::VaultStatus;
 
 pub use crate::domains::sync::repositories::record_repository::{
-    RecordRepository, RecordTransaction, RetiredKey, SharedTransaction, Status,
+    CheckedVault, RecordRepository, RecordTransaction, RetiredKey, SharedTransaction, Status,
 };
-pub use crate::domains::sync::repositories::vaults::{VaultJob, Vaults};
+pub use crate::domains::sync::repositories::vaults::{JobRecords, OpenAccount, VaultJob, Vaults};
