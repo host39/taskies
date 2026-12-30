@@ -1555,7 +1555,7 @@ describe("a server that lies", () => {
     const server = new Server();
     const laptop = await device(live(server));
     const list = await laptop.workspace.addProject({ name: "Private", account: laptop.id });
-    const label = await laptop.workspace.addLabel("Owner Only");
+    const label = await laptop.workspace.addLabel("owner-only");
     const task = await laptop.workspace.addTask({
       title: "Keep this task",
       projectId: list.id,
@@ -1819,7 +1819,7 @@ describe("a server that lies", () => {
 
   async function rotateSharedList() {
     const { server, laptop } = await sharedList();
-    const label = await laptop.workspace.addLabel("Owner Only");
+    const label = await laptop.workspace.addLabel("owner-only");
     const task = await laptop.workspace.addTask({
       title: "Original title",
       projectId: "shared",
