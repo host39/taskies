@@ -14,6 +14,7 @@ use taskies_domain::calendar::{self, Options as CalendarOptions, Range};
 use taskies_domain::defaults::{Catalog, Layers, TaskDefaults};
 use taskies_domain::filter::{Clock, Context, Filter, FilterError, GroupBy, Sort};
 use taskies_domain::habits::{self, HabitSchedule};
+use taskies_domain::list_import::{self, ListData};
 use taskies_domain::quickadd::{self, Span};
 use taskies_domain::reminders::{
     self, Options as ReminderOptions, Snooze, SnoozeChoice, SummarySchedule,
@@ -87,6 +88,34 @@ pub fn reopen_task(task: JsValue, now: f64) -> Result<JsValue, JsError> {
 pub fn create_project(input: JsValue, id: String, now: f64) -> Result<JsValue, JsError> {
     let input: NewProject = read(input)?;
     write(&input.create(id, millis(now)).map_err(reject)?)
+}
+
+#[wasm_bindgen(js_name = copyList)]
+pub fn copy_list(
+    source: JsValue,
+    project_id: String,
+    account: String,
+    section_ids: JsValue,
+    task_ids: JsValue,
+) -> Result<JsValue, JsError> {
+    let source: ListData = read(source)?;
+    let sections = read(section_ids)?;
+    let tasks = read(task_ids)?;
+    write(&list_import::copy_list(source, project_id, account, sections, tasks).map_err(reject)?)
+}
+
+#[wasm_bindgen(js_name = mergeList)]
+pub fn merge_list(
+    source: JsValue,
+    destination: JsValue,
+    section_ids: JsValue,
+    task_ids: JsValue,
+) -> Result<JsValue, JsError> {
+    let source: ListData = read(source)?;
+    let destination: ListData = read(destination)?;
+    let sections = read(section_ids)?;
+    let tasks = read(task_ids)?;
+    write(&list_import::merge_list(source, destination, sections, tasks).map_err(reject)?)
 }
 
 #[wasm_bindgen(js_name = createInbox)]

@@ -3,7 +3,7 @@ import { loadTestDomain } from "@test/domain";
 import { MemoryStore } from "@web/store/memory";
 import type { Change } from "@web/store/types";
 import { addDays, localDate } from "@web/views/dates";
-import { INBOX, Workspace } from "@web/workspace/workspace";
+import { INBOX, listData, Workspace } from "@web/workspace/workspace";
 
 beforeAll(loadTestDomain);
 
@@ -86,6 +86,59 @@ describe("Workspace", () => {
   test("domain validation errors reach the caller and change nothing", async () => {
     await expect(workspace.addTask({ title: "   " })).rejects.toThrow("title: must not be empty");
     expect(workspace.getState().tasks).toHaveLength(0);
+  });
+});
+
+describe("List copies and reviewed merges", () => {
+  function list(id: string) {
+    const data = listData(workspace.getState(), id);
+    if (!data) throw new Error(`The test list ${id} is missing.`);
+    return data;
+  }
+
+  test("copies a list into its own IDs, then merges newer and missing tasks", async () => {
+    const source = await workspace.addProject({ name: "Original", account: "account" });
+    const section = await workspace.addSection(source.id, "Doing");
+    const task = await workspace.addTask({
+      title: "Original task",
+      projectId: source.id,
+      sectionId: section.id,
+    });
+    const copied = await workspace.importListCopy(list(source.id), "account");
+    const old = list(copied.id).tasks[0];
+    expect(copied.id).not.toBe(source.id);
+    expect(copied.sourceId).toBe(source.id);
+    expect(old?.id).not.toBe(task.id);
+    expect(old?.sourceId).toBe(task.id);
+    expect(old?.sectionId).toBe(list(copied.id).sections[0]?.id);
+
+    await workspace.updateTask(task.id, { title: "Newer task" });
+    await workspace.addTask({ title: "Missing task", projectId: source.id });
+    await workspace.mergeReviewedLists(list(source.id), list(copied.id), "account");
+
+    expect(
+      list(copied.id)
+        .tasks.map(({ title }) => title)
+        .sort()
+    ).toEqual(["Missing task", "Newer task"]);
+    expect(list(copied.id).tasks.find(({ id }) => id === old?.id)?.title).toBe("Newer task");
+    expect(list(source.id).tasks).toHaveLength(2);
+  });
+
+  test("rejects a merge when a reviewed destination changes", async () => {
+    const source = await workspace.addProject({ name: "Original", account: "account" });
+    await workspace.addTask({ title: "Original task", projectId: source.id });
+    const copied = await workspace.importListCopy(list(source.id), "account");
+    const reviewed = list(copied.id);
+    await workspace.addTask({ title: "Local edit", projectId: copied.id });
+
+    await expect(
+      workspace.mergeReviewedLists(list(source.id), reviewed, "account")
+    ).rejects.toThrow("One of the lists changed.");
+    expect(list(copied.id).tasks.map(({ title }) => title)).toEqual([
+      "Original task",
+      "Local edit",
+    ]);
   });
 });
 

@@ -1,12 +1,16 @@
-import type { Account } from "@taskies/wasm";
+import type { Account, Project } from "@taskies/wasm";
 import { isShared } from "@taskies/wasm/crypto";
 import { KeyCheck } from "@web/components/Sharing/KeyCheck";
 import { KeyNotices } from "@web/components/Sharing/KeyNotices";
 import { useSharing } from "@web/components/Sharing/useSharing";
 import { message, useUi } from "@web/components/Shell/ui";
+import type { Snapshot } from "@web/store/types";
 import { GroupError, type Groups, type PersonKey } from "@web/sync/groups";
 import { useSync, useSyncState } from "@web/sync/hooks";
-import type { ListInvitation } from "@web/sync/shares";
+import { projectAccounts } from "@web/sync/outbox";
+import type { ListInvitation, ListRole, Sharing } from "@web/sync/shares";
+import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
+import { listData } from "@web/workspace/workspace";
 import { type ReactNode, useEffect, useState } from "react";
 
 /** The lists others invite this device's Taskies accounts to, each to join or decline. */
@@ -22,7 +26,9 @@ function AccountInvitations({ account }: { account: Account }) {
   const { status } = useSyncState();
   const { run } = useUi();
   const client = useSharing(account);
+  const workspace = useWorkspace();
   const [open, setOpen] = useState<ListInvitation[]>([]);
+  const [joined, setJoined] = useState<Comparison[]>([]);
   const syncedAt = status[account.id]?.syncedAt;
   const encrypted = sync?.encryption(account.id).access !== undefined;
 
@@ -40,13 +46,25 @@ function AccountInvitations({ account }: { account: Account }) {
     };
   }, [client, syncedAt, encrypted]);
 
-  const answer = (invitation: ListInvitation, join: boolean) =>
-    run(async () => {
-      if (!client) return;
+  const answer = (invitation: ListInvitation, join: boolean) => {
+    if (!client) return;
+    return run(async () => {
       await (join ? client.accept(invitation.id) : client.decline(invitation.id));
       setOpen((items) => items.filter((item) => item.id !== invitation.id));
-      if (join) await sync?.runAccount(account.id);
+      if (!join || !sync) return;
+      await sync.idle(account.id);
+      await sync.runAccount(account.id);
+      await sync.idle(account.id);
+      if (sync.getState().status[account.id]?.status !== "synced") return;
+      const comparison = await compareInvitation(
+        client,
+        account.id,
+        invitation.list,
+        workspace.getState()
+      );
+      if (comparison) setJoined((lists) => [...lists, comparison]);
     });
+  };
 
   const notices = status[account.id]?.sharing?.notices;
   return (
@@ -54,6 +72,18 @@ function AccountInvitations({ account }: { account: Account }) {
       {client && notices?.length && sync?.encryption(account.id).unlocked ? (
         <KeyNotices account={account} notices={notices} invitations={open} client={client} />
       ) : null}
+      {client &&
+        joined.map((comparison) => (
+          <JoinedInvitation
+            key={comparison.list}
+            account={account.id}
+            comparison={comparison}
+            client={client}
+            finish={() =>
+              setJoined((lists) => lists.filter(({ list }) => list !== comparison.list))
+            }
+          />
+        ))}
       {open.length > 0 && (
         <ul aria-label={`Invitations for ${account.name}`} className="space-y-2 py-1">
           {open.map((invitation) => {
@@ -93,6 +123,134 @@ function AccountInvitations({ account }: { account: Account }) {
         </ul>
       )}
     </>
+  );
+}
+
+type Comparison = { list: string; destinations: { id: string; role: ListRole }[] };
+
+/** A source identity only proposes matches. The server confirms access to each candidate. */
+function matchingLists(account: string, source: Project, projects: Project[]): Project[] {
+  const owners = projectAccounts(projects);
+  if (owners.get(source.id) !== account) return [];
+  const original = source.sourceId ?? source.id;
+  return projects.filter(
+    (project) =>
+      !project.inbox &&
+      project.id !== source.id &&
+      owners.get(project.id) === account &&
+      (project.sourceId ?? project.id) === original
+  );
+}
+
+async function compareInvitation(
+  client: Sharing,
+  account: string,
+  list: string,
+  state: Snapshot
+): Promise<Comparison | undefined> {
+  const source = listData(state, list);
+  if (!source) return;
+  const candidates = matchingLists(account, source.project, state.projects);
+  if (!candidates.length) return;
+  const [sourceRole, ...roles] = await Promise.all([
+    client.role(list),
+    ...candidates.map(({ id }) => client.role(id)),
+  ]);
+  if (!isJoined(sourceRole)) return;
+  const destinations = candidates.flatMap(({ id }, index) => {
+    const role = roles[index];
+    return role ? [{ id, role }] : [];
+  });
+  return destinations.length ? { list, destinations } : undefined;
+}
+
+function JoinedInvitation({
+  account,
+  comparison: { list, destinations: reviewed },
+  client,
+  finish,
+}: {
+  account: string;
+  comparison: Comparison;
+  client: Sharing;
+  finish: () => void;
+}) {
+  const sync = useSync();
+  const workspace = useWorkspace();
+  const state = useWorkspaceState();
+  const { run } = useUi();
+  const [busy, setBusy] = useState(false);
+  const source = listData(state, list);
+  if (!sync || !source) return null;
+  const destinations = matchingLists(account, source.project, state.projects).flatMap((project) => {
+    const access = reviewed.find(({ id }) => id === project.id);
+    return access ? [{ project, editable: access.role !== "viewer" }] : [];
+  });
+  if (!destinations.length) return null;
+
+  const merge = (id: string) => {
+    const destination = listData(state, id);
+    if (!destination || busy) return;
+    const secret = sync.secret(account);
+    setBusy(true);
+    void run(async () => {
+      // Refresh server access and revisions before committing the exact lists shown here.
+      await sync.idle(account);
+      await sync.runAccount(account);
+      await sync.idle(account);
+      if (sync.getState().status[account]?.status !== "synced" || !secret) {
+        throw new Error("Sync this account before merging lists.");
+      }
+      const [sourceRole, destinationRole] = await Promise.all([client.role(list), client.role(id)]);
+      if (
+        sync.secret(account) !== secret ||
+        !isJoined(sourceRole) ||
+        (destinationRole !== "owner" && destinationRole !== "editor")
+      ) {
+        throw new Error(
+          "You need access to the incoming list and permission to edit the destination."
+        );
+      }
+      await workspace.mergeReviewedLists(source, destination, account);
+      finish();
+    }).finally(() => setBusy(false));
+  };
+
+  return (
+    <div className="space-y-2 rounded-lg border border-line p-2.5 text-sm">
+      <p>
+        <strong className="font-semibold">{source.project.name}</strong> matches a list you already
+        have. You can keep both lists or bring its tasks into an editable list.
+      </p>
+      <ul className="space-y-2" aria-label="Matching lists">
+        {destinations.map(({ project, editable }) => (
+          <li key={project.id} className="flex flex-wrap items-center justify-between gap-2">
+            <span>{project.name}</span>
+            {editable ? (
+              <button
+                type="button"
+                className="solid-button h-8 px-3 pointer-coarse:h-11"
+                aria-label={`Merge into Existing List: ${project.name}`}
+                disabled={busy}
+                onClick={() => merge(project.id)}
+              >
+                Merge into Existing List
+              </button>
+            ) : (
+              <span className="text-muted">View only</span>
+            )}
+          </li>
+        ))}
+      </ul>
+      <button
+        type="button"
+        className="outline-button h-8 px-3 pointer-coarse:h-11"
+        disabled={busy}
+        onClick={finish}
+      >
+        Keep Separate
+      </button>
+    </div>
   );
 }
 

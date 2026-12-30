@@ -32,6 +32,7 @@ import type { Layers } from "#generated/Layers";
 import type { Layout } from "#generated/Layout";
 import type { Link } from "#generated/Link";
 import type { LinkApp } from "#generated/LinkApp";
+import type { ListData } from "#generated/ListData";
 import type { Member } from "#generated/Member";
 import type { Members } from "#generated/Members";
 import type { Move } from "#generated/Move";
@@ -117,6 +118,7 @@ export type {
   Layout,
   Link,
   LinkApp,
+  ListData,
   Member,
   Members,
   Move,
@@ -215,6 +217,25 @@ export function reopenTask(task: Task, now: number): Task {
 
 export function createProject(input: NewProject, id: string, now: number): Project {
   return wasm.createProject(defined(input), id, now);
+}
+
+export function copyList(
+  source: ListData,
+  projectId: string,
+  account: string,
+  sectionIds: string[],
+  taskIds: string[]
+): ListData {
+  return wasm.copyList(source, projectId, account, sectionIds, taskIds);
+}
+
+export function mergeList(
+  source: ListData,
+  destination: ListData,
+  sectionIds: string[],
+  taskIds: string[]
+): ListData {
+  return wasm.mergeList(source, destination, sectionIds, taskIds);
 }
 
 export function createInbox(id: string, now: number): Project {

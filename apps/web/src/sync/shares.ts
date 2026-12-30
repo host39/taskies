@@ -133,6 +133,16 @@ export class Sharing {
     return (await this.get(this.people(list), listResponseSchema(listMemberSchema))).items;
   }
 
+  /** The caller's current access to a list. A missing list and lost access are equivalent here. */
+  async role(list: string): Promise<ListRole | undefined> {
+    try {
+      return (await this.members(list)).find((member) => member.you && member.joined)?.role;
+    } catch (error) {
+      if (!(error instanceof VaultFailure) || error.httpStatus !== 404) throw error;
+      return undefined;
+    }
+  }
+
   async find(list: string, account: string): Promise<FoundPerson> {
     const path = `${apiRoutes.lists}/${encodeURIComponent(list)}/people`;
     return parsed(await this.request("POST", path, { account }), foundPersonSchema);
@@ -195,6 +205,6 @@ export class Sharing {
     const json: unknown = await response.json().catch(() => undefined);
     const bodyError = errorResponseSchema.safeParse(json).data;
     const detail = bodyError?.error ?? `The server answered ${response.status}.`;
-    throw new VaultFailure(detail, "error", bodyError?.code);
+    throw new VaultFailure(detail, "error", bodyError?.code, undefined, response.status);
   }
 }
