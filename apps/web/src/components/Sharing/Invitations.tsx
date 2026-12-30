@@ -1,10 +1,11 @@
-import type { Account, Project } from "@taskies/wasm";
+import type { Account, ListData, Project } from "@taskies/wasm";
 import { isShared } from "@taskies/wasm/crypto";
 import { KeyCheck } from "@web/components/Sharing/KeyCheck";
 import { KeyNotices } from "@web/components/Sharing/KeyNotices";
 import { useSharing } from "@web/components/Sharing/useSharing";
 import { message, useUi } from "@web/components/Shell/ui";
 import type { Snapshot } from "@web/store/types";
+import type { Sync } from "@web/sync/engine";
 import { GroupError, type Groups, type PersonKey } from "@web/sync/groups";
 import { useSync, useSyncState } from "@web/sync/hooks";
 import { projectAccounts } from "@web/sync/outbox";
@@ -52,10 +53,7 @@ function AccountInvitations({ account }: { account: Account }) {
       await (join ? client.accept(invitation.id) : client.decline(invitation.id));
       setOpen((items) => items.filter((item) => item.id !== invitation.id));
       if (!join || !sync) return;
-      await sync.idle(account.id);
-      await sync.runAccount(account.id);
-      await sync.idle(account.id);
-      if (sync.getState().status[account.id]?.status !== "synced") return;
+      if (!(await refreshInvitationAccount(sync, account.id))) return;
       const comparison = await compareInvitation(
         client,
         account.id,
@@ -128,6 +126,13 @@ function AccountInvitations({ account }: { account: Account }) {
 
 type Comparison = { list: string; destinations: { id: string; role: ListRole }[] };
 
+async function refreshInvitationAccount(sync: Sync, account: string): Promise<boolean> {
+  await sync.idle(account);
+  await sync.runAccount(account);
+  await sync.idle(account);
+  return sync.getState().status[account]?.status === "synced";
+}
+
 /** A source identity only proposes matches. The server confirms access to each candidate. */
 function matchingLists(account: string, source: Project, projects: Project[]): Project[] {
   const owners = projectAccounts(projects);
@@ -164,6 +169,10 @@ async function compareInvitation(
   return destinations.length ? { list, destinations } : undefined;
 }
 
+function canEdit(role: ListRole | undefined): boolean {
+  return role === "owner" || role === "editor";
+}
+
 function JoinedInvitation({
   account,
   comparison: { list, destinations: reviewed },
@@ -184,34 +193,32 @@ function JoinedInvitation({
   if (!sync || !source) return null;
   const destinations = matchingLists(account, source.project, state.projects).flatMap((project) => {
     const access = reviewed.find(({ id }) => id === project.id);
-    return access ? [{ project, editable: access.role !== "viewer" }] : [];
+    return access ? [{ project, editable: canEdit(access.role) }] : [];
   });
   if (!destinations.length) return null;
 
-  const merge = (id: string) => {
-    const destination = listData(state, id);
-    if (!destination || busy) return;
+  const saveChoice = (destination?: ListData) => {
     const secret = sync.secret(account);
+    if (busy || !secret) return;
     setBusy(true);
     void run(async () => {
       // Refresh server access and revisions before committing the exact lists shown here.
-      await sync.idle(account);
-      await sync.runAccount(account);
-      await sync.idle(account);
-      if (sync.getState().status[account]?.status !== "synced" || !secret) {
-        throw new Error("Sync this account before merging lists.");
+      if (!(await refreshInvitationAccount(sync, account))) {
+        throw new Error("Sync this account before copying or merging lists.");
       }
-      const [sourceRole, destinationRole] = await Promise.all([client.role(list), client.role(id)]);
-      if (
-        sync.secret(account) !== secret ||
-        !isJoined(sourceRole) ||
-        (destinationRole !== "owner" && destinationRole !== "editor")
-      ) {
-        throw new Error(
-          "You need access to the incoming list and permission to edit the destination."
-        );
+      const [sourceRole, destinationRole] = await Promise.all([
+        client.role(list),
+        destination && client.role(destination.project.id),
+      ]);
+      if (sync.secret(account) !== secret || !isJoined(sourceRole)) {
+        throw new Error("You need access to the incoming list.");
       }
-      await workspace.mergeReviewedLists(source, destination, account);
+      if (destination && !canEdit(destinationRole)) {
+        throw new Error("You need permission to edit the destination list.");
+      }
+      await (destination
+        ? workspace.mergeReviewedLists(source, destination, account)
+        : workspace.copyReviewedList(source, account));
       finish();
     }).finally(() => setBusy(false));
   };
@@ -232,7 +239,10 @@ function JoinedInvitation({
                 className="solid-button h-8 px-3 pointer-coarse:h-11"
                 aria-label={`Merge into Existing List: ${project.name}`}
                 disabled={busy}
-                onClick={() => merge(project.id)}
+                onClick={() => {
+                  const destination = listData(state, project.id);
+                  if (destination) saveChoice(destination);
+                }}
               >
                 Merge into Existing List
               </button>
@@ -242,14 +252,28 @@ function JoinedInvitation({
           </li>
         ))}
       </ul>
-      <button
-        type="button"
-        className="outline-button h-8 px-3 pointer-coarse:h-11"
-        disabled={busy}
-        onClick={finish}
-      >
-        Keep Separate
-      </button>
+      <p className="text-muted">
+        A personal copy creates a new private list with its own sections and tasks. Attachments,
+        labels, reminders, links, tracked time, and personal settings stay with the original.
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          className="outline-button h-8 px-3 pointer-coarse:h-11"
+          disabled={busy}
+          onClick={() => saveChoice()}
+        >
+          Make a Personal Copy
+        </button>
+        <button
+          type="button"
+          className="outline-button h-8 px-3 pointer-coarse:h-11"
+          disabled={busy}
+          onClick={finish}
+        >
+          Keep Separate
+        </button>
+      </div>
     </div>
   );
 }

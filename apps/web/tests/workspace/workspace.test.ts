@@ -125,6 +125,26 @@ describe("List copies and reviewed merges", () => {
     expect(list(source.id).tasks).toHaveLength(2);
   });
 
+  test("copies a shared list only after reviewing its current content", async () => {
+    const source = await workspace.addProject({ name: "Shared list", account: "account" });
+    const task = await workspace.addTask({ title: "Original task", projectId: source.id });
+    const reviewed = list(source.id);
+    await workspace.updateTask(task.id, { title: "Edited task" });
+
+    await expect(workspace.copyReviewedList(reviewed, "account")).rejects.toThrow(
+      "The shared list changed."
+    );
+    expect(workspace.getState().projects.map(({ id }) => id)).toEqual([INBOX, source.id]);
+
+    const copy = await workspace.copyReviewedList(list(source.id), "account");
+    expect(copy.id).not.toBe(source.id);
+    expect(copy.account).toBe("account");
+    expect(copy.sourceId).toBe(source.id);
+    expect(list(copy.id).tasks[0]).toMatchObject({ title: "Edited task", sourceId: task.id });
+    expect(list(copy.id).tasks[0]?.id).not.toBe(task.id);
+    expect(list(source.id).tasks[0]?.id).toBe(task.id);
+  });
+
   test("rejects a merge when a reviewed destination changes", async () => {
     const source = await workspace.addProject({ name: "Original", account: "account" });
     await workspace.addTask({ title: "Original task", projectId: source.id });
