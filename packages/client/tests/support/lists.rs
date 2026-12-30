@@ -83,11 +83,20 @@ fn a_list_that_nobody_shares_opens() {
         &data,
     )
     .expect("seal");
+    let own = taskies_crypto::seal_part(
+        &server.keys,
+        &mut random,
+        Part::Own,
+        "projects",
+        "list",
+        &json!({"group":group.id}),
+    )
+    .expect("seal proof");
     let record = Shared {
         list: "list".into(),
         group: group.id,
         shared,
-        own: None,
+        own: Some(own),
     };
     *server.pull.lock().expect("pull") =
         json!({"cursor":1,"pull":[{"kind":"projects","id":"list","seq":1,"data":record}]});
@@ -330,7 +339,16 @@ fn a_new_list_creates_one_key_before_its_first_push() {
     assert_eq!(list.group, list_group(crate::support::ACCOUNT, "list"));
     assert_eq!(list.group, task.group);
     assert_eq!(list.shared.kid, task.shared.kid);
-    assert!(list.own.is_none() && task.own.is_none());
+    let proof = taskies_crypto::open_part(
+        &server.keys,
+        Part::Own,
+        "projects",
+        "list",
+        list.own.as_ref().expect("project owner proof"),
+    )
+    .expect("open proof");
+    assert_eq!(proof, json!({"group":list.group}));
+    assert!(task.own.is_none());
 }
 
 #[test]
@@ -383,4 +401,58 @@ fn the_add_project_tool_commits_the_private_group_before_sync() {
     assert_eq!(records.len(), 1);
     assert!(!records[0].joined);
     assert_eq!(records[0].data.as_ref().expect("project")["name"], "Travel");
+}
+
+#[test]
+fn the_account_proof_wins_over_share_hints_and_stays_private() {
+    let (mut server, mut cache) = setup();
+    let mine = server.create("list", false);
+    let theirs = server.join("list");
+    server.read(&mut cache).expect("keys");
+    let changes = cache.changes(&[project()], &mut random).expect("changes");
+    let mut row = changes[0].clone();
+    row["seq"] = json!(1);
+    let share =
+        json!({"id":"list","role":"editor","owner":crate::support::OWNER,"group":theirs.id});
+    let earlier = task(&mine, "Milk", 1);
+    cache
+        .pull(&json!({"shares":[share],"pull":earlier["pull"]}))
+        .expect("task first");
+    assert_eq!(cache.waiting(), 1);
+    cache
+        .pull(&json!({"shares":[share],"pull":[row]}))
+        .expect("project");
+    cache.retry();
+    let accepted = cache.records();
+    assert_eq!(accepted.len(), 2);
+    assert_eq!(cache.waiting(), 0);
+    assert!(!accepted[0].joined);
+    assert!(
+        accepted[0]
+            .data
+            .as_ref()
+            .expect("project")
+            .get("group")
+            .is_none()
+    );
+    let wrong = taskies_crypto::seal_part(
+        &server.keys,
+        &mut random,
+        Part::Own,
+        "projects",
+        "list",
+        &json!({"group":theirs.id}),
+    )
+    .expect("seal");
+    for proof in [Value::Null, json!(wrong)] {
+        row["data"]["own"] = proof;
+        row["seq"] = json!(2);
+        cache
+            .pull(&json!({"shares":[share],"pull":[row]}))
+            .expect("pull");
+        assert_eq!(cache.take_skipped(), 1);
+        let write = cache.changes(&[project()], &mut random).expect("change");
+        assert_eq!(write[0]["base"], 1);
+        assert_eq!(write[0]["data"]["group"], mine.id);
+    }
 }
