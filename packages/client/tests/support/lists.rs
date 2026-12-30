@@ -36,7 +36,7 @@ fn task(group: &Group, title: &str, seq: i64) -> Value {
         shared,
         own: None,
     };
-    json!({"cursor":seq, "shares":[{"id":"list","role":"editor","group":group.id}], "pull":[{"kind":"tasks","id":"task","seq":seq,"data":record}]})
+    json!({"cursor":seq, "shares":[], "pull":[{"kind":"tasks","id":"task","seq":seq,"data":record}]})
 }
 
 fn call() -> Call {
@@ -59,8 +59,8 @@ fn run(server: &Server, cache: &mut Cache) {
 #[test]
 fn one_request_opens_every_list() {
     let (mut server, mut cache) = setup();
-    for _ in 0..3 {
-        server.create(true);
+    for id in ["a", "b", "c"] {
+        server.create(id, true);
     }
     server.read(&mut cache).expect("first round");
     assert_eq!(cache.before_records().len(), 3);
@@ -72,7 +72,7 @@ fn one_request_opens_every_list() {
 #[test]
 fn a_list_that_nobody_shares_opens() {
     let (mut server, mut cache) = setup();
-    let group = server.create(false);
+    let group = server.create("list", false);
     let data = json!({"id":"list","name":"Travel","createdAt":1,"updatedAt":1});
     let shared = taskies_crypto::seal_part(
         &group.keys,
@@ -83,20 +83,11 @@ fn a_list_that_nobody_shares_opens() {
         &data,
     )
     .expect("seal");
-    let own = taskies_crypto::seal_part(
-        &server.keys,
-        &mut random,
-        Part::Own,
-        "projects",
-        "list",
-        &json!({"group":group.id}),
-    )
-    .expect("seal");
     let record = Shared {
         list: "list".into(),
         group: group.id,
         shared,
-        own: Some(own),
+        own: None,
     };
     *server.pull.lock().expect("pull") =
         json!({"cursor":1,"pull":[{"kind":"projects","id":"list","seq":1,"data":record}]});
@@ -114,7 +105,7 @@ fn a_list_that_nobody_shares_opens() {
 
 fn replaced() -> (Server, Cache, Group) {
     let (mut server, mut cache) = setup();
-    let old = server.create(true);
+    let old = server.create("list", true);
     *server.pull.lock().expect("pull") = task(&old, "Milk", 1);
     run(&server, &mut cache);
     server.plan(&[Operation::Renew {
@@ -171,7 +162,7 @@ fn a_failed_request_keeps_what_was_read() {
 #[test]
 fn a_key_replaced_during_the_pull_still_counts() {
     let (mut server, mut cache) = setup();
-    let old = server.create(true);
+    let old = server.create("list", true);
     server.read(&mut cache).expect("round");
     let before = cache.before_records();
     server.plan(&[Operation::Renew {
@@ -186,7 +177,7 @@ fn a_key_replaced_during_the_pull_still_counts() {
 #[test]
 fn a_key_made_after_the_round_is_read_once_more() {
     let (mut server, mut cache) = setup();
-    let group = server.create(true);
+    let group = server.create("list", true);
     let mut first = server.page.clone();
     first.position = 0;
     first.groups.clear();
@@ -215,7 +206,7 @@ fn a_replaced_account_key_brings_no_sharing_key() {
 #[test]
 fn an_earlier_sharing_key_makes_no_groups() {
     let (mut server, _) = setup();
-    let group = server.create(true);
+    let group = server.create("list", true);
     let previous = server.identity.clone();
     let retired = server.keys.clone();
     server.keys = Keys::generate(&mut random);
@@ -302,4 +293,97 @@ fn an_older_server_state_stops_the_tools() {
 #[test]
 fn the_tools_start_over_when_the_server_can_open() {
     restore(Access::Server).expect("restart");
+}
+
+fn project() -> taskies_tools::Put {
+    taskies_tools::Put {
+        kind: "projects".into(),
+        id: "list".into(),
+        data: Some(json!({"id":"list","name":"Travel","createdAt":1,"updatedAt":1})),
+        updated_at: 1,
+    }
+}
+
+#[test]
+fn a_new_list_creates_one_key_before_its_first_push() {
+    let (server, mut cache) = setup();
+    let puts = [
+        project(),
+        taskies_tools::Put {
+            kind: "tasks".into(),
+            id: "milk".into(),
+            data: Some(
+                json!({"id":"milk","projectId":"list","title":"Milk","createdAt":1,"updatedAt":1}),
+            ),
+            updated_at: 1,
+        },
+    ];
+    cache
+        .prepare_keys(&server, "token", &puts)
+        .now_or_never()
+        .expect("ready")
+        .expect("keys");
+    assert_eq!(server.calls.load(Ordering::Relaxed), 4);
+    let changes = cache.changes(&puts, &mut random).expect("changes");
+    let list = taskies_crypto::parse_shared(&changes[0]["data"]).expect("project");
+    let task = taskies_crypto::parse_shared(&changes[1]["data"]).expect("task");
+    assert_eq!(
+        list.group,
+        taskies_crypto::list_group(crate::support::ACCOUNT, "list")
+    );
+    assert_eq!(list.group, task.group);
+    assert_eq!(list.shared.kid, task.shared.kid);
+    assert!(list.own.is_none() && task.own.is_none());
+}
+
+#[test]
+fn a_racing_device_uses_the_committed_key() {
+    let (mut server, mut cache) = setup();
+    let group = server.create("list", false);
+    let mut stale = server.page.clone();
+    stale.groups.clear();
+    stale.position = 0;
+    *server.first.lock().expect("first") = Some(stale);
+    let puts = [project()];
+    cache
+        .prepare_keys(&server, "token", &puts)
+        .now_or_never()
+        .expect("ready")
+        .expect("retry");
+    assert_eq!(server.calls.load(Ordering::Relaxed), 5);
+    let changes = cache.changes(&puts, &mut random).expect("changes");
+    let list = taskies_crypto::parse_shared(&changes[0]["data"]).expect("project");
+    assert_eq!(list.shared.kid, group.keys.kid().to_string());
+}
+
+#[test]
+fn a_verified_owner_cannot_be_redirected_by_a_share() {
+    let (mut server, mut cache) = setup();
+    let mine = server.create("list", true);
+    let other = server.join("list");
+    server.read(&mut cache).expect("keys");
+    cache.pull(&task(&mine, "Milk", 1)).expect("pull");
+    assert_eq!(cache.records().len(), 1);
+    cache.pull(&json!({"shares":[{"id":"list","owner":crate::support::OWNER,"role":"editor","group":other.id}]})).expect("false share");
+    let changes = cache.changes(&[project()], &mut random).expect("changes");
+    let list = taskies_crypto::parse_shared(&changes[0]["data"]).expect("project");
+    assert_eq!(list.group, mine.id);
+}
+
+#[test]
+fn the_add_project_tool_commits_the_private_group_before_sync() {
+    let (server, mut cache) = setup();
+    let mut add = call();
+    add.name = "add_project".into();
+    add.arguments = json!({"name":"Travel"});
+    let outcome = sync::run(&server, "token", &mut cache, &add)
+        .now_or_never()
+        .expect("ready")
+        .expect("sync");
+    assert!(matches!(outcome, Outcome::Done(_)));
+    assert_eq!(cache.cursor, 1);
+    let records = cache.records();
+    assert_eq!(records.len(), 1);
+    assert!(!records[0].joined);
+    assert_eq!(records[0].data.as_ref().expect("project")["name"], "Travel");
 }

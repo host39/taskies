@@ -10,10 +10,11 @@ fn moves_and_deletes_keep_the_joined_list_the_tool_read() {
     let mut random = |bytes: &mut [u8]| getrandom::fill(bytes).expect("random");
     let keys = Keys::generate(&mut random);
     let mut server = support::Server::new(keys.clone());
-    let group = server.create(true);
+    let group = server.join("home");
+    server.create("work", false);
     let group_id = group.id.clone();
     let mut cache = Cache::sealed(keys, vec![], Access::Server);
-    cache.pull(&json!({"shares":[{"id":"home","role":"editor","group":group_id},{"id":"work","role":"owner"}]})).expect("shares");
+    cache.pull(&json!({"shares":[{"id":"home","role":"editor","owner":support::OWNER,"group":group_id},{"id":"work","role":"owner"}]})).expect("shares");
     server.read(&mut cache).expect("round");
     let put = |kind: &str, id: &str, data| Put {
         kind: kind.to_owned(),
@@ -49,7 +50,11 @@ fn moves_and_deletes_keep_the_joined_list_the_tool_read() {
         .expect("loaded shared rows");
     assert_eq!(cache.records().len(), 3);
     let puts = [
-        put("tasks", "a", Some(json!({"id":"a","projectId":"work"}))),
+        put(
+            "tasks",
+            "a",
+            Some(json!({"id":"a","projectId":"work","title":"First","createdAt":1,"updatedAt":4})),
+        ),
         put("tasks", "b", None),
         put("sections", "c", None),
         put(
@@ -63,4 +68,13 @@ fn moves_and_deletes_keep_the_joined_list_the_tool_read() {
     assert!(changes[1].get("sourceList").is_none());
     assert_eq!(changes[2]["sourceList"], "home");
     assert!(changes[3].get("sourceList").is_none());
+    cache
+        .pull(&json!({"shares":[{"id":"home","owner":support::OWNER,"role":"viewer"}]}))
+        .expect("viewer");
+    for i in [0, 2, 3] {
+        assert!(matches!(
+            cache.changes(&puts[i..=i], &mut random),
+            Err(BridgeError::Refused(_))
+        ));
+    }
 }
