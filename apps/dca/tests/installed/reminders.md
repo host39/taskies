@@ -28,9 +28,6 @@ Taskies process in the disposable WebDriver group, and reopens the same profile.
 the exact deadline in the database and in **Next Reminder**. Completing the recurring task
 then schedules its next occurrence without carrying over the old snooze.
 
-The legacy profile check writes the browser's saved snooze format, quits through the tray,
-and verifies that the installed app migrates the original deadline and occurrence into SQLite.
-
 The Snooze Options check cancels the real Dunst action and confirms the same notice stays open.
 It then chooses **1 Hour**, checks the exact SQLite deadline and selected occurrence, and verifies
 that Taskies closes the notice only after saving. Restarting keeps the selected deadline and the
@@ -38,7 +35,7 @@ original task record.
 
 Allow about three minutes per scheduled action for the wall clock and Taskies' 30-second poll.
 Use `--action` with `complete`, `open`, `snooze`, `open-hidden`, `snooze-abrupt`,
-`snooze-legacy` or `snooze-options` to run one check.
+or `snooze-options` to run one check.
 Visible delivery on macOS and Windows has separate platform prerequisites.
 
 The protocol check uses a disposable Dunst session and works without an

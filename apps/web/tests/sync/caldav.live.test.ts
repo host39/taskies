@@ -48,6 +48,7 @@ const other = [
 
 const AUTH = `Basic ${btoa(`${USER}:${PASSWORD}`)}`;
 const ACCOUNT = "live";
+let calendarHome: string;
 const real: Fetch = (input, init) => fetch(input, init);
 
 let clock = Date.UTC(2026, 11, 4, 9, 0);
@@ -147,7 +148,7 @@ class Place {
 class Device {
   tasks: Task[] = [];
   labels: Label[] = [];
-  state: unknown = { calendars: [] };
+  state: unknown = startState([], calendarHome);
   outbox = new Map<string, Task | null>();
   warnings: string[] = [];
   last: RunOutput | undefined;
@@ -264,6 +265,7 @@ function newTask(project: string, id: string, title: string, extra: Partial<Task
   beforeAll(async () => {
     await loadTestDomain();
     await loadTestCaldav();
+    calendarHome = (await discover(URL_, USER, PASSWORD)).home;
   });
 
   afterAll(async () => {

@@ -20,7 +20,7 @@ fn ordinary_sync_defaults_the_cursor_and_keeps_changes() {
 }
 
 #[test]
-fn paired_wire_fields_are_exclusive_in_legacy_error_order() {
+fn paired_wire_fields_are_exclusive_in_validation_order() {
     let target = json!({"id":"t","server":"https://plan.example","remoteId":"other"});
     let mut edit = target.clone();
     edit["base"] = json!(9);

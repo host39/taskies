@@ -117,7 +117,6 @@ class SnoozeStorageTest {
     assertEquals(SnoozeResult.SCHEDULED, Alarms.snooze(context, oneOff, SnoozeOption.ONE_HOUR))
     val deadline = Alarms.take(context).getJSONObject(0).getLong("deadline")
     val durable = rows().single()
-    assertTrue(durable.snoozeScopeKnown)
     assertNull(durable.snoozePressedAt)
 
     val next = Alarm(-702, ring.taskId, ring.title, ring.body, now + 30 * 60_000L, ring.mode,
@@ -128,7 +127,7 @@ class SnoozeStorageTest {
 
     val occurrence = JSONObject().put(next.taskId, next.occurrence).toString()
     val staleWireRetry = Alarm(-703, ring.taskId, ring.title, ring.body, deadline, ring.mode,
-      snoozed = true, snoozeScopeKnown = true)
+      snoozed = true)
     Alarms.update(context, listOf(next, staleWireRetry), setOf(ring.taskId), occurrence)
 
     assertEquals(next.occurrence, rows().single().occurrence)

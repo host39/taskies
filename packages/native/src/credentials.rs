@@ -1,7 +1,7 @@
 //! Per-installation protection for the device's secrets, separate from account encryption.
 //! The OS holds only a small RSAuth key. Keeping the sealed rows in SQLite lets account,
 //! cursor, outbox, link and credential edits continue to commit or roll back together.
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 use serde::Deserialize;
 use serde_json::{Value, value::RawValue};
 use taskies_crypto::{Keys, OsRandom};
@@ -80,13 +80,7 @@ impl Store {
                 drop(db);
                 return load(&kid).map(Some);
             }
-            if !write
-                && !db.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM records WHERE kind='secrets')",
-                    [],
-                    |row| row.get::<_, bool>(0),
-                )?
-            {
+            if !write {
                 return Ok(None);
             }
         }
@@ -119,30 +113,18 @@ impl Store {
         if let Some(existing) = marker(&tx)? {
             return Ok(Some(existing));
         }
-        let legacy = tx
-            .prepare("SELECT id,value FROM records WHERE kind='secrets'")?
-            .query_map([], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-        for (id, value) in &legacy {
-            let sealed = seal(keys, id, value)?;
-            tx.execute(
-                "UPDATE records SET value=?1 WHERE kind='secrets' AND id=?2",
-                params![sealed, id],
-            )?;
+        if tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM records WHERE kind='secrets')",
+            [],
+            |row| row.get::<_, bool>(0),
+        )? {
+            return Err(StoreError::Credentials);
         }
         tx.execute(
             "INSERT INTO records(kind,id,value) VALUES ('device','secret-key',?1)",
             [keys.kid().to_string()],
         )?;
         tx.commit()?;
-        if !legacy.is_empty() {
-            // A concurrent reader may still need an older WAL snapshot.
-            let _ = db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
-                row.get::<_, i64>(0)
-            });
-        }
         Ok(None)
     }
 }

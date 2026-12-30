@@ -107,22 +107,22 @@ class AlarmsTest {
     val next = Alarm(-112, "read", "Read", "Due", now + 3_600_000L, "once")
     val behindHandled = Alarm(-113, "finish", "Finish", "Old", now - 120_000L, "once")
     val behindSnooze = Alarm(-114, "later", "Later", "Due", now - 60_000L, "once")
-    val futureLegacySnooze = Alarm(-115, "later", "Later", "Old snooze", now + 840_000L, "once")
+    val futureSnooze = Alarm(-115, "later", "Later", "Snoozed reminder", now + 840_000L, "once", snoozed = true)
     val dueBeforeSnooze = Alarm(-116, "later", "Later", "Before retry", now + 120_000L, "once")
     val queued = File(directory, "alarm-actions.json")
     val notifications = context.getSystemService(NotificationManager::class.java)
     val alarms = listOf(older, missed, snooze, handled, completed, next, behindHandled,
-      behindSnooze, futureLegacySnooze, dueBeforeSnooze)
+      behindSnooze, futureSnooze, dueBeforeSnooze)
     try {
       Alarms.replace(context, alarms)
       fromEarlierBoot()
       Alarms.act(context, completed, "complete")
       val actions = JSONArray(queued.readText()).put(
-        JSONObject().put("taskId", "later").put("action", "snooze").put("at", now - 60_000L),
+        JSONObject().put("taskId", "later").put("action", "snooze").put("at", now - 60_000L).put("deadline", futureSnooze.at),
       ).toString()
       queued.writeText(actions)
       fire(next.id)?.cancel()
-      fire(futureLegacySnooze.id)?.cancel()
+      fire(futureSnooze.id)?.cancel()
 
       AlarmRestoreReceiver().onReceive(context, Intent(Intent.ACTION_MY_PACKAGE_REPLACED))
       assertEquals(setOf(handled.id), Alarm.list(saved.readText()).filter { it.fired }.map { it.id }.toSet())
@@ -133,7 +133,7 @@ class AlarmsTest {
         Alarm.list(saved.readText()).filter { it.fired }.map { it.id }.toSet(),
       )
       assertNotNull(fire(next.id))
-      assertNotNull(fire(futureLegacySnooze.id))
+      assertNotNull(fire(futureSnooze.id))
       assertEquals(actions, queued.readText())
       val restored = saved.readText()
       AlarmRestoreReceiver().onReceive(context, boot)
@@ -336,29 +336,28 @@ class AlarmsTest {
     val now = System.currentTimeMillis()
     val old = Alarm(-123, "walk", "Walk", "Due", now - 60_000L, "once", occurrence = "2026-12-10")
     val nextId = -124
-    val legacy = Alarm(-125, "water", "Water", "Retry", now + 900_000L, "once", snoozed = true)
+    val otherRetry = Alarm(-125, "water", "Water", "Retry", now + 900_000L, "once", snoozed = true, occurrence = "2026-12-10")
     val ids = setOf("walk", "water")
     val dates = JSONObject().put("walk", old.occurrence).put("water", "2026-12-10")
     try {
-      Alarms.replace(context, listOf(old.markFired(), legacy))
+      Alarms.replace(context, listOf(old.markFired(), otherRetry))
       Alarms.act(context, old, "snooze")
       val retry = Alarm.list(saved.readText()).single { it.id == old.id }
       // A task without another alarm this week can still own an active snooze.
       Alarms.update(context, emptyList(), ids, dates.toString())
       assertEquals(retry.at, Alarm.list(saved.readText()).single { it.id == old.id }.at)
-      // Even if the next alarm lands on the old retry's deadline it is not a legacy snooze.
       val next = Alarm(nextId, "walk", "Walk", "Due", retry.at, "once", occurrence = "2026-12-11")
       dates.put("walk", next.occurrence)
       Alarms.update(context, listOf(next, retry), ids, dates.toString())
       Alarms.act(context, old, "snooze")
       val rows = Alarm.list(saved.readText())
-      assertEquals(setOf(next.id, legacy.id), rows.map { it.id }.toSet())
-      assertEquals(legacy.at, rows.single { it.id == legacy.id }.at)
+      assertEquals(setOf(next.id, otherRetry.id), rows.map { it.id }.toSet())
+      assertEquals(otherRetry.at, rows.single { it.id == otherRetry.id }.at)
       assertEquals(1, Alarms.take(context).length())
       assertEquals(false, Alarm.list(saved.readText()).single { it.id == nextId }.snoozed)
     } finally {
       Alarms.replace(context, emptyList())
-      for (id in listOf(old.id, nextId, legacy.id)) fire(id)?.cancel()
+      for (id in listOf(old.id, nextId, otherRetry.id)) fire(id)?.cancel()
       directory.deleteRecursively()
     }
   }

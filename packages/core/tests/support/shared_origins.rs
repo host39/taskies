@@ -42,15 +42,15 @@ impl World {
                     task("milk", name, &json!({"title":"Edited"}), 50)
                 }
             };
-            let mut legacy = edit(first);
-            legacy.base = Some(editor.records[&(Kind::Tasks, "milk".to_owned())].1);
-            let mut delete = legacy.clone();
+            let mut missing_origin = edit(first);
+            missing_origin.base = Some(editor.records[&(Kind::Tasks, "milk".to_owned())].1);
+            let mut delete = missing_origin.clone();
             delete.data = None;
             let mut changes = [edit(second), edit(first), delete];
             for change in &mut changes {
                 change.source_list = Some(second.to_owned());
             }
-            for change in changes.into_iter().chain([legacy]) {
+            for change in changes.into_iter().chain([missing_origin]) {
                 let synced = editor.sync(self, vec![change]).await;
                 assert!(!refusal(&synced).is_empty());
                 let current = synced.rejected[0].current.as_ref().expect("current copy");

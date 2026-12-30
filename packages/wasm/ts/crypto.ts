@@ -244,33 +244,9 @@ export async function openFile(keys: VaultKeys, id: string, file: Blob): Promise
   }
 }
 
-/** How many of a file's first bytes `opensFile` needs to tell its key. */
-export function fileProbeBytes(): number {
-  return wasm.fileHeaderBytes() + wasm.sealedChunkBytes();
-}
-
 /** True when a file of `size` bytes that starts with `head` looks encrypted. */
 export function isSealedFile(head: Uint8Array, size: number): boolean {
   return wasm.isSealedFile(head, size);
-}
-
-/**
- * True when `keys` encrypted the file of attachment `id`, from its first `fileProbeBytes` (all of
- * a smaller file) and its size: its first chunk opens.
- */
-export function opensFile(keys: VaultKeys, id: string, head: Uint8Array, size: number): boolean {
-  const start = wasm.fileHeaderBytes();
-  try {
-    const opener = new wasm.FileOpener(keys, id, head.subarray(0, start), size);
-    try {
-      opener.open(0, head.subarray(start, start + wasm.sealedChunkBytes()));
-      return true;
-    } finally {
-      opener.free();
-    }
-  } catch {
-    return false;
-  }
 }
 
 // The account's key vault (rsauth ADR-007, `docs/e2ee.md`): the routes' JSON shapes, as rsauth's

@@ -143,7 +143,6 @@ describe("link page", () => {
 test("mail links match the original server before they are offered", () => {
   const token = "x".repeat(43);
   const storage = new MapStore();
-  const origin = "https://app.example";
   const server = "https://tasks.example";
   remember(
     storage,
@@ -152,7 +151,7 @@ test("mail links match the original server before they are offered", () => {
   );
   const found = waiting(storage);
   const get = (search: string) => {
-    const link = mailLink({ hash: `#token=${token}`, search, origin });
+    const link = mailLink({ hash: `#token=${token}`, search });
     return read(link.token, found, link.server).step;
   };
   expect(get(`?server=${encodeURIComponent(server)}`)).toBe("ready");

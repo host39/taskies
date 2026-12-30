@@ -30,7 +30,6 @@ import {
   createVault,
   deviceKey,
   type Envelope,
-  fileProbeBytes,
   importFileKey,
   isEnvelope,
   isShared,
@@ -42,7 +41,6 @@ import {
   openFile,
   openPart,
   openRecord,
-  opensFile,
   type RetiredKey,
   repairServerKey,
   type SharedEnvelope,
@@ -314,13 +312,8 @@ class TaskiesFiles implements Files {
     return (await this.open(input, id))?.blob();
   }
 
-  /** Opens the synced record before using its file key. A legacy record has no file key. */
-  private async fileKey(
-    input: FileInput,
-    attachment: Attachment,
-    key: DataKey
-  ): Promise<DataKey | undefined> {
-    if (!input.attachmentRecord) return undefined;
+  private async fileKey(input: FileInput, attachment: Attachment, key: DataKey): Promise<DataKey> {
+    if (!input.attachmentRecord) throw new SyncError(UNREADABLE, "error");
     const envelope = input.attachmentRecord;
     const holder =
       key.kid === envelope.kid
@@ -333,7 +326,7 @@ class TaskiesFiles implements Files {
       };
       if (record.sha256 !== attachment.sha256 || record.size !== attachment.size)
         throw new Error(UNREADABLE);
-      return record.key === undefined ? undefined : importFileKey(fileKeyText(record.key));
+      return importFileKey(fileKeyText(record.key));
     } catch {
       throw new SyncError(UNREADABLE, "error");
     }
@@ -345,7 +338,7 @@ class TaskiesFiles implements Files {
     // Encrypted before it leaves the device. Its chunks carry their own checks.
     await loadCrypto();
     const fileKey = await this.fileKey(input, attachment, key);
-    return this.put(input, attachment.id, await sealFile(fileKey ?? key, attachment.id, file));
+    return this.put(input, attachment.id, await sealFile(fileKey, attachment.id, file));
   }
 
   async download(input: FileInput & { attachment: Attachment }): Promise<Blob> {
@@ -354,31 +347,16 @@ class TaskiesFiles implements Files {
     if (!file) throw new SyncError("The server does not have this file yet.", "error");
     if (!key) throw new SyncError(LOCKED, "locked");
     await loadCrypto();
-    const owner =
-      (await this.fileKey(input, attachment, key)) ??
-      (await this.legacyKey(input, attachment, key, file));
+    const owner = await this.fileKey(input, attachment, key);
     try {
-      const opened = owner && (await openFile(owner, attachment.id, file));
+      const opened = await openFile(owner, attachment.id, file);
       // Whoever has a replaced key can make such a file, but not its record.
-      if (opened && (await digest(opened)) === attachment.sha256.toLowerCase()) return opened;
+      if ((await digest(opened)) === attachment.sha256.toLowerCase()) return opened;
     } catch {
       // A later chunk was changed or cut off.
     }
     throw new SyncError(UNREADABLE, "error");
   }
-  private async legacyKey(input: FileInput, attachment: Attachment, key: DataKey, file: Blob) {
-    const { head, size } = await probe(file);
-    const opens = (keys: DataKey) => opensFile(keys, attachment.id, head, size);
-    return opens(key) ? key : olderKeys(key, await this.vault.retired(input)).find(opens);
-  }
-}
-
-/** The start of a file and its size. */
-type Probe = { head: Uint8Array; size: number };
-
-async function probe(file: Blob): Promise<Probe> {
-  const head = new Uint8Array(await file.slice(0, fileProbeBytes()).arrayBuffer());
-  return { head, size: file.size };
 }
 
 /** What a record's data says, and whether the server has it in the current form. */
@@ -519,7 +497,7 @@ class Run {
     try {
       if (kind === "attachments") {
         const { key: fileKey, ...metadata } = opened as Record<string, unknown>;
-        if (fileKey !== undefined) importFileKey(fileKeyText(fileKey));
+        importFileKey(fileKeyText(fileKey));
         opened = metadata;
       }
       checkSyncRecord(kind, opened, id);
@@ -919,13 +897,10 @@ class Run {
     try {
       const after = open(data);
       if (!after) return;
-      // An upgraded device has the old record's sequence and local row but no sealed cache.
-      const before = previous
-        ? open(previous)
-        : (this.original("attachments", id) as Attachment | undefined);
+      const before = previous && open(previous);
       if (
-        before &&
-        ("key" in before ? before.key : undefined) === after.key &&
+        before?.key &&
+        before.key === after.key &&
         before.size === after.size &&
         before.sha256 === after.sha256
       ) {
@@ -1029,10 +1004,13 @@ class Run {
     data: Attachment,
     key: DataKey,
     isNew: boolean
-  ): Promise<Attachment & { key?: string }> {
+  ): Promise<Attachment & { key: string }> {
     const record = syncKey(this.account, "attachments", id);
     const sealed = this.knownAttachment(record);
-    if (!sealed) return isNew ? { ...data, key: newFileKey() } : data;
+    if (!sealed) {
+      if (!isNew) throw new SyncError(UNREADABLE, "error");
+      return { ...data, key: newFileKey() };
+    }
     let holder = this.keys.find(({ kid }) => kid === sealed.kid);
     if (!holder) {
       // Tombstones can outlive a completed rotation. Use retired keys only for this local copy.
@@ -1041,7 +1019,7 @@ class Run {
     }
     if (!holder) throw new SyncError(UNREADABLE, "error");
     const saved = openRecord(holder, "attachments", id, sealed) as Attachment & { key?: string };
-    if (saved.key === undefined) return data;
+    if (!saved.key) throw new SyncError(UNREADABLE, "error");
     if (saved.sha256 !== data.sha256 || saved.size !== data.size) {
       throw new SyncError("A replacement file needs a new attachment.", "error");
     }

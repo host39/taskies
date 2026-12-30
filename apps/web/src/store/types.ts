@@ -132,8 +132,7 @@ export const DAILY_SUMMARY = "device-daily-summary";
 export type StoredSnooze = Snooze & {
   /** The exact device instant when a snooze was resolved in the local time zone. */
   deadline?: number;
-  /** A recurring task's date, null for a one-off, or absent when a legacy snooze has no scope. */
-  occurrence?: Due | null;
+  occurrence: Due | null;
 };
 
 /** A record's last server sequence, or local metadata stored alongside the sync state. */

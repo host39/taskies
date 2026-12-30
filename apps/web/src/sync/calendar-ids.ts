@@ -55,7 +55,7 @@ export class CalendarIds {
         cached.add(taskId);
       }
     }
-    state.calendars = state.calendars.map((calendar) => this.legacy(calendar));
+    state.calendars = state.calendars.map((calendar) => this.retryUnbound(calendar));
     // Reserve an unrelated wire UID before the first network call. A lost PUT
     // or a local delete followed by undo must reuse the same identity.
     let added = false;
@@ -120,32 +120,13 @@ export class CalendarIds {
     }
   }
 
-  private legacy(calendar: Calendar) {
+  private retryUnbound(calendar: Calendar) {
     const retry = new Set(calendar.retry);
     const projectId = calendar.projectId;
     for (const [href, { taskId: uid }] of Object.entries(calendar.state.items)) {
       if (!uid || this.local.get(projectId)?.has(uid) || this.held.has(uid)) continue;
       if (this.state.moves?.some((move) => move?.to === projectId && move.id === uid)) continue;
-      const task = this.tasks.get(uid);
-      const entry = this.pending.get(uid);
-      const move = this.state.moves?.find(
-        (m) =>
-          m?.id === uid &&
-          (m.localId ?? uid) === uid &&
-          m.from === projectId &&
-          m.source === href &&
-          m.etag === calendar.state.items[href].etag
-      );
-      const source = move?.from ?? entry?.sourceList ?? (entry?.was as Task | undefined)?.projectId;
-      if (
-        !calendar.identities &&
-        !this.wire.has(uid) &&
-        (source ?? task?.projectId) === projectId
-      ) {
-        this.bind({ uid, id: uid, projectId });
-        if (task?.parentId && this.tasks.get(task.parentId)?.projectId !== projectId)
-          this.unresolved.set(uid, task.parentId);
-      } else retry.add(href);
+      retry.add(href);
     }
     return retry.size ? { ...calendar, retry: [...retry] } : calendar;
   }

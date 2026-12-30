@@ -20,7 +20,7 @@ The rules live in the domain (`packages/domain/src/reminders`), and the apps onl
 - Times are floating wall-clock times like due dates: a task due at 09:00 rings at 09:00 wherever the device is.
 - You can add several date-and-time reminders to a task. Editing the start or due date leaves them in place. Completing a recurring task shifts them by the change from its old due date and time to the next occurrence.
 - A repeating interval keeps its original cadence after a snooze. A missed window produces one notification for the latest tick. A new tick does not restart a five-times or continuous ring already in progress.
-- Update Taskies servers and connected clients before using the date-and-time and repeating interval reminder types. Older versions can reject tasks carrying those types.
+
 - When the app was closed through several alarms, the task rings once, for the latest, when the app next checks. A first start rings nothing from before it.
 
 ## Ring Modes

@@ -8,7 +8,7 @@ fn overnight() -> Options {
 }
 
 #[test]
-fn legacy_equal_and_malformed_settings_keep_reminders_enabled() {
+fn absent_equal_and_malformed_settings_keep_reminders_enabled() {
     for value in [
         "{}",
         r#"{"quietHours":null}"#,

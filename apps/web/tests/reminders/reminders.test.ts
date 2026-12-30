@@ -450,27 +450,17 @@ describe("active reminders", () => {
     expect(notifier.rings[1]?.task.title).toBe(renamed.title);
   });
 
-  test("a snooze saved before occurrence tracking still rings once", async () => {
-    const saved = memory();
-    reminders = new Reminders(workspace, notifier, () => clock, saved, sound);
-    const task = await addDaily();
-    saved.setItem(
-      "taskies.reminders.snoozes",
-      JSON.stringify([{ taskId: task.id, until: "2026-12-10T10:15:00" }])
-    );
-    await check(at(10));
-    expect(notifier.rings).toHaveLength(0);
-    await check(at(10, 15));
-    expect(notifier.rings[0]?.alarm.reason.kind).toBe("snooze");
-    expect(reminders.snoozes()).toEqual([]);
-  });
-
-  test("Android still receives the absolute deadline from the queued snooze", async () => {
+  test("Android receives the absolute deadline for a notification action", async () => {
     const task = await addDaily();
     const pressed = at(10, 1) + 123;
     await reminders.handle(task.id, "snooze", pressed, true);
     expect(reminders.snoozes()).toEqual([
-      { taskId: task.id, until: "2026-12-10T10:16:00", deadline: pressed + 15 * 60_000 },
+      {
+        taskId: task.id,
+        until: "2026-12-10T10:16:00",
+        occurrence: task.due,
+        deadline: pressed + 15 * 60_000,
+      },
     ]);
   });
 
@@ -573,6 +563,10 @@ describe("foreground calendar delivery", () => {
           projectId: "work",
           name: "Work",
           state: { href: "/calendar/", items: { [href]: resource } },
+          identities: {
+            version: 1,
+            bindings: [{ href, id: resource.taskId, uid: resource.taskId }],
+          },
           alarms: present
             ? [{ href, taskId: resource.taskId, etag: resource.etag, reminders: [atDue] }]
             : [],

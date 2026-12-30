@@ -55,7 +55,7 @@ fn only_explicit_edits_touch_owned_alarms_and_keep_other_bytes() {
     let mut task = read(&base, &Mapping::default(), None).expect("task").task;
     task.reminders = vec![Reminder::AtDue, BEFORE];
     assert_eq!(
-        write(Some(&base), &task, &Mapping::default()).expect("legacy"),
+        write(Some(&base), &task, &Mapping::default()).expect("no trigger edits"),
         base
     );
     let change = edits(&[BEFORE]);

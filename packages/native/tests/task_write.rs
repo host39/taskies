@@ -26,12 +26,12 @@ fn a_newer_task_prevents_the_entire_stale_write() {
         .write(Change::from([(
             "tasks".into(),
             Rows {
-                put: vec![RawValue::from_string(old.into()).expect("legacy record")],
+                put: vec![RawValue::from_string(old.into()).expect("original record")],
                 delete: Vec::new(),
             },
         )]))
         .expect("old task");
-    let loaded = first.load(&["tasks"]).expect("load the legacy row");
+    let loaded = first.load(&["tasks"]).expect("load the original row");
     assert_eq!(loaded["tasks"][0].get(), old);
     let parsed: serde_json::Value =
         serde_json::from_str(loaded["tasks"][0].get()).expect("decode an IPC record");

@@ -20,7 +20,7 @@ from attachments import ELEMENT, QUICK_ADD, detach_document_portal, launch, wait
 
 ACTION_KEYS = {
     "complete": "complete", "open": "default", "snooze": "snooze", "open-hidden": "default",
-    "snooze-abrupt": "snooze", "snooze-legacy": "snooze", "snooze-options": "snooze-options",
+    "snooze-abrupt": "snooze", "snooze-options": "snooze-options",
 }
 
 
@@ -538,25 +538,6 @@ def exercise_snooze_options(binary, profile):
     print("Snooze Options kept the notice on Cancel and saved the exact one-hour deadline across restart.", flush=True)
 
 
-def exercise_legacy(binary, profile):
-    title = f"Legacy fixture {uuid.uuid4().hex[:8]}"
-    with notification_session(profile, "snooze-legacy") as (environment, _):
-        with launch(binary, environment, private_bus=False) as driver:
-            input_value(driver, 'main select[aria-label="Show"]', "all")
-            add_reminder(driver, title, recurring=True)
-            task = wait_for("the legacy task record", lambda: task_with_title(profile, title))
-            until = driver.run("return new Date(Date.now() + 15 * 60_000).toISOString().slice(0, 19);")
-            row = {"taskId": task["id"], "until": until, "occurrence": task["due"]}
-            driver.run("localStorage.setItem('taskies.reminders.snoozes', JSON.stringify([arguments[0]]));", row)
-            assert desktop_snoozes(profile) is None, "The legacy profile already had a migrated row."
-            tray_quit(environment, driver.process_group)()
-        with launch(binary, environment, private_bus=False) as driver:
-            saved = wait_for("the migrated snooze in SQLite", lambda: desktop_snoozes(profile))
-            assert saved == [row], "Migration changed the existing deadline or occurrence."
-            next_reminder(driver, until)
-    print("An existing WebKit snooze migrated to SQLite with its original deadline and occurrence.", flush=True)
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path, nargs="?", help="Installed Taskies binary or shipped AppImage")
@@ -584,8 +565,6 @@ def main():
             profile = Path(directory)
             if action == "snooze-abrupt":
                 exercise_abrupt(binary, profile)
-            elif action == "snooze-legacy":
-                exercise_legacy(binary, profile)
             elif action == "snooze-options":
                 exercise_snooze_options(binary, profile)
             else:

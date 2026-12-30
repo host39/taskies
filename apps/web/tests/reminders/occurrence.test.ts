@@ -1,6 +1,6 @@
 import { afterEach, beforeAll, expect, rstest, test } from "@rstest/core";
 import { loadTestDomain } from "@test/domain";
-import { MobileSchedule, type Scheduled } from "@web/reminders/mobile";
+import { MobileSchedule } from "@web/reminders/mobile";
 import { type Notifier, Reminders } from "@web/reminders/reminders";
 import { MemoryStore } from "@web/store/memory";
 import { localDate } from "@web/views/dates";
@@ -49,6 +49,7 @@ test("a queued Android snooze cannot return after sync advances a recurring task
   const action = {
     taskId: task.id,
     action: "snooze",
+    deadline: Date.now() + 15 * 60_000,
     at: Date.now(),
     occurrence: `${due.date}T10:00:00`,
   };
@@ -60,8 +61,7 @@ test("a queued Android snooze cannot return after sync advances a recurring task
     occurrence: action.occurrence,
   });
   await schedule.drain();
-  expect(reminders.snoozes()[0]?.occurrence).toEqual(due);
-  expect(reminders.snoozes()[0]?.deadline).toBe(action.at + 15 * 60_000);
+  expect(reminders.snoozes()).toEqual([]);
   const other = await Workspace.open(new MemoryStore());
   await other.applyRemote({ tasks: { put: [task] } });
   await other.toggleTask(task.id);
@@ -108,38 +108,6 @@ test("a stale or duplicate Android Complete cannot advance the current occurrenc
   await other.toggleTask(task.id);
   await schedule.drain();
   expect((await store.load()).tasks).toEqual(other.getState().tasks);
-});
-
-test("the Android schedule keeps a matching snooze's exact deadline without tagging legacy snoozes", async () => {
-  const workspace = await Workspace.open(new MemoryStore());
-  const due = { date: localDate(new Date()), time: null };
-  const recurring = {
-    due,
-    recurrence: { rule: "FREQ=DAILY", fromCompletion: false },
-    reminders: [{ kind: "atDue" as const }],
-  };
-  const first = await workspace.addTask({ title: "Walk", ...recurring });
-  const old = await workspace.addTask({ title: "Water", ...recurring });
-  const at = Date.now();
-  const actions = [
-    { taskId: first.id, action: "snooze", at, occurrence: due.date },
-    { taskId: old.id, action: "snooze", at },
-  ];
-  const { schedule, reminders, schedules } = bridge(workspace, actions);
-  await schedule.drain();
-  await schedule.schedule();
-  const alarms: Scheduled[] = JSON.parse(schedules[0]?.alarms ?? "[]");
-  const retries = alarms.filter((alarm) => alarm.snoozed);
-  expect(retries).toHaveLength(2);
-  const deadline = at + 15 * 60_000;
-  expect(retries.find((alarm) => alarm.taskId === first.id)).toMatchObject({
-    occurrence: due.date,
-    at: deadline,
-  });
-  const legacy = retries.find((alarm) => alarm.taskId === old.id);
-  expect(legacy?.at).toBe(deadline);
-  expect(legacy?.occurrence).toBeUndefined();
-  expect(reminders.snoozes()).toEqual([]);
 });
 
 test("a rejected Android completion does not discard the next queued action", async () => {

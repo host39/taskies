@@ -12,8 +12,8 @@ import {
   isSealedFile,
   isShared,
   type NewVault,
+  openFile,
   openRecord,
-  opensFile,
   type RetiredKey,
   sealFile,
   sealRecord,
@@ -598,8 +598,15 @@ describe("end-to-end encryption", () => {
     const { key: fileKey } = openRecord(keys.read(), "attachments", attachment.id, record) as {
       key: string;
     };
-    expect(opensFile(keys.read(), attachment.id, stored, stored.length)).toBe(false);
-    expect(opensFile(importFileKey(fileKey), attachment.id, stored, stored.length)).toBe(true);
+    await expect(
+      openFile(keys.read(), attachment.id, new Blob([stored.slice()]))
+    ).rejects.toThrow();
+    const opened = await openFile(
+      importFileKey(fileKey),
+      attachment.id,
+      new Blob([stored.slice()])
+    );
+    expect(await opened.text()).toBe("the file's secret contents");
     expect(server.sent.join("")).not.toContain(fileKey);
     expect(JSON.stringify(laptop.workspace.snapshot())).not.toContain(fileKey);
     const meta = (await laptop.store.loadDevice()).meta.find(
@@ -1238,58 +1245,49 @@ describe("replacing the key", () => {
     expect(server.record("attachments", attachment.id)?.data).toEqual(confirmed);
     const stored = server.files.get(attachment.id);
     if (!stored) throw new Error("Missing file");
-    expect(opensFile(importFileKey(fileKey), attachment.id, stored, stored.length)).toBe(true);
+    const opened = await openFile(
+      importFileKey(fileKey),
+      attachment.id,
+      new Blob([stored.slice()])
+    );
+    expect(await opened.text()).toBe("queued file");
     expect(server.uploadedFiles).toBe(1);
   });
 
-  test.each(["keyed", "legacy"] as const)(
-    "a pending %s upload resumes after a restart and another device rotates the key",
-    async (form) => {
-      const server = new Server();
-      const keys = testKeys();
-      const laptop = await device(server, keys);
-      await enable(laptop);
-      const task = await laptop.workspace.addTask({ title: "Pending file", projectId: "shared" });
-      const attachment = await laptop.workspace.addAttachment(task.id, {
-        name: "queued.txt",
-        type: "text/plain",
-        bytes: new TextEncoder().encode("queued file").buffer,
-      });
-      server.breaks = { path: "/api/v1/attachments", after: 0 };
-      await laptop.sync.run(laptop.id);
-      expect(status(laptop)).toBe("offline");
-      expect(server.record("attachments", attachment.id)).toBeDefined();
-      expect(server.uploadedFiles).toBe(0);
+  test("a pending upload resumes after a restart and another device rotates the key", async () => {
+    const server = new Server();
+    const keys = testKeys();
+    const laptop = await device(server, keys);
+    await enable(laptop);
+    const task = await laptop.workspace.addTask({ title: "Pending file", projectId: "shared" });
+    const attachment = await laptop.workspace.addAttachment(task.id, {
+      name: "queued.txt",
+      type: "text/plain",
+      bytes: new TextEncoder().encode("queued file").buffer,
+    });
+    server.breaks = { path: "/api/v1/attachments", after: 0 };
+    await laptop.sync.run(laptop.id);
+    expect(status(laptop)).toBe("offline");
+    expect(server.record("attachments", attachment.id)).toBeDefined();
+    expect(server.uploadedFiles).toBe(0);
 
-      if (form === "legacy") {
-        const record = server.record("attachments", attachment.id);
-        if (!record) throw new Error("Missing attachment");
-        record.data = sealRecord(keys.read(), "attachments", attachment.id, attachment);
-        const id = syncKey(laptop.id, "attachments", attachment.id);
-        const meta = (await laptop.store.loadDevice()).meta.find((row) => row.id === id);
-        if (!meta) throw new Error("Missing attachment sequence");
-        await laptop.workspace.applyRemote({}, { meta: { put: [{ id, seq: meta.seq }] } });
-      }
+    const phone = await device(server);
+    await phone.sync.unlock(phone.id, PASSPHRASE);
+    await replace(phone, NEW);
+    expect(server.uploadedFiles).toBe(0);
 
-      const phone = await device(server);
-      await phone.sync.unlock(phone.id, PASSPHRASE);
-      await replace(phone, NEW);
-      expect(server.uploadedFiles).toBe(0);
+    const workspace = await Workspace.open(laptop.store);
+    const sync = await Sync.open(
+      workspace,
+      laptop.store,
+      { taskies: new TaskiesAdapter(server.fetch) },
+      { keys }
+    );
+    await sync.unlock(laptop.id, NEW);
+    expect(server.uploadedFiles).toBe(1);
 
-      const workspace = await Workspace.open(laptop.store);
-      const sync = await Sync.open(
-        workspace,
-        laptop.store,
-        { taskies: new TaskiesAdapter(server.fetch) },
-        { keys }
-      );
-      await sync.unlock(laptop.id, NEW);
-      expect(server.uploadedFiles).toBe(1);
-
-      expect(await (await phone.sync.download(attachment.id))?.text()).toBe("queued file");
-    },
-    20_000
-  );
+    expect(await (await phone.sync.download(attachment.id))?.text()).toBe("queued file");
+  }, 20_000);
 
   test("undo restores a synced attachment after rotation when its file is only on the server", async () => {
     const server = new Server();
@@ -1359,15 +1357,15 @@ describe("replacing the key", () => {
     );
   }, 20_000);
 
-  test("a legacy attachment opens after rotation without being uploaded again", async () => {
+  test("an attachment without a file key is rejected before download", async () => {
     const server = new Server();
     const keys = testKeys();
     const laptop = await device(server, keys);
     await enable(laptop);
-    const task = await laptop.workspace.addTask({ title: "Legacy file", projectId: "shared" });
+    const task = await laptop.workspace.addTask({ title: "Missing file key", projectId: "shared" });
     const bytes = new TextEncoder().encode("old file").buffer;
     const attachment = await laptop.workspace.addAttachment(task.id, {
-      name: "legacy.txt",
+      name: "missing.txt",
       type: "text/plain",
       bytes,
     });
@@ -1375,12 +1373,9 @@ describe("replacing the key", () => {
     const record = server.record("attachments", attachment.id);
     if (!record) throw new Error("Missing attachment");
     record.data = sealRecord(keys.read(), "attachments", attachment.id, attachment);
-    const sealed = await sealFile(keys.read(), attachment.id, new Blob([bytes]));
-    server.files.set(attachment.id, new Uint8Array(await sealed.arrayBuffer()));
-    await replace(laptop, NEW);
     const phone = await device(server);
-    await phone.sync.unlock(phone.id, NEW);
-    expect(await (await phone.sync.download(attachment.id))?.text()).toBe("old file");
+    await phone.sync.unlock(phone.id, PASSPHRASE);
+    expect(phone.workspace.snapshot().attachments).toEqual([]);
     expect(server.uploadedFiles).toBe(1);
   }, 20_000);
 

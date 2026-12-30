@@ -32,7 +32,7 @@ describe("mobile scheduling", () => {
   });
 
   test("hands Android the alarms of known tasks with their ring mode", () => {
-    const task = { id: "task-1", title: "Pills" } as Task;
+    const task = { id: "task-1", title: "Pills", recurrence: null, completedAt: null } as Task;
     const scheduled = toScheduled(
       [alarm("task-1", "2026-12-10T09:30:00", "nonstop"), alarm("gone", "2026-12-10T09:30:00")],
       new Map([[task.id, task]])
@@ -45,44 +45,47 @@ describe("mobile scheduling", () => {
   test("keeps only queued actions it understands", () => {
     expect(
       toQueued([
+        { taskId: "a", action: "complete", at: 1 },
         { taskId: "a", action: "snooze", at: 1 },
         { taskId: "b", action: "explode", at: 2 },
         { taskId: 3, action: "complete", at: 3 },
         null,
       ])
-    ).toEqual([{ taskId: "a", action: "snooze", at: 1 }]);
+    ).toEqual([{ taskId: "a", action: "complete", at: 1 }]);
     expect(toQueued("nope")).toEqual([]);
   });
 
-  test("keeps the absolute deadline when the legacy wall time represents another instant", () => {
+  test("keeps the absolute deadline when the wall time represents another instant", () => {
     const now = wallClock("2026-12-10T09:30:00").getTime();
     const until = "2026-12-10T11:45:00";
     const deadline = now + 15 * 60_000 + 123;
-    const task = { id: "task-1", title: "Pills" } as Task;
+    const task = { id: "task-1", title: "Pills", recurrence: null, completedAt: null } as Task;
     const tasks = new Map([[task.id, task]]);
-    const [absolute] = toScheduledSnoozes([{ taskId: task.id, until, deadline }], tasks, now);
-    const [legacy] = toScheduledSnoozes([{ taskId: task.id, until }], tasks, now);
-    expect(absolute).toMatchObject({ at: deadline, snoozed: true, legacySnooze: false });
-    expect(legacy).toMatchObject({
-      at: wallClock(until).getTime(),
+    const row = { taskId: task.id, until, occurrence: null };
+    expect(toScheduledSnoozes([{ ...row, deadline }], tasks, now)[0]).toMatchObject({
+      at: deadline,
       snoozed: true,
-      legacySnooze: true,
     });
-    expect(absolute?.id).toBe(legacy?.id);
+    expect(toScheduledSnoozes([row], tasks, now)).toEqual([]);
   });
 
-  test("clears the migrated snooze without deleting a newer action", () => {
-    const original = { taskId: "task-1", until: "2026-12-10T09:45:00", deadline: 100 };
+  test("clears the sent snooze without deleting a newer action", () => {
+    const original = {
+      taskId: "task-1",
+      until: "2026-12-10T09:45:00",
+      occurrence: null,
+      deadline: 100,
+    };
     const newer = { ...original, deadline: 101 };
-    const migrated = { taskId: "task-2", until: original.until };
-    let raw = JSON.stringify([newer, migrated]);
+    const sent = { ...original, taskId: "task-2" };
+    let raw = JSON.stringify([newer, sent]);
     const memory = {
       getItem: () => raw,
       setItem: (_: string, value: string) => {
         raw = value;
       },
     };
-    forgetStoredSnoozes(memory, [original, migrated]);
+    forgetStoredSnoozes(memory, [original, sent]);
     expect(storedSnoozes(memory)).toEqual([newer]);
   });
 });
