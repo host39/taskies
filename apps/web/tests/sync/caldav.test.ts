@@ -166,7 +166,167 @@ const local = () =>
     NOW
   );
 
+function listing(responses: string): string {
+  return `<d:multistatus xmlns:d="DAV:">${responses}</d:multistatus>`;
+}
+
+function collectionRow(href: string): string {
+  return `<d:response><d:href>${href}</d:href><d:propstat>
+    <d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop>
+    <d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>`;
+}
+
+function missingRow(href: string): string {
+  return `<d:response><d:href>${href}</d:href><d:status>HTTP/1.1 404 Not Found</d:status></d:response>`;
+}
+
 describe("CalDAV adapter", () => {
+  test.each([
+    "failed collection",
+    "empty listing",
+    "omitted live task",
+    "incomplete confirmation",
+    "contradictory confirmation",
+    "unrecognized collection",
+  ])("keeps the previous calendar after an ETag listing problem (%s)", async (fault) => {
+    const href = "/cal/tasks/remote-1.ics";
+    const collection = "/cal/tasks/";
+    const task = { ...local(), id: "remote-1", title: "Call the plumber" };
+    const run = input([], [task]);
+    const original = readState(run.account.state);
+    const calendar = original.calendars[0];
+    calendar.state.ctag = "c1";
+    calendar.state.items[href] = { etag: '"e1"', taskId: task.id, ics: VTODO };
+    calendar.identities = { version: 1, bindings: [{ href, uid: task.id, id: task.id }] };
+    const other = newSyncState("/cal/home/");
+    other.syncToken = "t2";
+    original.calendars.push({ projectId: "home", name: "Home", state: other });
+    run.snapshot.projects.push({
+      ...createProject({ name: "Home", order: 2 }, "home", 1),
+      account: run.account.id,
+    });
+    run.account.state = original;
+
+    const root = collectionRow(collection);
+    let recovered = false;
+    const { fetcher, calls } = davServer([
+      on("PROPFIND", "/cal/home/", () => multistatus(PROPS.replace("/cal/tasks/", "/cal/home/"))),
+      on(
+        "PROPFIND",
+        collection,
+        () => {
+          if (!recovered && fault === "failed collection") {
+            return multistatus(
+              listing(`<d:response><d:href>${collection}</d:href>
+              <d:status>HTTP/1.1 507 Insufficient Storage</d:status></d:response>`)
+            );
+          }
+          if (!recovered && fault === "unrecognized collection") {
+            return multistatus(
+              listing(`<d:response><d:href>${collection}</d:href>
+                <d:status>HTTP/1.1 200 OK</d:status></d:response>`)
+            );
+          }
+          return multistatus(listing(!recovered && fault === "empty listing" ? "" : root));
+        },
+        "getetag"
+      ),
+      on("PROPFIND", collection, () =>
+        multistatus(PROPS.replace("<d:sync-token>t2</d:sync-token>", ""))
+      ),
+      on(
+        "REPORT",
+        collection,
+        () => {
+          if (recovered) return multistatus(listing(missingRow(href)));
+          if (fault === "omitted live task") return multistatus(MULTIGET);
+          if (fault === "contradictory confirmation") {
+            return multistatus(
+              MULTIGET.replace("</d:multistatus>", `${missingRow(href)}</d:multistatus>`)
+            );
+          }
+          return multistatus(listing(""));
+        },
+        "calendar-multiget"
+      ),
+    ]);
+    const adapter = new CaldavAdapter(fetcher);
+    const held = await adapter.run(run, () => true);
+    expect(held.remote.tasks?.delete ?? []).toEqual([]);
+    expect(readState(held.state).calendars[0]?.state).toEqual(calendar.state);
+    expect(held.warnings).toHaveLength(1);
+    if (["failed collection", "empty listing", "unrecognized collection"].includes(fault)) {
+      expect(calls.some(({ method }) => method === "REPORT")).toBe(false);
+    }
+
+    recovered = true;
+    const verified = await adapter.run(
+      {
+        ...run,
+        account: { ...run.account, state: held.state },
+      },
+      () => true
+    );
+    expect(verified.remote.tasks?.delete).toEqual([task.id]);
+    expect(readState(verified.state).calendars[0]?.state).toMatchObject({
+      ctag: "c2",
+      items: {},
+    });
+  });
+  test("a large fallback deletion keeps the old marker until later pulls confirm the rest", async () => {
+    const collection = "/cal/tasks/";
+    const tasks = Array.from({ length: 101 }, (_, index) => ({
+      ...local(),
+      id: `remote-${index}`,
+    }));
+    const request = input([], tasks);
+    const original = readState(request.account.state);
+    const calendar = original.calendars[0];
+    calendar.state.ctag = "c1";
+    const bindings = tasks.map(({ id }) => ({ id, uid: id, href: `${collection}${id}.ics` }));
+    for (const { href, uid } of bindings)
+      calendar.state.items[href] = { etag: '"e1"', taskId: uid, ics: VTODO };
+    calendar.identities = { version: 1, bindings };
+    request.account.state = original;
+
+    const { fetcher, calls } = davServer([
+      on("PROPFIND", collection, () => multistatus(listing(collectionRow(collection))), "getetag"),
+      on("PROPFIND", collection, () =>
+        multistatus(PROPS.replace("<d:sync-token>t2</d:sync-token>", ""))
+      ),
+      on(
+        "REPORT",
+        collection,
+        ({ body }) => {
+          const hrefs = Array.from(
+            body?.matchAll(/<d:href>(.*?)<\/d:href>/g) ?? [],
+            ([, href]) => href ?? ""
+          );
+          return multistatus(listing(hrefs.map(missingRow).join("")));
+        },
+        "calendar-multiget"
+      ),
+    ]);
+    const adapter = new CaldavAdapter(fetcher);
+    const first = await adapter.run(request, () => true);
+    const removed = new Set(first.remote.tasks?.delete);
+    expect(removed.size).toBe(100);
+    expect(readState(first.state).calendars[0]?.state.ctag).toBe("c1");
+    expect(calls.filter(({ method }) => method === "REPORT")).toHaveLength(1);
+    const remaining = tasks.filter(({ id }) => !removed.has(id));
+    const second = await adapter.run(
+      {
+        ...request,
+        account: { ...request.account, state: first.state },
+        snapshot: snapshot(remaining),
+      },
+      () => true
+    );
+    expect(second.remote.tasks?.delete).toEqual(remaining.map(({ id }) => id));
+    expect(readState(second.state).calendars[0]?.state).toMatchObject({ ctag: "c2", items: {} });
+    expect(calls.filter(({ method }) => method === "REPORT")).toHaveLength(2);
+  });
+
   for (const fault of [
     "",
     "source unavailable",

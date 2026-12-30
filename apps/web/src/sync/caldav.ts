@@ -691,6 +691,59 @@ function holdUnreadable(
   }
 }
 
+function listingPlan(state: SyncState, listing: Multistatus, ctag?: string) {
+  const path = state.href.replace(/\/+$/, "");
+  const matches = listing.responses.filter((row) => row.href.replace(/\/+$/, "") === path);
+  const [collection] = matches;
+  const ok =
+    collection?.status === undefined || (collection.status >= 200 && collection.status < 300);
+  if (matches.length !== 1 || !collection?.collection || !ok) {
+    throw new SyncError("The calendar listing could not be verified. Sync will retry.", "error");
+  }
+  const pull = planListing(state, listing, ctag);
+  const missing = pull.removed.slice(0, BATCH);
+  const partial = missing.length < pull.removed.length;
+  return {
+    pull: {
+      ...pull,
+      fetch: partial ? [...missing] : [...missing, ...pull.fetch],
+      removed: [],
+      ctag: partial ? undefined : pull.ctag,
+    },
+    missing,
+    partial,
+  };
+}
+
+function responsesByHref(fetched: DavResponse[]): Map<string, DavResponse | null> {
+  const answers = new Map<string, DavResponse | null>();
+  for (const row of fetched) answers.set(row.href, answers.has(row.href) ? null : row);
+  return answers;
+}
+
+function confirmMissing(hrefs: string[], answers: ReadonlyMap<string, DavResponse | null>): void {
+  for (const href of hrefs) {
+    const row = answers.get(href);
+    if (row?.status !== 404 || row.collection || row.data !== undefined) {
+      throw new SyncError(
+        "The server did not confirm the missing calendar tasks. Sync will retry.",
+        "error"
+      );
+    }
+  }
+}
+
+function boundListingRemovals(pull: Pull, answers: ReadonlyMap<string, DavResponse | null>): void {
+  let gone = 0;
+  pull.fetch = pull.fetch.filter((href) => {
+    const row = answers.get(href);
+    if (row?.status !== 404 || row.collection || row.data !== undefined) return true;
+    gone++;
+    return gone <= BATCH;
+  });
+  if (gone > BATCH) pull.ctag = undefined;
+}
+
 function includeRetries(pull: Pull, outstanding: Set<string>, retry: Set<string>): void {
   // Retry even if the server still advertises the same marker. Wait for the
   // last page so an explicit removal on a later page wins.
@@ -704,9 +757,11 @@ function includeRetries(pull: Pull, outstanding: Set<string>, retry: Set<string>
 
 // Leave incomplete, duplicate and transient answers to the strict multiget validator.
 // Only an explicit refusal for one requested resource can advance the list marker.
-function deferRefusals(pull: Pull, fetched: DavResponse[], retry: Set<string>): void {
-  const answers = new Map<string, DavResponse | null>();
-  for (const row of fetched) answers.set(row.href, answers.has(row.href) ? null : row);
+function deferRefusals(
+  pull: Pull,
+  answers: ReadonlyMap<string, DavResponse | null>,
+  retry: Set<string>
+): void {
   pull.fetch = pull.fetch.filter((href) => {
     const row = answers.get(href);
     if (
@@ -1408,6 +1463,8 @@ export class CaldavAdapter implements Adapter {
     const outstanding = new Set(context.retry);
     let pull: Pull;
     do {
+      let missing: string[] = [];
+      let partial = false;
       if (!stale) {
         pull = { fetch: [], removed: [], more: false };
       } else if (report) {
@@ -1419,9 +1476,9 @@ export class CaldavAdapter implements Adapter {
           depth: 1,
           body: etagsBody(),
         });
-        pull = planListing(state, listing, info?.ctag);
+        ({ pull, missing, partial } = listingPlan(state, listing, info?.ctag));
       }
-      includeRetries(pull, outstanding, context.retry);
+      if (!partial) includeRetries(pull, outstanding, context.retry);
       const fetched: DavResponse[] = [];
       for (const batch of chunks(pull.fetch, BATCH)) {
         const answer = await client.multistatus("REPORT", state.href, {
@@ -1430,7 +1487,10 @@ export class CaldavAdapter implements Adapter {
         });
         fetched.push(...answer.responses);
       }
-      deferRefusals(pull, fetched, context.retry);
+      const answers = responsesByHref(fetched);
+      confirmMissing(missing, answers);
+      if (stale && !report) boundListingRemovals(pull, answers);
+      deferRefusals(pull, answers, context.retry);
       const pulled = mergePull(
         state,
         pull,
@@ -1441,7 +1501,7 @@ export class CaldavAdapter implements Adapter {
       );
       // The planner folds href changes into a single UID. Keep track of
       // both endpoints until the final page supplies any removal.
-      for (const href of pull.removed) live.delete(href);
+      for (const href of [...pull.removed, ...missing]) live.delete(href);
       for (const row of fetched) {
         const item = pulled.state.items[row.href];
         if (item) live.set(row.href, item.taskId);
