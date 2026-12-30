@@ -20,7 +20,7 @@ export type RecoverState =
   | { step: "failed"; message: string; retry?: boolean };
 
 /**
- * The page of the mailed recovery link (`AUTH_PASSWORD_RECOVERY_URL`, `/auth/recover#token=...`).
+ * The page of the mailed recovery link (`AUTH_PASSWORD_RECOVERY_URL`, `/auth/recover?server=...#token=...`).
  * Mail scanners open links before people do, so it never redeems the token on load: it takes the
  * token out of the address bar and waits for the new password. A stored request selects its
  * original server. Without one, only this web origin can receive the token.
@@ -88,10 +88,7 @@ export default function RecoverPage() {
 }
 
 function landing(location: Location) {
-  // Taskies mail adds the sender explicitly. A legacy link without it still needs a
-  // pending request, even though mailLink defaults a missing sender to this origin.
-  const explicit = new URLSearchParams(location.search).has("server");
-  const origin = explicit && !isNative() ? location.origin : null;
+  const origin = isNative() ? null : location.origin;
   const { token, server } = mailLink(location);
   const unique = new URLSearchParams(location.hash.slice(1)).getAll("token").length === 1;
   return { token: unique ? token : null, server, origin };

@@ -9,7 +9,6 @@ use url::Url;
 #[serde(rename_all = "lowercase")]
 pub enum AssistantKind {
     Anthropic,
-    #[serde(alias = "openai")]
     Compatible,
 }
 

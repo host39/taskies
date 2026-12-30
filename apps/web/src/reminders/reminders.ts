@@ -87,7 +87,7 @@ export const occurrence = dueDateTime;
 /** Match floating dates before delivery, including a queued Android action or a restart. */
 export function matchesSnooze(snooze: StoredSnooze, task: Task | undefined): boolean {
   const occurrence = snooze.occurrence;
-  if (occurrence === undefined) return true;
+  if (occurrence === undefined) return false;
   if (task?.completedAt !== null) return false;
   if (occurrence === null) return task.recurrence === null;
   return (
@@ -633,16 +633,12 @@ export class Reminders {
     queuedOccurrence?: string | null
   ): StoredSnooze | undefined {
     const now = localDateTime(new Date(at));
-    const snooze: StoredSnooze = { ...snoozeTask(taskId, now, minutes) };
+    const task = this.workspace.task(taskId);
+    const due = task?.recurrence ? task.due : null;
+    const currentOccurrence = due ? occurrence(due) : null;
+    if (queuedOccurrence !== undefined && queuedOccurrence !== currentOccurrence) return;
+    const snooze: StoredSnooze = { ...snoozeTask(taskId, now, minutes), occurrence: due };
     if (keepDeadline) snooze.deadline = at + minutes * 60_000;
-    // Legacy Android actions have no occurrence. Never infer one from a later sync.
-    if (!keepDeadline || queuedOccurrence !== undefined) {
-      const task = this.workspace.task(taskId);
-      const due = task?.recurrence ? task.due : null;
-      const currentOccurrence = due ? occurrence(due) : null;
-      if (queuedOccurrence !== undefined && queuedOccurrence !== currentOccurrence) return;
-      snooze.occurrence = due;
-    }
     return snooze;
   }
 

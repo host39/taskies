@@ -13,7 +13,7 @@ fn put(kind: &str, row: Value) -> Change {
     )])
 }
 
-fn legacy(store: &Store, id: &str, value: &str) {
+fn plaintext(store: &Store, id: &str, value: &str) {
     store
         .lock()
         .execute(
@@ -42,19 +42,19 @@ fn secrets(store: &Store) -> Vec<Value> {
 }
 
 #[test]
-fn existing_credentials_migrate_once_and_survive_reopening() {
+fn sealed_credentials_survive_reopening() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("existing.sqlite");
     let store = Store::open(&path).unwrap();
     let large = "linked-state-".repeat(1200);
-    legacy(&store, "account", "example-session");
-    legacy(&store, "link:milestones:account", &large);
-    legacy(&store, "backup:app", "example-password");
     let expected = vec![
         json!({"id":"account","secret":"example-session"}),
         json!({"id":"backup:app","secret":"example-password"}),
         json!({"id":"link:milestones:account","secret":large}),
     ];
+    for row in &expected {
+        store.write(put("secrets", row.clone())).unwrap();
+    }
     assert_eq!(secrets(&store), expected);
     let sealed = raw(&store, "account");
     for id in ["account", "link:milestones:account", "backup:app"] {
@@ -71,27 +71,17 @@ fn existing_credentials_migrate_once_and_survive_reopening() {
 }
 
 #[test]
-fn a_failed_key_readback_or_interrupted_migration_preserves_every_original() {
+fn a_failed_key_readback_leaves_the_store_uninitialized() {
     let store = Store::memory().unwrap();
-    legacy(&store, "a", "first");
-    legacy(&store, "b", "second");
-    let originals = [raw(&store, "a"), raw(&store, "b")];
+    let row = json!({"id":"a","secret":"first"});
     keyring::BAD_SAVE.set(true);
-    assert!(matches!(
-        store.load(&["secrets"]),
-        Err(StoreError::Credentials)
-    ));
+    let result = store.write(put("secrets", row.clone()));
     keyring::BAD_SAVE.set(false);
+    assert!(matches!(result, Err(StoreError::Credentials)));
     assert!(marker(&store.lock()).unwrap().is_none());
-    store.lock().execute_batch("CREATE TRIGGER interrupt BEFORE UPDATE ON records WHEN NEW.id='b' BEGIN SELECT RAISE(ABORT,'interrupted'); END").unwrap();
-    assert!(store.load(&["secrets"]).is_err());
-    assert_eq!([raw(&store, "a"), raw(&store, "b")], originals);
-    assert!(marker(&store.lock()).unwrap().is_none());
-    store
-        .lock()
-        .execute_batch("DROP TRIGGER interrupt")
-        .unwrap();
-    assert_eq!(secrets(&store).len(), 2);
+    assert!(secrets(&store).is_empty());
+    store.write(put("secrets", row.clone())).unwrap();
+    assert_eq!(secrets(&store), [row]);
 }
 
 #[test]
@@ -152,7 +142,7 @@ fn an_initialized_store_never_falls_back_to_plaintext_or_replaces_a_missing_key(
         .lock()
         .execute("DELETE FROM records WHERE kind='secrets' AND id='b'", [])
         .unwrap();
-    legacy(&store, "b", "replacement");
+    plaintext(&store, "b", "replacement");
     assert!(matches!(
         store.load(&["secrets"]),
         Err(StoreError::Credentials)
@@ -169,8 +159,11 @@ fn an_initialized_store_never_falls_back_to_plaintext_or_replaces_a_missing_key(
 #[test]
 fn transactions_roll_back_after_a_sealed_put_and_delete_only_the_selected_secret() {
     let store = Store::memory().unwrap();
-    legacy(&store, "a", "first");
-    legacy(&store, "b", "second");
+    for (id, secret) in [("a", "first"), ("b", "second")] {
+        store
+            .write(put("secrets", json!({"id":id,"secret":secret})))
+            .unwrap();
+    }
     let original = secrets(&store);
     let mut update = put("secrets", json!({"id":"a","secret":"replacement"}));
     update.extend(put("tasks", json!({"missing":"id"})));
@@ -189,12 +182,13 @@ fn transactions_roll_back_after_a_sealed_put_and_delete_only_the_selected_secret
 }
 
 #[test]
-fn unavailable_keyring_does_not_open_or_overwrite_legacy_tokens() {
+fn unmarked_secrets_are_neither_opened_nor_overwritten() {
     let store = Store::memory().unwrap();
     keyring::LOCKED.set(true);
     assert!(!store.device().unwrap().credentials_locked);
     assert!(marker(&store.lock()).unwrap().is_none());
-    legacy(&store, "existing", "keep");
+    keyring::LOCKED.set(false);
+    plaintext(&store, "existing", "keep");
     let previous = raw(&store, "existing");
     assert!(store.device().unwrap().credentials_locked);
     assert!(matches!(
@@ -202,10 +196,5 @@ fn unavailable_keyring_does_not_open_or_overwrite_legacy_tokens() {
         Err(StoreError::Credentials)
     ));
     assert_eq!(raw(&store, "existing"), previous);
-    keyring::LOCKED.set(false);
-    assert_eq!(
-        secrets(&store),
-        vec![json!({"id":"existing","secret":"keep"})]
-    );
-    assert_ne!(raw(&store, "existing"), previous);
+    assert!(marker(&store.lock()).unwrap().is_none());
 }

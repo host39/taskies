@@ -4,7 +4,6 @@ import {
   changeVault,
   createVault,
   deviceKey,
-  fileProbeBytes,
   isCryptoError,
   isEnvelope,
   isOpaqueError,
@@ -19,7 +18,6 @@ import {
   opaqueRekey,
   openFile,
   openRecord,
-  opensFile,
   passwordSlot,
   qrCode,
   type RetiredKey,
@@ -137,11 +135,9 @@ describe("records and files", () => {
       expect(sealed.size).toBe(size + 36 + chunks * 16);
       const opened = await openFile(keys, "a1", sealed);
       expect(new Uint8Array(await opened.arrayBuffer())).toEqual(bytes);
-      const head = new Uint8Array(await sealed.slice(0, fileProbeBytes()).arrayBuffer());
-      expect(isSealedFile(head, sealed.size)).toBe(true);
-      expect(opensFile(keys, "a1", head, sealed.size)).toBe(true);
-      expect(opensFile(keys, "a2", head, sealed.size)).toBe(false);
-      expect(opensFile(vault().keys, "a1", head, sealed.size)).toBe(false);
+      expect(isSealedFile(new Uint8Array(await sealed.arrayBuffer()), sealed.size)).toBe(true);
+      await expect(openFile(keys, "a2", sealed)).rejects.toThrow();
+      await expect(openFile(vault().keys, "a1", sealed)).rejects.toThrow();
       await expect(openFile(keys, "a1", sealed.slice(0, sealed.size - 1))).rejects.toThrow();
     }
     const plain = new TextEncoder().encode("RSF hello");

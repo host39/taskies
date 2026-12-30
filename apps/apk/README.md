@@ -44,7 +44,7 @@ Set the environment variable `ANDROID_KEY_ALIAS` to the key alias. Set `ANDROID_
 
 To verify a download, place the APK and `SHA256SUMS-android.txt` in the same directory. Run `sha256sum -c SHA256SUMS-android.txt`, then verify its provenance with `gh attestation verify <downloaded-apk> --repo host39/taskies`. Run `apksigner verify --print-certs <downloaded-apk>` and compare the certificate fingerprint with a trusted copy.
 
-Android can upgrade a prior release in place when the signing certificate matches and the version code increases. Published builds take the version name from the Git tag and the version code from the increasing workflow run number. The earlier debug APKs use different certificates. Before replacing a debug install, sync or export a backup, verify the backup, uninstall the debug app, install the signed release, and sign in or restore the backup.
+Published builds take the version name from the Git tag and the version code from the workflow run number. Before 1.0.0, use a fresh profile with the matching Taskies server.
 
 CI builds the debug APK on every run that touches the apps (download it from the run's artifacts and install it by hand; Android asks to allow installs from that source). It is signed with a debug key: fine for trying the app, not for the Play Store.
 

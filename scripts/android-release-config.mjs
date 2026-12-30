@@ -1,5 +1,4 @@
-// Android's default version code ignores prerelease suffixes. Use the workflow's increasing
-// run number for published builds so successive alphas also support in-place upgrades.
+// Android’s default version code ignores prerelease suffixes.
 const tag = process.env.ANDROID_RELEASE_TAG;
 if (!tag) {
   process.stdout.write("{}");

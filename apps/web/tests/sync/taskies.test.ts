@@ -694,7 +694,7 @@ describe("Taskies adapter with a key vault", () => {
     expect(output.state).toMatchObject({ cursor: 42 });
   });
 
-  test("changes refused in the old form go out again next time", async () => {
+  test("changes refused after a key rotation go out again next time", async () => {
     const { adapter } = server(
       sync({
         cursor: 50,

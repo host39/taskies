@@ -434,6 +434,7 @@ describe("CalDAV adapter", () => {
     );
     const item = { etag: '"old"', taskId: blocked.id, ics: previous };
     work.state.items[href] = item;
+    work.identities = { version: 1, bindings: [{ href, id: blocked.id, uid: blocked.id }] };
     work.state.syncToken = "t1";
     calendars.push({ name: "Home", projectId: "home", state: newSyncState("/cal/home/") });
     stored.state = { calendars };
@@ -687,6 +688,10 @@ describe("CalDAV adapter", () => {
       etag: '"e0"',
       taskId: "remote-1",
       ics: VTODO,
+    };
+    calendar.identities = {
+      version: 1,
+      bindings: [{ href: "/cal/tasks/remote-1.ics", id: "remote-1", uid: "remote-1" }],
     };
     const original = { ...local(), id: "remote-1", title: "Before the update" };
     const pending = local();
@@ -1266,18 +1271,12 @@ describe("CalDAV adapter", () => {
       expect(output.done).toContain(syncKey("c1", "tasks", "rake"));
     });
 
-    test("finds the home set first when the account has none stored", async () => {
-      const principal = `<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:response><d:href>/remote.php/dav</d:href>
-        <d:propstat><d:prop><c:calendar-home-set><d:href>/cal/</d:href></c:calendar-home-set></d:prop>
-        <d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>`;
-      const { calls, fetcher } = davServer([
-        on("PROPFIND", "/remote.php/dav", () => multistatus(principal)),
-        on("MKCALENDAR", "/cal/home/", () => new Response(null, { status: 201 })),
-        ...lists(),
-      ]);
-      const output = await new CaldavAdapter(fetcher).run(joined());
-      expect(calls[0]?.method).toBe("PROPFIND");
-      expect((output.state as CaldavState).home).toBe("/cal/");
+    test("a missing home stops calendar creation before any request", async () => {
+      const { calls, fetcher } = davServer([]);
+      await expect(new CaldavAdapter(fetcher).run(joined())).rejects.toThrow(
+        "calendar home is missing"
+      );
+      expect(calls).toEqual([]);
     });
 
     test("an existing task calendar at that href is used again", async () => {
@@ -1318,8 +1317,6 @@ describe("CalDAV adapter", () => {
   });
 });
 
-// Older clients stored only private Taskies reminders. A matching trigger on the server
-// does not grant permission to upload, replace or delete a device reminder.
 describe("CalDAV reminder ownership", () => {
   const href = "/cal/tasks/remote-1.ics";
   const display = (minutes: number, description: string) =>
@@ -1365,7 +1362,10 @@ describe("CalDAV reminder ownership", () => {
       reminders: localReminders,
       reminderMode: "nonstop",
     };
-    // Reopen the persisted account between the first and second run.
+    readState(result.state).calendars[0].identities = {
+      version: 1,
+      bindings: [{ href, id: task.id, uid: task.id }],
+    };
     return {
       ...input([outgoing(task)], [task]),
       account: { ...account(), state: JSON.parse(JSON.stringify(result.state)) },
@@ -1457,6 +1457,7 @@ describe("CalDAV reminder ownership", () => {
       taskId: other.id,
       ics: item.ics.replace(task.id, other.id),
     };
+    stored.identities?.bindings.push({ href: otherHref, id: other.id, uid: other.id });
     stored.alarms = [
       { href, etag: '"old"', taskId: task.id, reminders: [{ kind: "atDue" }] },
       { href: otherHref, etag: item.etag, taskId: other.id, reminders: [imported] },
@@ -1489,6 +1490,14 @@ describe("CalDAV reminder ownership", () => {
     expect(delivery(task, { ...initial.account, state: output.state }).reminders).toEqual([
       imported,
     ]);
+  });
+
+  test("an unbound calendar alarm cannot target a task by its raw UID", async () => {
+    const initial = await copy();
+    const [stored] = readState(initial.account.state).calendars;
+    const task = { ...initial.snapshot.tasks[0], reminders: [] };
+    delete stored.identities;
+    expect(delivery(task, initial.account)).toBe(task);
   });
 
   test("a held duplicate UID cannot add a calendar alarm to a private task", async () => {
@@ -1617,7 +1626,7 @@ describe("CalDAV reminder ownership", () => {
     expect(reminderEdits(pending, allDay, task)).toEqual([]);
   });
 
-  test("a legacy outbox entry without explicit trigger edits never writes a VALARM", async () => {
+  test("an outbox entry without explicit trigger edits never writes a VALARM", async () => {
     const initial = await copy();
     const { calls, fetcher } = davServer([on("PROPFIND", "/cal/tasks/", () => multistatus(PROPS))]);
     const output = await new CaldavAdapter(fetcher).run(initial);
@@ -1740,13 +1749,10 @@ describe("CalDAV moves between two calendars", () => {
 
   async function fixture(reverse: boolean, fault = "") {
     const stored = lists(reverse);
-    // Replay interrupted transfers with both legacy and separately mapped IDs.
     const id = reverse ? "workspace-1" : "remote-1";
-    if (reverse) {
-      const from = readState(stored.state).calendars.find((c) => c.projectId === "work");
-      if (!from) throw new Error("Missing source");
-      from.identities = { version: 1, bindings: [{ href: source, id, uid: "remote-1" }] };
-    }
+    const from = readState(stored.state).calendars.find((c) => c.projectId === "work");
+    if (!from) throw new Error("Missing source");
+    from.identities = { version: 1, bindings: [{ href: source, id, uid: "remote-1" }] };
     const moved = { ...local(), id, projectId: "home", title: "Changed during move" };
     const delayed = fault === "delayed listing";
     const resource =
@@ -2291,7 +2297,7 @@ describe("CalDAV account identities", () => {
       .replace("t2", arrived ? "t3" : "t2");
   }
 
-  for (const mode of ["fresh", "legacy", "later"])
+  for (const mode of ["fresh", "later"])
     test(`a CalDAV child resolves its parent only within its own account and calendar (${mode})`, async () => {
       const first = account();
       const second: Account = {
@@ -2308,31 +2314,6 @@ describe("CalDAV account identities", () => {
         ...createProject({ name: "Home", order: 2 }, "home", 1),
         account: second.id,
       });
-      if (mode === "legacy") {
-        const state = readState(second.state).calendars[0].state;
-        state.syncToken = "t2";
-        state.items["/cal/tasks/remote-1.ics"] = {
-          etag: '"e1"',
-          taskId: "remote-1",
-          ics: VTODO.replace("Call the plumber", "Buy milk"),
-        };
-        state.items["/cal/tasks/child.ics"] = {
-          etag: '"e1"',
-          taskId: "child",
-          ics: VTODO.replace("remote-1", "child").replace(
-            "Call the plumber",
-            "Child\r\nRELATED-TO:remote-1"
-          ),
-        };
-        before.tasks.push({
-          ...createTask(
-            { title: "Child", projectId: "home", order: 1, due: null, notes: "" },
-            "child",
-            1
-          ),
-          parentId: "remote-1",
-        });
-      }
       let later = mode === "later";
       let arrived = false;
       const store = new MemoryStore();
@@ -2384,7 +2365,6 @@ describe("CalDAV account identities", () => {
       });
 
       if (!child) throw new Error("Missing child");
-      if (mode === "legacy") expect(child.id).toBe("child");
       await workspace.updateTask(child.id, { title: "Edited child" });
       await sync.runAll(true);
       const put = calls.filter((call) => call.method === "PUT").at(-1);

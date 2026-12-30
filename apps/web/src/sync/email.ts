@@ -56,11 +56,11 @@ export function linkToken(hash: string): string | null {
 }
 
 /** Captures the sender and token before the page removes them from the address bar. */
-export function mailLink(location: Pick<Location, "hash" | "search" | "origin">) {
+export function mailLink(location: Pick<Location, "hash" | "search">) {
   const sources = new URLSearchParams(location.search).getAll("server");
   return {
     token: linkToken(location.hash),
-    server: sources.length > 1 ? null : (sources[0] ?? location.origin),
+    server: sources.length === 1 ? sources[0] : null,
   };
 }
 

@@ -91,7 +91,7 @@ export type Calendar = {
   };
   /** Keep valid alarms available while the next successful sync repairs a partial cache. */
   rebuildAlarms?: boolean;
-  /** A device-only projection of DISPLAY triggers. No cache on older accounts. */
+  /** A device-only projection of DISPLAY triggers. */
   alarms?: { href: string; taskId: string; etag: string; reminders: Reminder[] }[];
 };
 
@@ -123,7 +123,7 @@ export function reminderEdits(previous: Reminder[] = [], before?: Task, after?: 
   return edits;
 }
 
-/** Older device metadata is untyped. Discard invalid entries before a bad value
+/** Discard invalid alarm cache entries before a bad value
  * can interrupt either a sync run or delivery of unrelated private alarms. */
 function checked(calendar: Calendar): Calendar {
   if (calendar.alarms === undefined) return calendar;
@@ -170,11 +170,6 @@ function observed(calendar: Calendar, state: SyncState): Calendar {
   return next;
 }
 
-/**
- * What a CalDAV account keeps in `state`: the synced calendars and the calendar home set (a
- * canonical href), where new calendars are made. Accounts added before `home` was kept find it
- * again when they first need it.
- */
 export type Reservation = { projectId: string; uid: string; id: string };
 export type CaldavState = {
   reserved?: { version: 1; entries: Reservation[] };
@@ -225,10 +220,9 @@ export function startCalendars(picked: { calendar: Collection; projectId: string
 /** The starting state for the calendars picked when the account is added. */
 export function startState(
   picked: { calendar: Collection; projectId: string }[],
-  home?: string
+  home: string
 ): CaldavState {
-  const calendars = startCalendars(picked);
-  return home ? { home, calendars } : { calendars };
+  return { home, calendars: startCalendars(picked) };
 }
 
 /** A new top-level project for each picked calendar, after the existing projects. */
@@ -1293,7 +1287,7 @@ export class CaldavAdapter implements Adapter {
 
   /**
    * Makes a calendar for each project that joined the account without one (made in it, or
-   * moved in), finding the home set first when the account has none stored. `waiting` holds
+   * moved in). `waiting` holds
    * the projects whose calendar could not be made.
    */
   private async prepare(
@@ -1303,13 +1297,13 @@ export class CaldavAdapter implements Adapter {
     snapshot: RunInput["snapshot"],
     warnings: string[]
   ): Promise<{ home?: string; created: Calendar[]; waiting: Set<string> }> {
-    let home = start.home;
+    const home = start.home;
     const mapped = new Set(start.calendars.map((calendar) => calendar.projectId));
     const created: Calendar[] = [];
     const waiting = new Set<string>();
     for (const project of snapshot.projects) {
       if (project.account !== account.id || project.inbox || mapped.has(project.id)) continue;
-      home ??= await findHome(client, account.url);
+      if (!home) throw new SyncError("The calendar home is missing. Changes stay queued.", "error");
       const made = await this.create(client, home, project);
       if (typeof made === "string") {
         warnings.push(made);

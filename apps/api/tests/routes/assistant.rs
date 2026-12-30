@@ -9,6 +9,15 @@ use tower::ServiceExt;
 use crate::config::AssistantConfig;
 use crate::helpers::testing::{app, app_with, call, config, sign_up};
 
+#[test]
+fn provider_kinds_use_the_wire_names() {
+    for name in ["anthropic", "compatible"] {
+        let kind: AssistantKind = serde_json::from_value(json!(name)).unwrap();
+        assert_eq!(json!(kind), name);
+    }
+    assert!(serde_json::from_value::<AssistantKind>(json!("openai")).is_err());
+}
+
 #[tokio::test]
 async fn requires_a_session_and_is_off_until_configured() {
     let app = app().await;

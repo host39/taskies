@@ -1,6 +1,6 @@
 import { beforeAll, beforeEach, describe, expect, test } from "@rstest/core";
 import type { Account, Attachment } from "@taskies/wasm";
-import { sealFile } from "@taskies/wasm/crypto";
+import { importFileKey, newFileKey, sealFile, sealRecord } from "@taskies/wasm/crypto";
 import { loadTestCrypto, loadTestDomain } from "@test/domain";
 import { testVault } from "@test/vault";
 import { storage } from "@web/components/Attachments/files";
@@ -58,10 +58,26 @@ describe("Taskies attachment files", () => {
 
   const file = new Blob(["hello"]);
 
+  function input(attachment = RECORD, fileKey = newFileKey()) {
+    const attachmentRecord = sealRecord(key, "attachments", attachment.id, {
+      ...attachment,
+      key: fileKey,
+    });
+    return { account: ACCOUNT, secret: "tok", key, attachment, attachmentRecord, file };
+  }
+
+  test("a missing sealed record blocks upload before any request", async () => {
+    const { calls, files } = server();
+    await expect(
+      files.upload({ account: ACCOUNT, secret: "tok", key, attachment: RECORD, file })
+    ).rejects.toThrow("could not be decrypted");
+    expect(calls).toEqual([]);
+  });
+
   test("uploads the file encrypted", async () => {
     const { calls, files } = server(new Response("{}", { status: 200 }));
-    const input = { account: ACCOUNT, secret: "tok", key, attachment: RECORD, file };
-    expect(await files.upload(input)).toBe(true);
+    const upload = input();
+    expect(await files.upload(upload)).toBe(true);
     expect(calls[0]?.url).toBe("https://tasks.example.com/api/v1/attachments/f1");
     expect(calls[0]?.init.method).toBe("PUT");
     const headers = calls[0]?.init.headers as Record<string, string>;
@@ -76,23 +92,19 @@ describe("Taskies attachment files", () => {
       { status: 507 }
     );
     const { files } = server(new Response("", { status: 404 }), refused);
-    const input = { account: ACCOUNT, secret: "tok", key, attachment: RECORD, file };
-    expect(await files.upload(input)).toBe(false);
-    await expect(files.upload(input)).rejects.toThrow("Your storage is full.");
+    const upload = input();
+    expect(await files.upload(upload)).toBe(false);
+    await expect(files.upload(upload)).rejects.toThrow("Your storage is full.");
   });
 
   test("downloads, decrypts and signs out on 401", async () => {
-    const sealed = await sealFile(key, "a/b", file);
+    const fileKey = newFileKey();
+    const sealed = await sealFile(importFileKey(fileKey), "a/b", file);
     const { calls, files } = server(
       new Response(sealed, { status: 200 }),
       new Response("{}", { status: 401 })
     );
-    const data = await files.download({
-      account: ACCOUNT,
-      secret: "tok",
-      key,
-      attachment: { ...RECORD, id: "a/b" },
-    });
+    const data = await files.download(input({ ...RECORD, id: "a/b" }, fileKey));
     expect(await data.text()).toBe("hello");
     expect(calls[0]?.url).toBe("https://tasks.example.com/api/v1/attachments/a%2Fb");
     const error = await files

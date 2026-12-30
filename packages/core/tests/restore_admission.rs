@@ -108,7 +108,7 @@ async fn restore_creates_only_missing_rows_and_leaves_tombstones_intact() {
             }],
         )
         .await
-        .expect("legacy edit");
+        .expect("ordinary edit");
     assert_eq!(updated.accepted[0].id, "edited");
 }
 

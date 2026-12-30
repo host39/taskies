@@ -289,7 +289,7 @@ async function verify({ page, send }) {
   await page(
     `localStorage.setItem("taskies.password-recovery", ${JSON.stringify(JSON.stringify(waiting))})`
   );
-  await send("Page.navigate", { url: `${origin}/auth/recover#token=${token}` });
+  await send("Page.navigate", { url: link(origin) });
   const form = passwordForm;
   await check("the recovery form", () => page(`Boolean(${form})`));
   assert.equal(await page("location.href"), `${origin}/auth/recover`);

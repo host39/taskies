@@ -3,7 +3,7 @@
 // provider adapters, the tool runner and the UI.
 
 /** Which API a provider speaks. `compatible` is any OpenAI-compatible server (Ollama, vLLM). */
-export type ProviderKind = "anthropic" | "openai" | "compatible";
+export type ProviderKind = "anthropic" | "compatible";
 
 /** Public metadata from a configured provider. The key stays in the device configuration. */
 export type ProviderConfig = {
@@ -11,7 +11,6 @@ export type ProviderConfig = {
   kind: ProviderKind;
   name: string;
   model: string;
-  /** The API's base URL; required for `compatible`, optional for the others. */
   baseUrl?: string;
 };
 

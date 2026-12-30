@@ -3,20 +3,19 @@ import { loadTestDomain } from "@test/domain";
 import { DesktopSnoozes } from "@web/reminders/desktop";
 import { type Memory, type Notifier, Reminders, type Ring } from "@web/reminders/reminders";
 import { MemoryStore } from "@web/store/memory";
-import { DESKTOP_SNOOZES, type DeviceChange, type StoredSnooze } from "@web/store/types";
+import { DESKTOP_SNOOZES, type DeviceChange } from "@web/store/types";
 import { Sync } from "@web/sync/engine";
 import { Workspace } from "@web/workspace/workspace";
 
 beforeAll(loadTestDomain);
 
-const legacyKey = "taskies.reminders.snoozes";
 const due = { date: "2026-12-10", time: "10:00:00" };
 const before = new Date(2026, 11, 10, 9, 59).getTime();
 const pressed = new Date(2026, 11, 10, 10).getTime();
 const until = "2026-12-10T10:15:00";
 
-function memory(initial: StoredSnooze[] = []): Memory {
-  const values = new Map([[legacyKey, JSON.stringify(initial)]]);
+function memory(): Memory {
+  const values = new Map<string, string>();
   return {
     getItem: (key) => values.get(key) ?? null,
     setItem: (key, value) => {
@@ -70,7 +69,7 @@ async function reminderFixture(store = new FaultingStore(), recurring = true) {
     listen: () => () => undefined,
   };
   const web = memory();
-  const desktop = await DesktopSnoozes.open(store, web);
+  const desktop = await DesktopSnoozes.open(store);
   const reminders = new Reminders(workspace, notifier, () => clock, web, sound, undefined, desktop);
   await reminders.check();
   clock = pressed;
@@ -108,10 +107,9 @@ test("an acknowledged snooze survives reopening without WebKit storage", async (
     otherMemory,
     undefined,
     undefined,
-    await DesktopSnoozes.open(store, otherMemory)
+    await DesktopSnoozes.open(store)
   );
   expect(reopened.next()).toBe(until);
-  expect(otherMemory.getItem(legacyKey)).toBe("[]");
 });
 
 test("a failed snooze stays retryable with the original deadline and task edits still work", async () => {
@@ -178,25 +176,6 @@ test("a pending action for an older occurrence cannot defer the next one", async
     "2026-12-10T10:00:00",
     "2026-12-11T10:00:00",
   ]);
-});
-
-test("migrates the same legacy snooze once and preserves its data if the write fails", async () => {
-  const store = new FaultingStore();
-  const saved = [{ taskId: "task", until, occurrence: due }];
-  const legacy = memory(saved);
-  store.blocked = true;
-  const desktop = await DesktopSnoozes.open(store, legacy);
-  expect(desktop.read()).toEqual(saved);
-  expect(legacy.getItem(legacyKey)).toBe(JSON.stringify(saved));
-  expect((await store.loadDevice()).meta).toEqual([]);
-
-  store.blocked = false;
-  await desktop.update((values) => values);
-  expect(legacy.getItem(legacyKey)).toBe("[]");
-  expect((await DesktopSnoozes.open(store, memory())).read()).toEqual(saved);
-  // Once a row exists, old browser data is not reimported, even after the last snooze is removed.
-  await desktop.update(() => []);
-  expect((await DesktopSnoozes.open(store, memory(saved))).read()).toEqual([]);
 });
 
 test("desktop snooze metadata stays local across sync and account removal", async () => {

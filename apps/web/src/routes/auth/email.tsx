@@ -21,7 +21,7 @@ export type LinkState =
   | { step: "failed"; message: string; separate?: boolean };
 
 /**
- * The page of the mailed sign-in link (`AUTH_EMAIL_LINK_URL`, `/auth/email#token=...`). Mail
+ * The page of the mailed sign-in link (`AUTH_EMAIL_LINK_URL`, `/auth/email?server=...#token=...`). Mail
  * scanners open links before people do, so it never signs in on load: it takes the token out of
  * the address bar and waits for "Continue signing in". The token goes only to the server this
  * browser asked for the mail.

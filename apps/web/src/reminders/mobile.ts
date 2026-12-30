@@ -56,8 +56,6 @@ export type Scheduled = {
   at: number;
   mode: Alarm["mode"];
   snoozed?: boolean;
-  legacySnooze?: boolean;
-  snoozeScopeKnown?: boolean;
   occurrence?: string;
 };
 
@@ -67,7 +65,6 @@ export type Queued = {
   action: Action;
   at: number;
   occurrence?: string;
-  deadline?: number;
 };
 
 /** An Android reminder’s current system access. */
@@ -150,9 +147,9 @@ export function toScheduledSnoozes(
   return snoozes.flatMap((snooze) => {
     const task = tasks.get(snooze?.taskId);
     if (!task || typeof snooze.until !== "string" || !matchesSnooze(snooze, task)) return [];
-    const legacySnooze = !Number.isFinite(snooze.deadline);
-    const at = legacySnooze ? wallClock(snooze.until).getTime() : Number(snooze.deadline);
-    if (!Number.isFinite(at) || at <= now || at > now + DAYS * 86_400_000) return [];
+    const at = snooze.deadline;
+    if (at === undefined || !Number.isSafeInteger(at) || at <= now || at > now + DAYS * 86_400_000)
+      return [];
     const alarm: Alarm = {
       taskId: task.id,
       at: snooze.until,
@@ -161,15 +158,7 @@ export function toScheduledSnoozes(
     };
     const retry = scheduled(alarm, task);
     if (snooze.occurrence) retry.occurrence = occurrence(snooze.occurrence);
-    return [
-      {
-        ...retry,
-        at,
-        snoozed: true,
-        legacySnooze,
-        ...(snooze.occurrence !== undefined && { snoozeScopeKnown: true }),
-      },
-    ];
+    return [{ ...retry, at, snoozed: true }];
   });
 }
 
@@ -245,7 +234,7 @@ export async function scheduleAndroidReminders(
 /** Queued actions the app understands, oldest first. */
 export function toQueued(items: unknown): Queued[] {
   if (!Array.isArray(items)) return [];
-  const actions = new Set<string>(["open", "complete", "snooze", "dismiss"]);
+  const actions = new Set<string>(["complete", "dismiss"]);
   return items.filter(
     (item): item is Queued =>
       typeof item?.taskId === "string" &&
@@ -373,7 +362,7 @@ export class MobileSchedule {
     this.stops.push(
       this.notifier.listen((taskId, action, occurrence) => {
         const at = Date.now();
-        this.enqueue(() => this.reminders.handle(taskId, action, at, true, occurrence))
+        this.enqueue(() => this.reminders.handle(taskId, action, at, true, occurrence ?? null))
           .then(() => this.soon())
           .catch((error: unknown) =>
             log("warn", "web.reminders.action.failed", { action, error: String(error) })
@@ -426,17 +415,12 @@ export class MobileSchedule {
     await this.drain();
   }
 
-  /** Completes or snoozes what was pressed on Android alarms, as of when it was pressed. */
+  /** Native code handles opening and snoozing before the web view receives the queue. */
   drain(): Promise<void> {
     return this.enqueue(async () => {
       try {
         const { actions } = await call<{ actions: unknown }>("pending");
         for (const item of toQueued(actions)) {
-          // Opening went to the task already (the alarm opened the app at it).
-          if (item.action === "open") continue;
-          // Native snoozes with a confirmed deadline are already durable. Only the
-          // old receipts without a deadline need the browser's fallback.
-          if (item.action === "snooze" && Number.isSafeInteger(item.deadline)) continue;
           try {
             await this.reminders.handle(item.taskId, item.action, item.at, true, item.occurrence);
           } catch (error) {

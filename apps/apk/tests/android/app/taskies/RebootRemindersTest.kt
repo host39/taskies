@@ -55,7 +55,7 @@ class RebootRemindersTest {
       }
     }
     val queue = JSONArray().put(JSONObject().put("taskId", SNOOZE)
-      .put("action", "snooze").put("at", deadline - Alarms.SNOOZE_MINUTES * 60_000L)).toString()
+      .put("action", "snooze").put("deadline", deadline).put("at", deadline - Alarms.SNOOZE_MINUTES * 60_000L)).toString()
     actions.writeText(queue)
     Alarms.update(app, listOf(
       Alarm(DUE_ID, DUE, "Reboot reminder", "Due", deadline, "once"),

@@ -19,11 +19,11 @@ Set `ASSISTANT_CONFIG_FILE` in the Taskies API server's environment to the path 
 | Kind | API | Default base URL |
 | --- | --- | --- |
 | `anthropic` | Anthropic Messages with streaming | `https://api.anthropic.com/v1` |
-| `openai` or `compatible` | OpenAI Chat Completions with streaming | `https://api.openai.com/v1` |
+| `compatible` | OpenAI Chat Completions with streaming | `https://api.openai.com/v1` |
 
 Choose a model that supports tools. Set `baseUrl` for a self-hosted or custom endpoint. Add `apiKey` for hosted providers that require it. Use HTTPS when sending an API key to a non-loopback endpoint. The base URL must be reachable from the API process and must work without redirects.
 
-Restart the API process after changing the file. Unset `ASSISTANT_CONFIG_FILE` and restart to turn it off. Existing conversation and action history stay on the user's device. Device-imported providers from earlier versions are no longer used.
+Restart the API process after changing the file. Unset `ASSISTANT_CONFIG_FILE` and restart to turn it off. Existing conversation and action history stay on the user's device.
 
 Each authenticated user on a configured server can use the provider. Provider requests are relayed by the Taskies API and the provider key stays on that server. The app offers the first signed-in Taskies account that advertises a provider. The first message and any change of provider require confirmation of the account and server before sending. Cancel to leave the message unsent.
 
