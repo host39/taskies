@@ -32,7 +32,11 @@ const implementations: [string, () => Promise<Store>][] = [
 ];
 
 type FakeChange = Record<string, { put?: unknown[]; delete?: string[] }>;
-type FakeWrite = { change: FakeChange; expectedTasks?: { put?: Task[]; delete?: string[] } };
+type FakeWrite = {
+  change: FakeChange;
+  expectedTasks?: { put?: Task[]; delete?: string[] };
+  blobBatch?: { id: string; attachments: string[] };
+};
 
 /** Checks every part before storing any, like the app's one SQLite transaction. */
 function fakeWrite(records: Map<string, Map<string, string>>, change: FakeChange): void {
@@ -59,6 +63,21 @@ function fakeWrite(records: Map<string, Map<string, string>>, change: FakeChange
 function fakeApp(): Invoke {
   const records = new Map<string, Map<string, string>>();
   const blobs = new Map<string, Uint8Array>();
+  const staging = new Map<string, Map<string, Uint8Array>>();
+  const stagedFiles = (
+    { attachments, id }: NonNullable<FakeWrite["blobBatch"]>,
+    change: FakeChange
+  ) =>
+    attachments.map((attachment) => {
+      const bytes = staging.get(id)?.get(attachment);
+      if (
+        !bytes ||
+        !change.attachments?.put?.some((row) => (row as { id: string }).id === attachment)
+      ) {
+        throw new Error("An attachment file was not ready to save.");
+      }
+      return [attachment, bytes] as const;
+    });
   const read = (kinds: readonly string[]) =>
     Object.fromEntries(
       kinds.map((kind) => [
@@ -71,7 +90,7 @@ function fakeApp(): Invoke {
   const commands: Record<string, (args: never, headers?: Record<string, string>) => unknown> = {
     store_load: () => read(KINDS),
     store_load_device: () => read(DEVICE_KINDS),
-    store_write: ({ change, expectedTasks }: FakeWrite) => {
+    store_write: ({ change, expectedTasks, blobBatch }: FakeWrite) => {
       const tasks = records.get("tasks");
       if (
         expectedTasks?.put?.some((task) => tasks?.get(task.id) !== JSON.stringify(task)) ||
@@ -79,7 +98,10 @@ function fakeApp(): Invoke {
       ) {
         throw new Error("A task changed before this edit could be saved.");
       }
+      const files = blobBatch ? stagedFiles(blobBatch, change) : [];
       fakeWrite(records, change);
+      for (const [id, bytes] of files) blobs.set(id, bytes);
+      if (blobBatch) staging.delete(blobBatch.id);
     },
     blob_get: ({ id }: { id: string }) => {
       const bytes = blobs.get(id);
@@ -91,10 +113,23 @@ function fakeApp(): Invoke {
       return answer.buffer;
     },
     blob_put: (bytes: Uint8Array, headers?: Record<string, string>) => {
-      blobs.set(headers?.["x-blob-id"] ?? "", new Uint8Array(bytes));
+      const id = headers?.["x-blob-id"] ?? "";
+      const batch = headers?.["x-blob-batch"];
+      const checksum = headers?.["x-blob-checksum"];
+      if (batch) {
+        const files = staging.get(batch) ?? new Map<string, Uint8Array>();
+        files.set(id, new Uint8Array(bytes));
+        staging.set(batch, files);
+        return true;
+      }
+      const row = records.get("attachments")?.get(id);
+      if (checksum !== undefined && (!row || JSON.parse(row).sha256 !== checksum)) return false;
+      blobs.set(id, new Uint8Array(bytes));
+      return true;
     },
-    blob_delete: ({ ids }: { ids: string[] }) => {
-      for (const id of ids) blobs.delete(id);
+    blob_delete: ({ ids, batch }: { ids: string[]; batch?: string }) => {
+      if (batch) staging.delete(batch);
+      else for (const id of ids) blobs.delete(id);
     },
     blob_ids: () => [...blobs.keys()].sort(),
   };

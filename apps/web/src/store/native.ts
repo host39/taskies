@@ -3,6 +3,8 @@
 // task rules stay in the domain this app runs as WebAssembly.
 
 import type { Task } from "@taskies/wasm";
+import { newId } from "@web/ids";
+import { log } from "@web/logging";
 import {
   type BlobRow,
   type Change,
@@ -56,11 +58,36 @@ export class NativeStore implements Store {
   async write(
     change: Change,
     device: DeviceChange = {},
-    expectedTasks?: Rows<Task>
+    expectedTasks?: Rows<Task>,
+    blobs: BlobRow[] = []
   ): Promise<void> {
     const parts = { ...change, ...device };
     if (!Object.keys(parts).length) return;
-    await this.invoke("store_write", { change: parts, expectedTasks });
+    if (!blobs.length) {
+      await this.invoke("store_write", { change: parts, expectedTasks });
+      return;
+    }
+    const batch = newId();
+    try {
+      for (const blob of blobs) {
+        const bytes = new Uint8Array(await blob.bytes.arrayBuffer());
+        await this.invoke("blob_put", bytes, {
+          headers: { "x-blob-id": blob.id, "x-blob-batch": batch },
+        });
+      }
+      await this.invoke("store_write", {
+        change: parts,
+        expectedTasks,
+        blobBatch: { id: batch, attachments: blobs.map(({ id }) => id) },
+      });
+    } catch (error) {
+      try {
+        await this.invoke("blob_delete", { ids: [], batch });
+      } catch (cleanupError) {
+        log("warn", "web.store.blobs.clean-failed", { error: String(cleanupError) });
+      }
+      throw error;
+    }
   }
 
   async getBlob(id: string): Promise<Blob | undefined> {
@@ -71,9 +98,14 @@ export class NativeStore implements Store {
     return new Blob([bytes.subarray(1)]);
   }
 
-  async putBlob(row: BlobRow): Promise<void> {
+  async putBlob(row: BlobRow, expectedChecksum?: string): Promise<boolean> {
     const bytes = new Uint8Array(await row.bytes.arrayBuffer());
-    await this.invoke("blob_put", bytes, { headers: { "x-blob-id": row.id } });
+    return this.invoke("blob_put", bytes, {
+      headers: {
+        "x-blob-id": row.id,
+        ...(expectedChecksum === undefined ? {} : { "x-blob-checksum": expectedChecksum }),
+      },
+    });
   }
 
   async deleteBlobs(ids: string[]): Promise<void> {

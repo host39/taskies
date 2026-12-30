@@ -202,11 +202,7 @@ export function emptyDevice(): Device {
   return { accounts: [], secrets: [], outbox: [], meta: [] };
 }
 
-/**
- * The bytes of an attachment, keyed by the attachment's id. Not a record kind: blobs are not in
- * snapshots, the outbox or undo. A blob outlives its record until `Workspace.open` drops blobs
- * without one, so undoing a delete brings the file back.
- */
+/** Attachment bytes stay on the device while an open workspace may undo a deletion. */
 export type BlobRow = { id: string; bytes: Blob };
 
 /** The sync meta key that says an account's server has an attachment's file. */
@@ -220,15 +216,20 @@ export interface Store {
   /** Reads the device-only data (accounts, secrets, outbox, sync meta). */
   loadDevice(): Promise<Device>;
   /**
-   * Applies a change, and device data written with it (outbox entries), in one transaction.
+   * Applies records, their device data (including the outbox), and new files in one transaction.
    * Rejects, changing nothing, if any part fails.
    * When supported, expectedTasks contains the old rows (put) and previously absent IDs (delete).
    * The same transaction rejects a task write whose saved rows no longer match those expectations.
    */
-  write(change: Change, device?: DeviceChange, expectedTasks?: Rows<Task>): Promise<void>;
+  write(
+    change: Change,
+    device?: DeviceChange,
+    expectedTasks?: Rows<Task>,
+    blobs?: BlobRow[]
+  ): Promise<void>;
   /** An attachment's bytes, or `undefined` when they are not on this device. */
   getBlob(id: string): Promise<Blob | undefined>;
-  putBlob(row: BlobRow): Promise<void>;
+  putBlob(row: BlobRow, expectedChecksum?: string): Promise<boolean>;
   deleteBlobs(ids: string[]): Promise<void>;
   /** The ids of every stored blob, without reading the bytes. */
   blobIds(): Promise<string[]>;

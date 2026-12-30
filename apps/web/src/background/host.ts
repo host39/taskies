@@ -66,7 +66,12 @@ export function hostInvoke(port: Port): Invoke {
   ) => {
     if (command === "blob_put") {
       const bytes = toBase64(args as Uint8Array);
-      return send(command, { id: options?.headers["x-blob-id"], bytes });
+      return send(command, {
+        id: options?.headers["x-blob-id"],
+        batch: options?.headers["x-blob-batch"],
+        expectedChecksum: options?.headers["x-blob-checksum"],
+        bytes,
+      });
     }
     if (command === "blob_get") {
       // As in the app: a flag byte, then the bytes.

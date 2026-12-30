@@ -12,6 +12,7 @@ import type {
   Task,
   TimeEntry,
 } from "@taskies/wasm";
+import { log } from "@web/logging";
 import {
   type BlobRow,
   type Change,
@@ -110,7 +111,10 @@ function createSchema(database: IDBPDatabase<Schema>): void {
 }
 
 export class IndexedDbStore implements Store {
-  private constructor(private readonly database: IDBPDatabase<Schema>) {}
+  private constructor(
+    private readonly database: IDBPDatabase<Schema>,
+    private readonly releaseAttachments?: () => void
+  ) {}
 
   static async open(name = DATABASE): Promise<IndexedDbStore> {
     let incompatible = false;
@@ -125,7 +129,12 @@ export class IndexedDbStore implements Store {
           }
         },
       });
-      return new IndexedDbStore(database);
+      try {
+        return new IndexedDbStore(database, await protectAttachments(database));
+      } catch (error) {
+        database.close();
+        throw error;
+      }
     } catch (error) {
       if (incompatible || (error instanceof DOMException && error.name === "VersionError")) {
         throw new UnsupportedStoreVersion();
@@ -161,12 +170,14 @@ export class IndexedDbStore implements Store {
   async write(
     change: Change,
     device: DeviceChange = {},
-    expectedTasks?: Rows<Task>
+    expectedTasks?: Rows<Task>,
+    blobs: BlobRow[] = []
   ): Promise<void> {
     const parts = { ...change, ...device } as Partial<Record<Name, Rows<{ id: string }>>>;
     const names = NAMES.filter((name) => parts[name]);
-    if (!names.length) return;
-    const transaction = this.database.transaction(names, "readwrite");
+    if (!names.length && !blobs.length) return;
+    const stores = blobs.length ? [...names, "blobs" as const] : names;
+    const transaction = this.database.transaction(stores, "readwrite");
     // Every request and `done` reject when the transaction aborts; keep handlers on all of
     // them so an abort never surfaces as an unhandled rejection.
     const pending: Promise<unknown>[] = [];
@@ -181,6 +192,9 @@ export class IndexedDbStore implements Store {
         // Read and compare inside the same read/write transaction as the put and outbox changes.
         await verifyTaskRows(expectedTasks, (id) => tasks.get(id));
       }
+      blobs.forEach((blob) => {
+        track(transaction.objectStore("blobs").put(blob));
+      });
       // Requests are created inside the try: a bad key throws synchronously, and the
       // transaction must still be aborted so earlier puts in it are not committed.
       for (const name of names) {
@@ -204,8 +218,17 @@ export class IndexedDbStore implements Store {
     return (await this.database.get("blobs", id))?.bytes;
   }
 
-  async putBlob(row: BlobRow): Promise<void> {
-    await this.database.put("blobs", row);
+  async putBlob(row: BlobRow, expectedChecksum?: string): Promise<boolean> {
+    if (expectedChecksum === undefined) {
+      await this.database.put("blobs", row);
+      return true;
+    }
+    const transaction = this.database.transaction(["attachments", "blobs"], "readwrite");
+    const attachment = await transaction.objectStore("attachments").get(row.id);
+    const current = attachment?.sha256 === expectedChecksum;
+    if (current) await transaction.objectStore("blobs").put(row);
+    await transaction.done;
+    return current;
   }
 
   async deleteBlobs(ids: string[]): Promise<void> {
@@ -220,5 +243,39 @@ export class IndexedDbStore implements Store {
 
   close(): void {
     this.database.close();
+    this.releaseAttachments?.();
   }
+}
+
+async function protectAttachments(
+  database: IDBPDatabase<Schema>
+): Promise<(() => void) | undefined> {
+  const locks = globalThis.navigator?.locks;
+  if (!locks) return;
+  const name = `taskies:attachments:${database.name}`;
+  // Undo lives in each open workspace. Only a workspace opening alone may collect its predecessors' files.
+  await locks.request(name, { ifAvailable: true }, async (lock) => {
+    if (!lock) return;
+    const transaction = database.transaction(["attachments", "blobs"], "readwrite");
+    transaction.done.catch(() => undefined);
+    const blobs = transaction.objectStore("blobs");
+    try {
+      const [attached, stored] = await Promise.all([
+        transaction.objectStore("attachments").getAllKeys(),
+        blobs.getAllKeys(),
+      ]);
+      const live = new Set(attached);
+      await Promise.all([
+        ...stored.filter((id) => !live.has(id)).map((id) => blobs.delete(id)),
+        transaction.done,
+      ]);
+    } catch (error) {
+      log("warn", "web.store.blobs.clean-failed", { error: String(error) });
+    }
+  });
+  return new Promise((entered, reject) => {
+    locks
+      .request(name, { mode: "shared" }, () => new Promise<void>((release) => entered(release)))
+      .catch(reject);
+  });
 }

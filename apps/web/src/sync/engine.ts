@@ -1045,13 +1045,16 @@ export class Sync {
       if (account.kind === "webdav" && (await digest(file)) !== attachment.sha256.toLowerCase()) {
         throw new SyncError("The file does not match its attachment: it was changed.", "error");
       }
-      if (cache) {
-        await this.workspace.saveBlob(id, file);
-        await this.markUploaded([{ id: blobKey(account.id, id), seq: 1 }]);
-      }
+      if (cache) await this.cacheFile(account.id, attachment, file);
       return file;
     }
     return undefined;
+  }
+
+  private async cacheFile(account: string, attachment: Attachment, file: Blob): Promise<void> {
+    if (await this.workspace.cacheAttachment(attachment, file)) {
+      await this.markUploaded([{ id: blobKey(account, attachment.id), seq: 1 }]);
+    }
   }
 
   private fail(id: string, error: unknown): void {
