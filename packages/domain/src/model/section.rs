@@ -16,4 +16,7 @@ pub struct Section {
     pub created_at: Timestamp,
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub updated_at: Timestamp,
+    #[cfg_attr(feature = "ts", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_id: Option<String>,
 }

@@ -12,6 +12,7 @@ fn list(id: &str, name: &str) -> Project {
 
 fn section(id: &str, project: &str, name: &str) -> Section {
     Section {
+        source_id: None,
         id: id.to_owned(),
         project_id: project.to_owned(),
         name: name.to_owned(),

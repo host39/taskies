@@ -91,6 +91,7 @@ impl NewSection {
             return Err(DomainError::invalid("projectId", "must not be empty"));
         }
         Ok(Section {
+            source_id: None,
             id,
             project_id: self.project_id,
             name: clean_title("name", &self.name)?,
@@ -104,6 +105,9 @@ impl NewSection {
 impl Section {
     /// Checks a whole section, as it arrives in a sync push: a project and a name.
     pub fn check(&self) -> Result<(), DomainError> {
+        if let Some(id) = &self.source_id {
+            crate::commands::check_source_id(id)?;
+        }
         if self.project_id.trim().is_empty() {
             return Err(DomainError::invalid("projectId", "must not be empty"));
         }
