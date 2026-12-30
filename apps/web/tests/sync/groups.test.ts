@@ -31,7 +31,7 @@ async function createGroup(groups: Groups, list = crypto.randomUUID()): Promise<
   return group;
 }
 
-async function account(user?: string) {
+async function account(user?: string, beforeChanges?: () => Promise<void>) {
   const server = new FakeSharing(user);
   const { vault, keys } = createVault(server.user, serverPublicKey(), 1);
   const { sharing, serverKey: _, ...initial } = vault;
@@ -60,6 +60,7 @@ async function account(user?: string) {
       return Response.json({ error: "Conflict", code: "SHARING_CONFLICT" }, { status: 409 });
     }
     const body: unknown = init?.body ? JSON.parse(String(init.body)) : undefined;
+    if (method === "POST" && target.pathname === CHANGES) await beforeChanges?.();
     const response = server.answer(target, method, body, header);
     if (method === "GET" && target.pathname === PAGE && response.ok) {
       const { data } = await response.clone().json();
@@ -119,13 +120,21 @@ function listRequests(requests: string[]): string[] {
 }
 
 describe("the shared-list ring", () => {
-  test("two devices make one private key group per list", async () => {
-    const { groups, load, requests } = await account();
+  test("two devices racing to save a list use the same private key", async () => {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    let writing = 0;
+    const { groups, load, requests } = await account(undefined, () => {
+      if (++writing === 2) resolve();
+      return promise;
+    });
     const peer = await load();
-    const first = await createGroup(groups, "home");
-    expect(await createGroup(peer, "home")).toBe(first);
+    const [first, second] = await Promise.all([
+      createGroup(groups, "home"),
+      createGroup(peer, "home"),
+    ]);
+    expect(second).toBe(first);
     expect(groups.writing(first).kid).toBe(peer.writing(first).kid);
-    expect(requests.filter((request) => request === `POST ${CHANGES}`)).toHaveLength(1);
+    expect(requests.filter((request) => request === `POST ${CHANGES}`)).toHaveLength(2);
   });
 
   test("accepting the owner immediately opens only their invitation", async () => {
