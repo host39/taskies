@@ -17,7 +17,6 @@ mod tests;
 
 #[cfg(feature = "server")]
 pub use rsauth::vault::OsRandom;
-pub use rsauth::vault::to_keys as job_keys;
 pub use rsauth::vault::{HeldGroup, KeyRing, Keys, RetiredKey, Trust, sealed_size};
 pub use rsauth::{JobVault, Refusal, VaultStatus, admit};
 

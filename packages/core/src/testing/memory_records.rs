@@ -204,8 +204,7 @@ impl RecordRepository for MemoryRecords {
         } else {
             self.begin_job(user, groups).await?
         };
-        let keys = taskies_crypto::job_keys(job).expect("job test keys");
-        let status = taskies_crypto::testing::status(&keys.kid().to_string());
+        let status = taskies_crypto::testing::status(job.key().kid().as_str());
         Ok(Some((
             transaction,
             CheckedVault {
