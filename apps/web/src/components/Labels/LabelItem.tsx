@@ -114,7 +114,7 @@ export function LabelItem({ label, count }: LabelItemProps) {
       />
       <ConfirmDialog
         open={dialog === "delete"}
-        title="Delete label?"
+        title="Delete Label?"
         confirm="Delete"
         onConfirm={remove}
         onCancel={() => setDialog(null)}

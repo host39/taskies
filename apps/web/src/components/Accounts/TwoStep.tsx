@@ -307,7 +307,7 @@ export function TwoStep({
       />
       <ConfirmDialog
         open={mode?.kind === "off"}
-        title="Turn off two-step sign-in?"
+        title="Turn Off Two-Step Sign-In?"
         confirm="Turn off"
         confirmDisabled={needsTokens}
         onCancel={close}
@@ -321,7 +321,7 @@ export function TwoStep({
       </ConfirmDialog>
       <ConfirmDialog
         open={mode?.kind === "removeApp"}
-        title="Remove the authenticator app?"
+        title="Remove the Authenticator App?"
         confirm="Remove"
         confirmDisabled={needsTokens}
         onCancel={close}
@@ -344,7 +344,7 @@ export function TwoStep({
       </ConfirmDialog>
       <ConfirmDialog
         open={removing !== undefined}
-        title={`Remove ${removing?.label ?? "key"}?`}
+        title={`Remove ${removing?.label ?? "Key"}?`}
         confirm="Remove"
         confirmDisabled={needsTokens}
         onCancel={close}

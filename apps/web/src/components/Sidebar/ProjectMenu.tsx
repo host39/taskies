@@ -123,7 +123,7 @@ export function ProjectMenu({ project, className, onRename, onAddSubproject }: P
       <ProjectDefaultsDialog open={dialog === "defaults"} project={project} onClose={close} />
       <ConfirmDialog
         open={dialog === "delete"}
-        title="Delete project?"
+        title="Delete Project?"
         confirm="Delete"
         onConfirm={remove}
         onCancel={close}
