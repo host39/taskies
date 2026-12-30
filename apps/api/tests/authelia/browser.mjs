@@ -7,6 +7,8 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { connect as connectMcp } from "../support/mcp-client.mjs";
 
+import { login } from "./portal.mjs";
+
 const forward = process.env.AUTHELIA_TEST_MODE === "forward";
 const multi = process.env.AUTHELIA_TEST_MODE === "multi";
 const web = forward ? "https://127.0.0.1:5488" : "http://127.0.0.1:5487";
@@ -180,30 +182,10 @@ async function verify() {
   const portalLogin = (account, finished = () => false) =>
     check(`Authelia sign-in for ${account.workspace}`, async () => {
       if (finished()) return true;
-      const expression = inPage(
-        account.provider,
-        (credentials) => {
-          const username = document.querySelector("#username-textfield");
-          const password = document.querySelector("#password-textfield");
-          const button = document.querySelector("#sign-in-button");
-          if (!username || !password || !button || button.disabled) return false;
-          const set = (field, value) => {
-            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(
-              field,
-              value
-            );
-            field.dispatchEvent(new Event("input", { bubbles: true }));
-          };
-          if (username.value !== credentials.username || password.value !== credentials.password) {
-            set(username, credentials.username);
-            set(password, credentials.password);
-            return false;
-          }
-          button.click();
-          return true;
-        },
-        { username: account.username, password: account.password }
-      );
+      const expression = inPage(account.provider, login, {
+        username: account.username,
+        password: account.password,
+      });
       const { result } = await send("Runtime.evaluate", { expression });
       return result.value === true;
     });

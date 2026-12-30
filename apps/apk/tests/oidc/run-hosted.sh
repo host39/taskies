@@ -29,13 +29,37 @@ emulator -avd taskies-oidc -port 5554 -no-window -no-audio -no-snapshot -no-boot
 emulator_pid=$!
 trap 'kill "$emulator_pid" 2>/dev/null || true; wait "$emulator_pid" 2>/dev/null || true; cleanup' EXIT
 
-timeout 180 bash -c '
-  adb wait-for-device
-  until [[ $(adb shell getprop sys.boot_completed | tr -d "\r") == 1 ]]; do sleep 2; done
-'
+wait_for_boot() {
+  timeout 180 bash -c '
+    adb wait-for-device
+    until [[ $(adb shell getprop sys.boot_completed | tr -d "\r") == 1 ]]; do sleep 2; done
+  '
+}
+wait_for_boot
 kill -0 "$emulator_pid"
 test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1
 test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = 35
+authelia=false
+if [[ -n ${AUTHELIA_TEST_DIR:-} ]]; then
+  # Only the fresh Google APIs AVD created above. Add a user CA without changing the
+  # system partition or Chrome flags. Reboot to load the user store, then run unprivileged.
+  test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+  test "$(adb emu avd name | tr -d '\r' | sed -n '1p')" = taskies-oidc
+  authelia=true
+  hash=$(openssl x509 -in "$work/ca.pem" -subject_hash_old -noout)
+  [[ "$hash" =~ ^[0-9a-f]{8}$ ]]
+  store=/data/misc/user/0/cacerts-added
+  adb root
+  adb wait-for-device
+  adb shell "mkdir -p $store && test ! -e $store/$hash.0"
+  adb push "$work/ca.pem" "$store/$hash.0"
+  adb shell "chown system:system $store $store/$hash.0 && chmod 755 $store && chmod 644 $store/$hash.0 && restorecon -R $store"
+  adb unroot
+  adb wait-for-device
+  adb reboot
+  wait_for_boot
+  test "$(adb shell id -u | tr -d '\r')" = 2000
+fi
 adb shell wm dismiss-keyguard
 # Exercise the supported phone navigation in the installed app.
 adb shell wm density 320
@@ -59,20 +83,30 @@ if [[ "$callback_handlers" != app.taskies/.MainActivity &&
   printf '%s\n' "$callback_handlers" >&2
   exit 1
 fi
-handler=$(resolve http://127.0.0.1:16581/)
+if [[ "$authelia" == true ]]; then
+  handler=$(resolve https://127.0.0.1:16581/)
+else
+  handler=$(resolve http://127.0.0.1:16581/)
+fi
 browser=${handler%%/*}
 if [[ "$handler" != */* || ! "$browser" =~ ^[a-zA-Z0-9_.]+$ || "$browser" == android ]]; then
   echo "The emulator needs a default browser that can open app links." >&2
   exit 1
 fi
 echo "Android browser: $browser"
+if [[ "$authelia" == true ]]; then
+  test "$browser" = com.android.chrome
+  adb forward tcp:0 localabstract:chrome_devtools_remote >"$work/chrome-port"
+  node apps/api/tests/authelia/installed.mjs "$work" "$work/chrome-port" &
+  pids+=("$!")
+fi
 for name in one two; do
   timeout 10 adb shell -T "run-as app.taskies sh -c 'head -c 48 >oidc-$name'" <"$work/$name/setup"
 done
 
 result="$work/instrumentation.log"
 if ! timeout 360 adb shell am instrument -w -r -e waitForActivitiesToComplete false \
-  -e class app.taskies.OidcTest -e taskiesOidcBrowser "$browser" \
+  -e taskiesOidcAuthelia "$authelia" -e class app.taskies.OidcTest -e taskiesOidcBrowser "$browser" \
   app.taskies.test/androidx.test.runner.AndroidJUnitRunner | tr -d '\r' >"$result"; then
   echo "Android instrumentation failed or timed out." >&2
   exit 1

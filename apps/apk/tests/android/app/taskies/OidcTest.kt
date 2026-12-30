@@ -16,6 +16,7 @@ class OidcTest {
   private val instrumentation = InstrumentationRegistry.getInstrumentation()
   private val context = instrumentation.targetContext
   private val browser = InstrumentationRegistry.getArguments().getString("taskiesOidcBrowser").orEmpty()
+  private val authelia = InstrumentationRegistry.getArguments().getString("taskiesOidcAuthelia") == "true"
   // Use only the WebView touch and wait helpers. Launch through the app's normal launcher.
   private val app = ForegroundTask("oidc")
   private val accounts = """document.querySelector('nav[aria-label="Settings"] a[href="/settings/accounts"]')"""
@@ -138,7 +139,8 @@ class OidcTest {
   }
 
   private fun signIn(account: Account) {
-    val provider = named("main button", "Sign in with Dex ${account.name}")
+    val label = if (authelia) "Authelia" else "Dex"
+    val provider = named("main button", "Sign in with $label ${account.name}")
     app.until("provider address for ${account.name}",
       "($provider)?.nextElementSibling?.innerText.trim() === '${account.provider}'")
     app.tap(provider, "open ${account.name} in the browser")
@@ -180,8 +182,9 @@ class OidcTest {
 
   private fun details(account: Account) {
     app.tap(row(account.name), "select ${account.name}")
+    val identity = if (authelia) "Fixture ${account.name}" else "Kilgore Trout"
     app.until("selected server, verified identity and administrator settings", """
-      ['${account.server}', 'Kilgore Trout', 'Manage Server Accounts']
+      ['${account.server}', '$identity', 'Manage Server Accounts']
         .every(value => document.querySelector('main')?.innerText.includes(value))
     """)
   }
