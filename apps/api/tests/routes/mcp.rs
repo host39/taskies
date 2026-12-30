@@ -524,9 +524,12 @@ async fn quick_add_uses_own_list_names_and_requires_a_choice_on_ties() {
     )
     .await;
     assert!(!theirs.body.to_string().contains("Update"));
+    let mut shared_cache = Cache::sealed(keys, vec![], Access::Server);
     shared_cache
-        .pull(&json!({"pull":theirs.body["pull"]}))
-        .expect("pull shared writes");
+        .read_keys(&server, &owner)
+        .await
+        .expect("read the owner's list key");
+    shared_cache.pull(&theirs.body).expect("pull shared writes");
     let tasks: Vec<_> = shared_cache
         .records()
         .into_iter()
