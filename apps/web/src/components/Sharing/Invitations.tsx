@@ -1,12 +1,13 @@
 import type { Account } from "@taskies/wasm";
 import { isShared } from "@taskies/wasm/crypto";
 import { KeyCheck } from "@web/components/Sharing/KeyCheck";
+import { KeyNotices } from "@web/components/Sharing/KeyNotices";
 import { useSharing } from "@web/components/Sharing/useSharing";
 import { message, useUi } from "@web/components/Shell/ui";
-import { GroupError, type PersonKey } from "@web/sync/groups";
+import { GroupError, type Groups, type PersonKey } from "@web/sync/groups";
 import { useSync, useSyncState } from "@web/sync/hooks";
 import type { ListInvitation } from "@web/sync/shares";
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 
 /** The lists others invite this device's Taskies accounts to, each to join or decline. */
 export function Invitations() {
@@ -47,41 +48,51 @@ function AccountInvitations({ account }: { account: Account }) {
       if (join) await sync?.runAccount(account.id);
     });
 
-  if (!open.length) return null;
+  const notices = status[account.id]?.sharing?.notices;
   return (
-    <ul aria-label={`Invitations for ${account.name}`} className="space-y-2 py-1">
-      {open.map((invitation) => {
-        const actions = (
-          <div className="flex gap-2">
-            <button
-              type="button"
-              className="solid-button h-8 px-3 pointer-coarse:h-11"
-              onClick={() => answer(invitation, true)}
-            >
-              Join
-            </button>
-            <Decline onClick={() => answer(invitation, false)} />
-          </div>
-        );
-        return (
-          <li key={invitation.id} className="space-y-2 rounded-lg border border-line p-2.5 text-sm">
-            {invitation.project === undefined ? (
-              <Offer invitation={invitation} name={invitation.name ?? ""}>
-                {actions}
-              </Offer>
-            ) : (
-              <Sealed
-                account={account}
-                invitation={invitation}
-                onDecline={() => answer(invitation, false)}
+    <>
+      {client && notices?.length && sync?.encryption(account.id).unlocked ? (
+        <KeyNotices account={account} notices={notices} invitations={open} client={client} />
+      ) : null}
+      {open.length > 0 && (
+        <ul aria-label={`Invitations for ${account.name}`} className="space-y-2 py-1">
+          {open.map((invitation) => {
+            const actions = (
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  className="solid-button h-8 px-3 pointer-coarse:h-11"
+                  onClick={() => answer(invitation, true)}
+                >
+                  Join
+                </button>
+                <Decline onClick={() => answer(invitation, false)} />
+              </div>
+            );
+            return (
+              <li
+                key={invitation.id}
+                className="space-y-2 rounded-lg border border-line p-2.5 text-sm"
               >
-                {actions}
-              </Sealed>
-            )}
-          </li>
-        );
-      })}
-    </ul>
+                {invitation.project === undefined ? (
+                  <Offer invitation={invitation} name={invitation.name ?? ""}>
+                    {actions}
+                  </Offer>
+                ) : (
+                  <Sealed
+                    account={account}
+                    invitation={invitation}
+                    onDecline={() => answer(invitation, false)}
+                  >
+                    {actions}
+                  </Sealed>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </>
   );
 }
 
@@ -135,40 +146,39 @@ function Sealed({
   const [missing, setMissing] = useState<{ group: string; allowed: boolean }>();
   const [busy, setBusy] = useState(false);
 
-  const read = useCallback(
-    async (accepted?: { person: PersonKey; verified: boolean }) => {
-      if (!sync) return;
-      setBusy(true);
-      setProblem(undefined);
-      try {
-        const groups = await sync.groups(account.id, !accepted);
-        if (accepted) await groups.accept(accepted.person, accepted.verified);
-        const { project } = invitation;
-        if (isShared(project) && !(await groups.has(project.group))) {
-          const { group } = project;
-          setMissing((last) => last ?? { group, allowed: false });
-          return;
-        }
-        setMissing(undefined);
-        try {
-          setName(await groups.invited(invitation));
-          setPerson(undefined);
-        } catch (error) {
-          if (!(error instanceof GroupError) || error.person !== invitation.owner) throw error;
-          setPerson(await groups.person(invitation.owner));
-        }
-      } catch (error) {
-        setProblem(message(error));
-      } finally {
-        setBusy(false);
-      }
-    },
-    [sync, account.id, invitation]
-  );
+  const open = async (groups: Groups) => {
+    try {
+      setName(await groups.openInvitation(invitation));
+      setPerson(undefined);
+      void sync?.runAccount(account.id);
+    } catch (error) {
+      if (!(error instanceof GroupError) || error.person !== invitation.owner) throw error;
+      const owner = await groups.person(invitation.owner);
+      if (owner?.familiarity !== "changed") throw error;
+      setPerson(owner);
+    }
+  };
 
-  useEffect(() => {
-    if (unlocked) void read();
-  }, [unlocked, read]);
+  const read = async () => {
+    if (!sync) return;
+    setBusy(true);
+    setProblem(undefined);
+    try {
+      const groups = await sync.groups(account.id, !person);
+      if (person) await groups.accept(person, true);
+      const { project } = invitation;
+      if (isShared(project) && !(await groups.has(project.group))) {
+        setMissing((last) => last ?? { group: project.group, allowed: false });
+        return;
+      }
+      setMissing(undefined);
+      await open(groups);
+    } catch (error) {
+      setProblem(message(error));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const allow = async (group: string) => {
     setBusy(true);
@@ -183,7 +193,7 @@ function Sealed({
     }
   };
 
-  if (name !== undefined) {
+  if (unlocked && name !== undefined) {
     return (
       <Offer invitation={invitation} name={name}>
         {children}
@@ -198,14 +208,14 @@ function Sealed({
   );
   return (
     <>
-      {person ? (
+      {unlocked && person ? (
         <KeyCheck
           key={person.code}
           name={invitation.ownerName}
           person={person}
           confirm="Open Invitation"
           busy={busy}
-          onAccept={(verified) => read({ person, verified })}
+          onAccept={read}
         >
           {intro}
         </KeyCheck>
@@ -225,8 +235,18 @@ function Sealed({
           {problem}
         </p>
       )}
-      <div className="flex gap-2">
-        {missing && !missing.allowed && (
+      <div className="flex flex-wrap gap-2">
+        {unlocked && !person && (!missing || missing.allowed) && (
+          <button
+            type="button"
+            className="solid-button h-8 px-3 pointer-coarse:h-11"
+            disabled={busy}
+            onClick={read}
+          >
+            {busy ? "Opening…" : "Open Invitation"}
+          </button>
+        )}
+        {unlocked && missing && !missing.allowed && (
           <button
             type="button"
             className="solid-button h-8 px-3 pointer-coarse:h-11"

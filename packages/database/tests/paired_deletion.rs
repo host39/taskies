@@ -1,3 +1,5 @@
+#[path = "support/registered.rs"]
+mod registered;
 mod support;
 
 use std::sync::Arc;
@@ -5,16 +7,25 @@ use std::sync::Arc;
 use rsauth::vault::{
     Current, Identity, KeyRing, Keys, OsRandom, RecoveryKey, State, Trust, new_id,
 };
+use rsauth::{AuthError, JobVault, NewVault, PublicKeyInput, RsAuth, SharingInput, SlotInput};
 use serde_json::{Value, json};
-use sqlx::PgPool;
-use taskies_core::domains::sync::repositories::{VaultJob, Vaults};
+use sqlx::postgres::PgPoolOptions;
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
+use std::collections::HashMap;
+use taskies_core::domains::sync::repositories::{
+    CheckedVault, JobRecords, OpenAccount, RetiredKey, VaultJob, Vaults,
+};
 use taskies_core::domains::sync::services::{
     OccurrenceAction, OccurrenceEdit, PairedDeletionTarget, PairedTimeTarget,
 };
 use taskies_core::testing::e2ee::{FixedVault, envelope, kid, status};
-use taskies_core::{Change, DomainError, DomainResult, RecordRepository, SyncService, Synced};
+use taskies_core::testing::sharing::GroupLookup;
+use taskies_core::{
+    Change, DomainError, DomainResult, Kind, RecordRepository, SyncService, Synced,
+};
 use taskies_crypto::{VaultStatus, open, parse, seal, testing::keys};
 use taskies_database::SqlxRecordRepository;
+use taskies_database::repositories::groups::GroupKeys;
 use uuid::Uuid;
 
 const SERVER: &str = "https://plan.example.org";
@@ -38,7 +49,11 @@ async fn managed(
         .execute(pool)
         .await?;
     let records = Arc::new(SqlxRecordRepository::new(pool.clone()));
-    let service = SyncService::new(records.clone()).vaults(Arc::new(FixedVault::managed()));
+    let service = SyncService::new(records.clone()).vaults(Arc::new(ManagedKey {
+        keys: keys(),
+        pool: pool.clone(),
+        history: false,
+    }));
     Ok((owner, records, service))
 }
 
@@ -94,6 +109,106 @@ fn target(id: &str) -> PairedDeletionTarget {
         server: SERVER.into(),
         remote_id: REMOTE.into(),
     }
+}
+
+struct ListKey(Arc<FixedVault>);
+
+#[async_trait::async_trait]
+impl GroupKeys for ListKey {
+    async fn hold(
+        &self,
+        _connection: &mut PgConnection,
+        owner: Uuid,
+        groups: &[String],
+    ) -> DomainResult<HashMap<String, VaultStatus>> {
+        let mut keys = HashMap::new();
+        for group in groups {
+            if let Some(state) = self.0.group(owner, group).await? {
+                keys.insert(group.clone(), state);
+            }
+        }
+        Ok(keys)
+    }
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires a disposable PostgreSQL service with database creation privileges"]
+async fn private_list_deletion_proves_only_the_task_without_children(
+    pool: PgPool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (owner, _, _) = managed(&pool).await?;
+    let single = PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with((*pool.connect_options()).clone())
+        .await?;
+    let group = Uuid::new_v4().to_string();
+    let vault = Arc::new(FixedVault::managed_list(owner, &group, false));
+    let records =
+        SqlxRecordRepository::new(single).with_group_keys(Arc::new(ListKey(vault.clone())));
+    let service = SyncService::new(Arc::new(records)).vaults(vault.clone());
+    let change = |kind: Kind, id: &str, data: Value| Change {
+        kind: kind.as_str().into(),
+        id: id.into(),
+        updated_at: 20,
+        base: None,
+        source_list: None,
+        data: Some(vault.list_record(&group, kind, id, &data)),
+    };
+    let create = |id: &str, parent: Option<&str>| {
+        change(
+            Kind::Tasks,
+            id,
+            json!({
+                "id": id, "projectId": "work", "title": id, "parentId": parent,
+                "createdAt": 20, "updatedAt": 20,
+                "links": [{"app": "milestones", "server": SERVER, "id": REMOTE}]
+            }),
+        )
+    };
+    let saved = service
+        .sync(
+            owner,
+            0,
+            vec![
+                change(
+                    Kind::Projects,
+                    "work",
+                    json!({"id": "work", "name": "Work", "createdAt": 20, "updatedAt": 20}),
+                ),
+                create("root", None),
+                create("leaf", Some("root")),
+                create("parent", None),
+                create("mixed", None),
+                task("unconverted", Some("mixed")),
+            ],
+        )
+        .await?;
+    assert_eq!(saved.accepted.len(), 6);
+    let deleted = service
+        .sync(
+            owner,
+            0,
+            vec![
+                delete(&saved, "leaf"),
+                delete(&saved, "parent"),
+                delete(&saved, "mixed"),
+                task("child", Some("parent")),
+            ],
+        )
+        .await?;
+    assert_eq!(deleted.accepted.len(), 4);
+    let leaf = service.paired_deletion_state(owner, target("leaf")).await?;
+    assert_eq!(leaf.pull[0].seq, seq(&deleted, "leaf"));
+    assert!(leaf.pull[0].data.is_none());
+    let parent = service
+        .paired_deletion_state(owner, target("parent"))
+        .await?;
+    assert!(parent.pull.is_empty());
+    let mixed = service
+        .paired_deletion_state(owner, target("mixed"))
+        .await?;
+    assert!(mixed.pull.is_empty());
+    Ok(())
 }
 
 #[sqlx::test(migrations = false)]
@@ -336,30 +451,140 @@ async fn managed_queries_filter_time_entries_and_failed_deletes_leave_no_changes
     Ok(())
 }
 
+struct JobChecker(RsAuth);
+
+#[async_trait::async_trait]
+impl GroupKeys for JobChecker {
+    async fn hold(
+        &self,
+        _: &mut PgConnection,
+        _: Uuid,
+        _: &[String],
+    ) -> DomainResult<HashMap<String, VaultStatus>> {
+        Ok(HashMap::new())
+    }
+
+    async fn check_job(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        job: &JobVault,
+    ) -> DomainResult<Option<CheckedVault>> {
+        match self.0.check_job_on(tx, job).await {
+            Ok((status, retired)) => {
+                assert!(retired.is_empty());
+                Ok(Some(CheckedVault {
+                    status,
+                    retired: Vec::new(),
+                }))
+            }
+            Err(AuthError::Unauthorized | AuthError::VaultConflict) => Ok(None),
+            Err(error) => Err(DomainError::internal("test.vault.check.failed", error)),
+        }
+    }
+}
+
 #[sqlx::test(migrations = false)]
 #[ignore = "requires a disposable PostgreSQL service with database creation privileges"]
-async fn managed_vault_and_slot_stay_locked_until_the_paired_edit_commits(
+async fn managed_vault_and_account_stay_locked_until_the_paired_edit_commits(
     pool: PgPool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let (owner, records, _) = managed(&pool).await?;
-    let mut tx = records.begin(owner).await?;
-    assert!(!tx.lock_managed_vault("previous-key").await?);
-    assert!(tx.lock_managed_vault(&kid()).await?);
+    let single = PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with((*pool.connect_options()).clone())
+        .await?;
+    let (auth, signed) = registered::register(&single, "owner").await;
+    let principal = auth.service().verify(signed.token.expose()).await?;
+    let owner = principal.user_id.as_uuid();
+    sqlx::query("DELETE FROM auth.vaults WHERE user_id = $1")
+        .bind(owner)
+        .execute(&pool)
+        .await?;
+    let identity = Identity::generate(&mut OsRandom, &owner.to_string())?;
+    let new = keys().create(
+        &mut OsRandom,
+        &identity,
+        vec![],
+        Some(auth.vault().server_key()),
+        1,
+    )?;
+    let sharing = new.sharing;
+    let input = NewVault::new(
+        new.scheme,
+        new.kid,
+        new.verifier,
+        new.seal,
+        new.slots
+            .into_iter()
+            .map(|slot| SlotInput::server(slot.id))
+            .collect(),
+        SharingInput::new(
+            sharing.revision,
+            sharing.proof.to_string(),
+            sharing.kid,
+            PublicKeyInput {
+                scheme: sharing.public_key.scheme,
+                signing: sharing.public_key.signing,
+                encryption: sharing.public_key.encryption,
+                vouch: sharing.public_key.vouch,
+            },
+            sharing.sealed,
+            sharing.trust,
+        ),
+    )
+    .server_key(new.server_key.expect("server key"));
+    auth.vault().create(&principal, input).await?;
+    let records =
+        SqlxRecordRepository::new(single).with_group_keys(Arc::new(JobChecker(auth.clone())));
     let writers = [
+        "SELECT id FROM auth.users WHERE id = $1 FOR UPDATE NOWAIT",
         "SELECT user_id FROM auth.vaults WHERE user_id = $1 FOR UPDATE NOWAIT",
-        "SELECT user_id FROM auth.vault_slots WHERE user_id = $1 FOR UPDATE NOWAIT",
     ];
-    for sql in writers {
-        let Err(sqlx::Error::Database(error)) = sqlx::query(sql).bind(owner).fetch_one(&pool).await
-        else {
-            panic!("a second connection must wait for the account operation");
-        };
-        assert_eq!(error.code().as_deref(), Some("55P03"));
-    }
-    tx.commit().await?;
-    for sql in writers {
-        sqlx::query(sql).bind(owner).fetch_one(&pool).await?;
-    }
+    auth.vault()
+        .open_for_job(owner.into(), "test paired job", async |job| {
+            let ((tx, _), checked) = records
+                .begin_vault_job(owner, &[], false, job)
+                .await?
+                .expect("current job");
+            assert_eq!(checked.status.kid.as_str(), kid());
+            for sql in writers {
+                let Err(sqlx::Error::Database(error)) =
+                    sqlx::query(sql).bind(owner).fetch_one(&pool).await
+                else {
+                    panic!("a second connection must wait for the account operation");
+                };
+                assert_eq!(error.code().as_deref(), Some("55P03"));
+            }
+            tx.commit().await?;
+            for sql in writers {
+                sqlx::query(sql).bind(owner).fetch_one(&pool).await?;
+            }
+            sqlx::query("UPDATE auth.users SET disabled_at = now() WHERE id = $1")
+                .bind(owner)
+                .execute(&pool)
+                .await?;
+            assert!(
+                records
+                    .begin_vault_job(owner, &[], false, job)
+                    .await?
+                    .is_none()
+            );
+            sqlx::query("UPDATE auth.users SET disabled_at = NULL WHERE id = $1")
+                .bind(owner)
+                .execute(&pool)
+                .await?;
+            sqlx::query("UPDATE auth.vaults SET epoch = epoch + 1 WHERE user_id = $1")
+                .bind(owner)
+                .execute(&pool)
+                .await?;
+            assert!(
+                records
+                    .begin_vault_job(owner, &[], false, job)
+                    .await?
+                    .is_none()
+            );
+            Ok::<(), Box<dyn std::error::Error>>(())
+        })
+        .await?;
     Ok(())
 }
 
@@ -445,16 +670,76 @@ async fn retained_occurrence_receipts_are_private_and_bound_to_the_live_task(
     Ok(())
 }
 
-struct ManagedKey(Keys);
+struct ManagedKey {
+    keys: Keys,
+    pool: PgPool,
+    history: bool,
+}
 
 #[async_trait::async_trait]
 impl Vaults for ManagedKey {
-    async fn with_milestones(&self, _user: Uuid, job: VaultJob<'_>) -> DomainResult<()> {
-        job(self.0.clone()).await
+    async fn with_milestones(
+        &self,
+        user: Uuid,
+        _groups: &[String],
+        records: JobRecords<'_>,
+        job: VaultJob<'_>,
+    ) -> DomainResult<()> {
+        let failed = |error| DomainError::internal("test.vault.fixture", error);
+        let enabled: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM auth.vault_slots WHERE user_id = $1 AND kind = 'server')",
+        )
+        .bind(user)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(failed)?;
+        if !enabled {
+            return Ok(());
+        }
+        let retired = if self.history {
+            sqlx::query_as(
+                "SELECT kid, epoch, next_kid, seal, wrap FROM auth.vault_retired_keys
+                WHERE user_id = $1 ORDER BY epoch",
+            )
+            .bind(user)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(failed)?
+        } else {
+            Vec::new()
+        };
+        let transaction = if records.shared {
+            records
+                .repository
+                .begin_shared(user, records.groups)
+                .await?
+        } else {
+            records.repository.begin_job(user, records.groups).await?
+        };
+        job(
+            OpenAccount {
+                keys: self.keys.clone(),
+                ring: KeyRing::new(),
+                trust: Trust::new(),
+                retired: retired
+                    .into_iter()
+                    .map(|(kid, epoch, next_kid, seal, wrap)| RetiredKey {
+                        kid,
+                        epoch,
+                        next_kid,
+                        seal,
+                        wrap,
+                    })
+                    .collect(),
+                status: status(&self.keys.kid().to_string()),
+            },
+            transaction,
+        )
+        .await
     }
 
     async fn status(&self, _user: Uuid) -> DomainResult<Option<VaultStatus>> {
-        Ok(Some(status(&self.0.kid().to_string())))
+        Ok(Some(status(&self.keys.kid().to_string())))
     }
 }
 
@@ -535,7 +820,11 @@ async fn managed_rotation_retains_verified_occurrence_and_deletion_history(
         .bind(owner)
         .execute(&pool)
         .await?;
-    let service = SyncService::new(records).vaults(Arc::new(ManagedKey(next.clone())));
+    let service = SyncService::new(records).vaults(Arc::new(ManagedKey {
+        keys: next.clone(),
+        pool: pool.clone(),
+        history: true,
+    }));
     let pulled = service.sync(owner, 0, vec![]).await?;
     let row = pulled.pull.iter().find(|row| row.id == "run").expect("run");
     let mut current = open(

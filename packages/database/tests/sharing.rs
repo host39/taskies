@@ -404,16 +404,58 @@ impl GroupKeys for RotatingKey {
             .fetch_one(connection)
             .await
             .expect("hold test group");
-        let kid = if version == 1 {
-            e2ee::kid()
+        // The first share can keep the private key. A later rotation replaces it.
+        let mut status = if version < 2 {
+            e2ee::status(&e2ee::kid())
         } else {
-            e2ee::group_kid()
+            e2ee::status(&e2ee::group_kid())
         };
+        if version == 0 {
+            status.epoch = 0;
+        }
         Ok(groups
             .iter()
-            .map(|group| (group.clone(), e2ee::status(&kid)))
+            .map(|group| (group.clone(), status.clone()))
             .collect())
     }
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn a_job_holds_the_private_group_until_commit_even_when_sharing_keeps_the_key(pool: PgPool) {
+    let [owner, ..] = accounts(&pool).await;
+    sqlx::raw_sql(
+        "CREATE TABLE group_version (version integer); INSERT INTO group_version VALUES (0)",
+    )
+    .execute(&pool)
+    .await
+    .expect("private group");
+    let records = SqlxRecordRepository::new(pool.clone()).with_group_keys(Arc::new(RotatingKey));
+    let groups = ["one".to_owned()];
+    let (job, private) = records.begin_job(owner, &groups).await.expect("first job");
+    assert_eq!(private["one"].epoch, 0);
+
+    let blocked = sqlx::query("SELECT version FROM group_version FOR UPDATE NOWAIT")
+        .fetch_one(&pool)
+        .await
+        .expect_err("the job still holds the private group");
+    assert_eq!(
+        blocked
+            .as_database_error()
+            .and_then(sqlx::error::DatabaseError::code)
+            .as_deref(),
+        Some("55P03")
+    );
+    job.commit().await.expect("finish private job");
+    sqlx::query("UPDATE group_version SET version = 1")
+        .execute(&pool)
+        .await
+        .expect("share group");
+
+    let (next, shared) = records.begin_job(owner, &groups).await.expect("next job");
+    assert_eq!(shared["one"].kid, private["one"].kid);
+    assert_eq!(shared["one"].epoch, 1);
+    next.commit().await.expect("finish next job");
 }
 
 #[sqlx::test(migrations = false)]

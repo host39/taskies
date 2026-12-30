@@ -371,6 +371,7 @@ jobs:
           make wasm
           pnpm_web_tests=(pnpm --filter @taskies/web exec rstest run)
           bash apps/web/tests/support/taskies-server.sh "${pnpm_web_tests[@]}" tests/sync/taskies.live.test.ts
+          bash apps/web/tests/support/taskies-server.sh --restore
           bash apps/web/tests/support/taskies-server.sh "${pnpm_web_tests[@]}" tests/sync/four-sources.live.test.ts
 
       - name: Verify the shared password recovery scenarios

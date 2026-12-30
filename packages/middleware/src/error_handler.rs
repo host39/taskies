@@ -99,7 +99,7 @@ fn status_code(error: &DomainError) -> StatusCode {
             QUOTA_EXCEEDED => StatusCode::INSUFFICIENT_STORAGE,
             RATE_LIMITED | INVITE_LIMITED | "ACCOUNT_BUSY" => StatusCode::TOO_MANY_REQUESTS,
             BACKUPS_OFF => StatusCode::SERVICE_UNAVAILABLE,
-            "SHARING_CONFLICT" => StatusCode::CONFLICT,
+            "SHARING_CONFLICT" | "LIST_MEMBERS_CHANGED" => StatusCode::CONFLICT,
             _ => StatusCode::UNPROCESSABLE_ENTITY,
         },
         DomainError::Internal { .. } => StatusCode::INTERNAL_SERVER_ERROR,

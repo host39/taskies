@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use async_trait::async_trait;
 use serde_json::Value;
 pub use taskies_crypto::RetiredKey;
-use taskies_crypto::VaultStatus;
+use taskies_crypto::{JobVault, VaultStatus};
 use uuid::Uuid;
 
 use crate::domains::sharing::Share;
@@ -23,6 +23,12 @@ pub struct Status {
 /// A record transaction and the accepted group keys it holds stable until it finishes.
 pub type SharedTransaction = (Box<dyn RecordTransaction>, HashMap<String, VaultStatus>);
 
+#[derive(Debug)]
+pub struct CheckedVault {
+    pub status: VaultStatus,
+    pub retired: Vec<RetiredKey>,
+}
+
 #[async_trait]
 pub trait RecordRepository: Send + Sync {
     /// Starts the transaction of one sync request. Sync requests of the same user run one at a
@@ -34,6 +40,23 @@ pub trait RecordRepository: Send + Sync {
     /// order over everything the user can see. The returned keys belong to the named groups the
     /// user can access and stay current until the transaction ends.
     async fn begin_shared(&self, user: Uuid, groups: &[String]) -> DomainResult<SharedTransaction>;
+
+    /// Hold the named groups before locking only this owner for a Milestones job.
+    /// The job must confirm both the key ID and private status (epoch zero) before
+    /// using a list key. Sharing can change the epoch while keeping the same key.
+    async fn begin_job(&self, user: Uuid, groups: &[String]) -> DomainResult<SharedTransaction>;
+
+    /// Locks the record transaction and rechecks the RSAuth job on its connection.
+    async fn begin_vault_job(
+        &self,
+        user: Uuid,
+        groups: &[String],
+        shared: bool,
+        job: &JobVault,
+    ) -> DomainResult<Option<(SharedTransaction, CheckedVault)>>;
+
+    /// Group keys named by the owner's stored records, before taking any locks.
+    async fn groups(&self, user: Uuid, keys: &[(Kind, String)]) -> DomainResult<Vec<String>>;
 
     async fn status(&self, user: Uuid) -> DomainResult<Status>;
 
@@ -61,19 +84,14 @@ pub trait RecordTransaction: Send {
     /// The stored records among `keys`, locked until the transaction ends.
     async fn lock(&mut self, keys: &[(Kind, String)]) -> DomainResult<Vec<Record>>;
 
-    /// Confirm the opened key still has a server slot and hold both through commit.
-    async fn lock_managed_vault(&mut self, kid: &str) -> DomainResult<bool>;
-
-    /// The owner's wrapped key history, read after locking the managed vault.
-    async fn retired_keys(&mut self) -> DomainResult<Vec<RetiredKey>>;
-
     /// Last sequence of the owner's records, tombstones included.
     async fn generation(&mut self) -> DomainResult<i64>;
 
-    /// Live owner records of one kind in ascending sequence order, after the given sequence.
+    /// Live owner records in a stored list, or under the account key when no list is named.
     async fn owned_page(
         &mut self,
         kind: Kind,
+        list: Option<&str>,
         after: i64,
         limit: usize,
     ) -> DomainResult<Vec<Record>>;

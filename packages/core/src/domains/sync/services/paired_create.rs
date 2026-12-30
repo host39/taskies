@@ -68,13 +68,12 @@ impl SyncService {
             server: edit.server,
             id: edit.remote_id,
         };
-        self.paired(user, "PAIRED_CREATE_UNAVAILABLE", |mut tx| async move {
-            let rows = tx
-                .lock(&[
-                    (Kind::Projects, edit.project_id.clone()),
-                    (Kind::Tasks, id.clone()),
-                ])
-                .await?;
+        let targets = &[
+            (Kind::Projects, edit.project_id.clone()),
+            (Kind::Tasks, id.clone()),
+        ];
+        self.paired(user, targets, "PAIRED_CREATE_UNAVAILABLE", |mut tx| async move {
+            let rows = tx.lock(targets).await?;
             if !rows
                 .iter()
                 .any(|row| row.kind == Kind::Projects && row.data.is_some())

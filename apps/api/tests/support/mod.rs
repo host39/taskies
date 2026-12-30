@@ -296,6 +296,15 @@ pub(crate) async fn opaque_app() -> Router {
 /// `previous` as `AUTH_OPAQUE_KEY_PREVIOUS`: two apps on the same fakes are one server before
 /// and after a setup rotation (rsauth ADR-017).
 pub(crate) async fn opaque_app_on(fakes: &Fakes, setup: &str, previous: Option<&str>) -> Router {
+    opaque_server(fakes, setup, previous).await.0
+}
+
+/// The same authorized service instance for routes and jobs.
+pub(crate) async fn opaque_server(
+    fakes: &Fakes,
+    setup: &str,
+    previous: Option<&str>,
+) -> (Router, RsAuth) {
     let mut settings = AuthConfig::builder()
         .public_url(PUBLIC_URL)
         .encryption(rsauth::EncryptionConfig::new(Fakes::ENCRYPTION_KEY).expect("test key"))
@@ -320,7 +329,7 @@ pub(crate) async fn opaque_app_on(fakes: &Fakes, setup: &str, previous: Option<&
         .build()
         .await
         .expect("built");
-    app_on(config(), auth)
+    (app_on(config(), auth.clone()), auth)
 }
 
 pub(crate) async fn app_with(config: AppConfig) -> Router {

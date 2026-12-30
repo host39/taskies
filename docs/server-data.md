@@ -16,7 +16,7 @@ Every Taskies account uses the same [encrypted storage format](./e2ee.md) for sy
 
 A shared list has a group envelope for member content and an account envelope for the owner's private fields. Labels, reminders, linked apps and occurrence receipts can be private to the owner.
 
-For accounts that allow server access, authenticated Milestones requests open the relevant account records and seal the results before committing an edit. Task links, occurrence receipts and any saved deletion proof stay sealed in storage.
+For accounts that allow server access, authenticated Milestones requests open the relevant account records and private lists. RSAuth checks that the account and vault still allow the job in the same PostgreSQL transaction that saves the edit. The job uses a private list's current key to seal its edits and releases the key when the request ends. Shared lists remain closed to these requests. Task links, occurrence receipts and any saved deletion proof stay sealed in storage.
 
 ## Readable Metadata
 

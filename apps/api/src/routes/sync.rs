@@ -20,7 +20,7 @@ use taskies_core::{
     domains::sync::services::{
         PairedCompletionEdit, PairedDeletionTarget, PairedLabelEdit, PairedLinkEdit,
         PairedNotesEdit, PairedPlanningEdit, PairedTaskCreate, PairedTimeTarget, PairedTitleEdit,
-        PlanningFields,
+        PlanningFields, SyncChange,
     },
 };
 use taskies_middleware::{Caller, HttpError, JsonBody};
@@ -74,7 +74,13 @@ pub async fn sync(
     let service = &state.sync;
     let result = match Action::try_from(body)? {
         Action::Exchange { cursor, push } => {
-            let push = push.into_iter().map(to_change).collect();
+            let push = push
+                .into_iter()
+                .map(|wire| SyncChange {
+                    create_if_missing: wire.create_if_missing.unwrap_or(false),
+                    change: to_change(wire),
+                })
+                .collect();
             let synced = service.exchange(user, cursor, push).await?;
             return Ok(Json(with_share_names(&state, synced).await));
         }
@@ -177,6 +183,13 @@ async fn retire_project(
     JsonBody(body): JsonBody<RetireProjectRequest>,
 ) -> Result<Json<SyncResponse>, HttpError> {
     limit(&body.push)?;
+    if body
+        .push
+        .iter()
+        .any(|change| change.create_if_missing == Some(true))
+    {
+        return Err(DomainError::validation("Project retirement does not create records.").into());
+    }
     let push = body.push.into_iter().map(to_change).collect();
     let result = state
         .sync

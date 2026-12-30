@@ -153,6 +153,7 @@ Rules, applied in one transaction per request:
 - **Project transfers.** `POST /api/v1/sync/retire` takes the last verified cursor and a single batch of tombstones with exact bases. The source server checks the caller’s own records inside one transaction. Any new child, changed revision or shared project leaves all rows untouched. Projects exceeding the single batch limit (500 rows) keep both copies. WebDAV verifies the document revision under its folder lock and writes the tombstones in one conditional replacement.
 - **Encryption** ([Server Rules](./e2ee.md#server-rules)). Non-deleted records must use a sealed account or shared-list envelope under an allowed key. The API checks the envelope and routes by its metadata. The receiving client verifies and opens the stored content.
 - **Conflicts.** `updatedAt` is when the record was changed on the device, also for a deletion made offline and pushed later. When `base` equals the stored `seq`, or the record does not exist, the change is accepted. Otherwise someone else wrote the record since this device saw it: the change with the later `updatedAt` wins, and on a tie the server's copy wins. A losing push is answered in `rejected` with the server's copy, which the device then stores.
+- **Create If Missing.** A live owned change with `createIfMissing: true` and `base: null` requests creation only if there is no server row. An existing live record or tombstone wins regardless of `updatedAt`. Joined-list writes and deletions cannot use this option.
 - An accepted change gets a new `seq`.
 
 Response:
@@ -201,7 +202,7 @@ The owner of a list can share it with other accounts of the same server ([#237](
 - **Storage.** The records stay in the owner's account. Table `list_members` holds who a list is shared with, and each request to `POST /api/v1/sync` checks the caller's role before it writes to the owner's records. A refused change is answered in `rejected` with a reason and the server's copy, like a conflict.
 - **Group keys.** Before pulling records, the app refreshes its encrypted RSAuth key ring from the pages of group changes. A successful sync stores the ring and its record checkpoints along with the records. The owner sends eligible group-key updates together through `/api/auth/sharing/changes`.
 - **What syncs.** `pull` also carries the records of the lists shared with the caller, and `shares` in the response names those lists with the caller's role: `[{ "id": "p1", "role": "editor", "owner": "<account id>", "ownerName": "<display name>" }]`, with `group` for an encrypted list and, for its owner, `people`. The owner display name is supplied to joined members when available. A device lets nobody make a change their role refuses.
-- **Leaving a list.** When a task moves out of a list, or somebody leaves or is removed, the members' devices get those records as deletions (table `record_exits`). If the owner's device can open the list key, it submits the removal and key replacement together. A device that cannot open the key can still remove a member. An authorized device applies the key change on a later sync. The owner's records are untouched. Changes a removed member made offline are dropped with a message.
+- **Leaving a list.** When a task moves out of a list, or somebody leaves or is removed, the members' devices get those records as deletions (table `record_exits`). If the owner's device can open the list key, it submits the removal and key replacement together. A device that cannot open the key can still remove a member. An authorized device applies the key change on a later sync. The server checks for renewed invitations and memberships in the same transaction as the key change and returns `409 LIST_MEMBERS_CHANGED` if the device's cleanup is out of date. The owner's records are untouched. Changes a removed member made offline are dropped with a message.
 - **What stays private.** Labels, reminders and app links of a shared task stay with the owner. The labels and reminders a member sets on a task in a shared list are not kept, nor are fields the server does not know. Attachments and time entries stay with the account that added them.
 - **Limits.** The reserved Inbox ID cannot be invited, accepted, or pulled as a shared list. Only the canonical device Inbox receives local Inbox tasks. Sub-lists do not inherit their parent’s sharing, and a list has at most 50 other people. Accounts with [end-to-end encryption](./e2ee.md#shared-lists) share only with each other: turning encryption on or off stops sharing the account's lists and leaves the lists of others.
 - **Client upgrades.** Update clients before the API. Back up unsynced work before changing versions. Older clients and pending writes without an origin cannot edit existing records of joined lists after the server update. They receive the current record with a conflict and may replace the local edit. Reapply the saved edit on the updated client after checking the list.
@@ -215,6 +216,7 @@ The owner of a list can share it with other accounts of the same server ([#237](
 | `POST /api/v1/lists/{listId}/members` | Invite the account using the lookup ID, the entered account name, the role and optional RSAuth `keys` |
 | `PATCH /api/v1/lists/{listId}/members/{accountId}` | Change a role |
 | `POST /api/v1/lists/{listId}/members/{accountId}/remove` | Remove someone with optional RSAuth `keys`, or leave |
+| `POST /api/v1/lists/cleanup-keys` | Commit a batch of RSAuth key changes while the removed accounts still have no membership or invitation for those lists |
 | `GET /api/v1/invitations` | The caller's open invitations |
 | `POST /api/v1/invitations/{id}/accept` | Join |
 | `DELETE /api/v1/invitations/{id}` | Decline |
@@ -415,6 +417,8 @@ The web test suite exercises the sync engine against a simulated Android provide
 ## Retention and Recovery
 
 What happens to records and files when something goes wrong, per backend. The live suites below check it with whole records, and with file bytes where the backend stores files. Restores, several accounts and restarts are the engine's work, the same for every backend, and are checked against the Taskies API.
+
+Run `bash apps/web/tests/support/taskies-server.sh --restore` to exercise PostgreSQL backup recovery using a disposable database. The test distinguishes missing records from surviving edits, tombstones, and records of joined lists.
 
 | Situation | Taskies API | CalDAV | EteSync | WebDAV |
 | --- | --- | --- | --- | --- |

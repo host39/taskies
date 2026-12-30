@@ -10,12 +10,14 @@ import {
   sharingTrustSchema,
   userResponseSchema,
 } from "@rsauth/contracts";
+import { apiRoutes, type CleanListKeysRequest } from "@taskies/contracts";
 import type { Project } from "@taskies/wasm";
 import {
   type Access,
   type Familiarity,
   isShared,
   isVaultError,
+  type KeyNotice,
   type ListGroup,
   ListKeys,
   type ListOperation,
@@ -84,6 +86,13 @@ export class SharingRoutes extends AuthRoutes {
     return (await parsed(response, sharingChangedBodySchema)).data;
   }
 
+  async clean(input: VaultInput, body: CleanListKeysRequest) {
+    return parsed(
+      await this.send(input, apiRoutes.cleanListKeys, "POST", body),
+      sharingChangedSchema
+    );
+  }
+
   accept(input: VaultInput, id: string): Promise<void> {
     return this.tell(input, `${this.path(id)}/accept`, "POST");
   }
@@ -130,6 +139,11 @@ export type PersonKey = {
   familiarity: Familiarity;
 };
 
+export type SharingStatus = {
+  stopsOnChange: boolean;
+  notices: KeyNotice[];
+};
+
 const snapshotSchema = z.object({
   account: z.string(),
   url: z.string(),
@@ -150,6 +164,7 @@ const changedTrust = z.object({ trust: sharingTrustSchema.optional() });
 const CONFLICT = "SHARING_CONFLICT";
 
 type SendChange = (keys?: unknown) => Promise<z.infer<typeof sharingChangedSchema> | undefined>;
+type ListRemoval = CleanListKeysRequest["absent"][number] & { kind: "remove" };
 
 export class Groups {
   private problems = new Map<string, ListProblem>();
@@ -260,11 +275,26 @@ export class Groups {
         this.problems = new Map(
           this.lists.retry(answers).map((problem) => [problem.group, problem])
         );
+        await this.takeChanges();
         await this.keepTrust();
         return;
       } catch (error) {
         if (attempt || !refused(error, CONFLICT)) throw error;
       }
+    }
+  }
+
+  private async takeChanges(): Promise<void> {
+    if (this.access === "server") return;
+    const accounts = new Set(this.lists.changed());
+    if (!this.lists.stopsOnChange()) {
+      for (const notice of this.lists.keyNotices()) {
+        if (notice.held) accounts.add(notice.account);
+      }
+    }
+    if (!accounts.size) return;
+    for (const { account, publicKey } of await this.routes.people(this.input, [...accounts])) {
+      if (accounts.delete(account)) this.lists.take(account, publicKey);
     }
   }
 
@@ -277,8 +307,21 @@ export class Groups {
   private async keepTrust(): Promise<void> {
     const update = this.lists.unsaved();
     if (!update) return;
-    this.sharing = await this.routes.save(this.input, update);
-    this.lists.saved(this.sharing.revision);
+    const saved = await this.routes.save(this.input, update);
+    if (saved.revision !== update.revision + 1 || saved.trust !== update.trust) {
+      throw new GroupError(FORGED);
+    }
+    this.lists.saved(saved.revision);
+    this.sharing = saved;
+  }
+
+  private async keepDecision(): Promise<void> {
+    try {
+      await this.keepTrust();
+    } catch (error) {
+      this.lists.load(this.sharing);
+      throw error;
+    }
   }
 
   // A dialog and sync can share the ring, so neither may interrupt the other's round or plan.
@@ -322,7 +365,7 @@ export class Groups {
     const receipt = send
       ? sharingChangedSchema.safeParse(await send(request)).data
       : await this.routes.changes(this.input, request);
-    if (!receipt) {
+    if (!receipt || (trust && receipt.revision !== trust.revision + 1)) {
       throw new GroupError("The server did not confirm the change to the list key.");
     }
     this.lists.done(receipt);
@@ -340,25 +383,23 @@ export class Groups {
       try {
         const plan = this.lists.plan(operations);
         if (!plan || "request" in plan) return plan;
-        await this.knowPeople(plan.people, giving);
+        this.lists.know(plan.people, await this.routes.people(this.input, plan.people));
       } catch (error) {
         const person = stranger(error);
         if (!person) throw error;
-        if (giving) throw new GroupError("Check this person's key first.", person);
+        if (giving) {
+          if (isVaultError(error, "KeyChanged")) await this.recordChange(person);
+          throw new GroupError("Check this person's key first.", person);
+        }
         this.lists.leaveOut(person);
       }
     }
   }
 
-  private async knowPeople(accounts: string[], giving: boolean): Promise<void> {
-    const people = await this.routes.people(this.input, accounts);
-    this.lists.know(accounts, people);
-    if (this.access !== "end_to_end") return;
-    for (const { account, publicKey } of people) {
-      if (this.lists.familiarity(account, publicKey) !== "changed") continue;
-      if (giving) throw new GroupError("Check this person's key first.", account);
-      this.lists.leaveOut(account);
-    }
+  private async recordChange(id: string): Promise<void> {
+    const found = await this.person(id);
+    if (found) this.lists.take(id, found.key);
+    await this.keepTrust();
   }
 
   group(id: string): ListGroup | undefined {
@@ -437,6 +478,20 @@ export class Groups {
     }
   }
 
+  async openInvitation(
+    invitation: Pick<ListInvitation, "list" | "project" | "owner">
+  ): Promise<string> {
+    try {
+      return await this.invited(invitation);
+    } catch (error) {
+      if (!(error instanceof GroupError) || error.person !== invitation.owner) throw error;
+      const owner = await this.person(invitation.owner);
+      if (!owner) throw error;
+      await this.accept(owner, false);
+      return this.invited(invitation);
+    }
+  }
+
   async has(id: string): Promise<boolean> {
     return Boolean(this.group(id) || this.problems.has(id));
   }
@@ -468,28 +523,75 @@ export class Groups {
     return group;
   }
 
-  async person(id: string): Promise<PersonKey | undefined> {
+  async people(ids: string[]): Promise<Map<string, PersonKey>> {
     if (this.offline) throw this.offline;
-    const [found] = await this.routes.people(this.input, [id]);
-    const key = found?.publicKey;
-    if (!key) return undefined;
-    return {
-      id,
-      key,
-      code: this.lists.codeOf(id, key),
-      familiarity: this.lists.familiarity(id, key),
-    };
+    const requested = new Set(ids);
+    const people = new Map<string, PersonKey>();
+    for (const { account: id, publicKey: key } of await this.routes.people(this.input, ids)) {
+      if (!requested.delete(id)) continue;
+      people.set(id, {
+        id,
+        key,
+        code: this.lists.codeOf(id, key),
+        familiarity: this.lists.familiarity(id, key),
+      });
+    }
+    return people;
+  }
+
+  async person(id: string): Promise<PersonKey | undefined> {
+    return (await this.people([id])).get(id);
   }
 
   get code(): string {
     return this.lists.code();
   }
 
-  accept({ id, key }: PersonKey, verified: boolean): Promise<void> {
+  get status(): SharingStatus {
+    return {
+      stopsOnChange: this.lists.stopsOnChange(),
+      notices: this.lists.keyNotices(),
+    };
+  }
+
+  stopOnChange(on: boolean): Promise<void> {
+    return this.current(async () => {
+      if (this.access === "server") throw new GroupError("Enable end-to-end encryption first.");
+      await this.readNow();
+      this.lists.stopOnChange(on);
+      await this.keepDecision();
+      if (!on) await this.readNow();
+    });
+  }
+
+  dismissNotice(notice: KeyNotice): Promise<void> {
     return this.current(async () => {
       await this.readNow();
-      this.lists.accept(id, key, verified);
-      await this.keepTrust();
+      const current = this.lists.keyNotices().find((item) => item.account === notice.account);
+      if (!current || current.code !== notice.code || current.change !== notice.change) return;
+      if (current.held) throw new GroupError("Compare the new code first.", notice.account);
+      this.lists.dismissNotice(notice.account);
+      await this.keepDecision();
+    });
+  }
+
+  accept({ id, key, code }: PersonKey, verified: boolean): Promise<void> {
+    return this.current(async () => {
+      await this.readNow();
+      const familiarity = this.lists.familiarity(id, key);
+      if (verified) {
+        const current = await this.person(id);
+        if (!current || current.code !== code) {
+          throw new GroupError("The code changed. Compare the new code first.", id);
+        }
+        this.lists.accept(id, current.key, true);
+      } else if (familiarity === "new" || (familiarity === "changed" && this.access === "server")) {
+        this.lists.accept(id, key, false);
+      } else if (familiarity === "changed" && !this.lists.take(id, key)) {
+        await this.keepTrust();
+        throw new GroupError("Compare the new code first.", id);
+      }
+      await this.keepDecision();
       if ([...this.problems.values()].some((problem) => problem.account === id)) {
         await this.readNow();
       }
@@ -560,8 +662,26 @@ export class Groups {
   }
 
   async settle(peopleByGroup: Map<string, Set<string>>): Promise<boolean> {
-    const removals = () => this.removals(peopleByGroup);
-    let changed = removals().length > 0 && (await this.change(removals, false));
+    let removals = this.removals(peopleByGroup);
+    let changed = false;
+    if (removals.length) {
+      try {
+        changed = await this.change(
+          () => {
+            removals = this.removals(peopleByGroup);
+            return removals;
+          },
+          false,
+          async (keys) => {
+            if (keys === undefined) return;
+            const absent = removals.map(({ group, people }) => ({ group, people }));
+            return this.routes.clean(this.input, { absent, keys });
+          }
+        );
+      } catch (error) {
+        if (!refused(error, "LIST_MEMBERS_CHANGED")) throw error;
+      }
+    }
     const chores = () => this.lists.chores();
     while (chores().length && (await this.change(chores, false))) {
       changed = true;
@@ -574,8 +694,8 @@ export class Groups {
     return group?.manages && !group.private && !this.problems.has(id) ? group : undefined;
   }
 
-  private removals(peopleByGroup: Map<string, Set<string>>): ListOperation[] {
-    const operations: ListOperation[] = [];
+  private removals(peopleByGroup: Map<string, Set<string>>): ListRemoval[] {
+    const operations: ListRemoval[] = [];
     for (const [id, people] of peopleByGroup) {
       const observed = this.observed.get(id);
       if (!observed) continue;
@@ -607,7 +727,7 @@ export class Groups {
 }
 
 const REJOIN =
-  "This person left the list before. They have to choose Allow in their invitation first. Then choose Check Code.";
+  "This person left the list before. They have to choose Allow in their invitation first. Then choose Send Key.";
 const NO_KEY = "This account has no key for a shared list.";
 const FORGED =
   "The sharing keys on the server are older than, or do not match, what this device knows.";

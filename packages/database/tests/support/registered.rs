@@ -1,13 +1,12 @@
 use rsauth::opaque::{Registration, generate_setup};
 use rsauth::{AuthConfig, ClientInfo, EncryptionConfig, RsAuth, SignedIn};
 use sqlx::PgPool;
+use taskies_database::operations::migrate;
 
 const SETUP: &str = "a-long-enough-setup-token";
 
 pub(super) async fn register(pool: &PgPool, username: &str) -> (RsAuth, SignedIn) {
-    crate::operations::migrate::prepare(pool, true)
-        .await
-        .expect("migrated");
+    migrate::prepare(pool, true).await.expect("migrated");
     let config = AuthConfig::builder()
         .public_url("https://tasks.example.com")
         .setup_token(SETUP)
