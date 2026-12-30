@@ -38,15 +38,19 @@
 
 See [Verifying Release Downloads](docs/release-verification.md) for checksums and build provenance.
 
-**Hosting a server?** Build and run the API container, then serve the web app next to it:
+**Hosting a server?** The container serves the web app and API together. Install the [build prerequisites](docs/dev.md#prerequisites), including Make, then build from the repository root:
 
 ```bash
+make tools
+pnpm install --frozen-lockfile
+make wasm
+pnpm --filter @taskies/web build
 docker build -f apps/api/Dockerfile -t taskies-api .
-docker run --rm --env-file api.env taskies-api migrate
-docker run -d --env-file api.env -p 3000:3000 taskies-api
 ```
 
-Set `AUTH_PUBLIC_URL` in `api.env` to the address the apps reach the API at. The first account signs up with the setup token from `AUTH_SETUP_TOKEN` and becomes the administrator. Sign-in methods, email, attachments and every other setting are in [docs/env.md](docs/env.md). The [container guide](docs/deployment-container.md) covers health checks and storage.
+For a disposable smoke test of the image, run `bash scripts/test-container.sh taskies-api`. It starts its own PostgreSQL container and checks readiness and the web home page.
+
+For your server, follow the [container run instructions](docs/deployment-container.md#run) with `digest=taskies-api`. They cover creating the PostgreSQL database, filling in the production environment sample, running migrations and starting the combined image. Use `AUTH_PUBLIC_URL` for the public address and `AUTH_SETUP_TOKEN` to create the first administrator.
 
 **Working on the code?** `make setup` and then `make dev` start Postgres, the API on port 3000 and the web app on port 4000. See [docs/dev.md](docs/dev.md).
 

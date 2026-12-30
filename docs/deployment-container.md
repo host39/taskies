@@ -19,9 +19,10 @@ Use the verified digest for deployment. On a private registry, authenticate Dock
 
 ## Build Locally
 
-A local build takes the same production web bundle as the web archive. Build from a clean checkout with the [development tools](../README.md) installed. Review the embedded SQL in `packages/database/migrations/`.
+A local build takes the same production web bundle as the web archive. Build from a clean checkout with the [build prerequisites](./dev.md#prerequisites), including Make. Review the embedded SQL in `packages/database/migrations/`.
 
 ```bash
+make tools
 pnpm install --frozen-lockfile
 make wasm
 pnpm --filter @taskies/web build
