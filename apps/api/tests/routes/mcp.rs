@@ -1508,7 +1508,7 @@ async fn vault_with(app: &Router, token: &str, export_key: Option<&[u8]>) {
 
 fn local_only(page: &Page) {
     assert_eq!(page.status, StatusCode::FORBIDDEN, "{}", page.text);
-    assert!(page.text.contains("Only My Devices"));
+    assert!(page.text.contains("End-to-End Encrypted Accounts"));
     assert!(page.text.contains("taskies-mcp") && page.text.contains("stdio"));
     assert!(!page.text.contains("<form"));
     assert!(!page.headers.contains_key("location"));

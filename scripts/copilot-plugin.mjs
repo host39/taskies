@@ -57,7 +57,7 @@ async function entry(id, name, description) {
       { name: "second-factor", label: "Authenticator or Recovery Code", optional: true },
       {
         name: "passphrase",
-        label: "Passphrase or Recovery Key for Only My Devices",
+        label: "E2EE Passphrase or Recovery Key",
         optional: true,
       },
     ],

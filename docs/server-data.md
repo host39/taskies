@@ -1,6 +1,6 @@
 # Data on the Server
 
-Every Taskies account uses the same [encrypted storage format](./e2ee.md) for synced content. By default the account allows the server to open it for authorized work. **Only My Devices** restricts opening to a device with an unlock method. [RSAuth documents its separate account, session and vault records](https://github.com/atb00ker/rsauth/blob/main/docs/server-data.md).
+Every Taskies account uses the same [encrypted storage format](./e2ee.md) for synced content. By default the account allows the server to open it for authorized work. Enabling E2EE restricts opening to a device with an unlock method. [RSAuth documents its separate account, session and vault records](https://github.com/atb00ker/rsauth/blob/main/docs/server-data.md).
 
 ## Sealed Content
 

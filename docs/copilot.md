@@ -27,20 +27,20 @@ The plugin consumes passwords and codes once, even if a request fails. To retry,
 
 Taskies lists this device under Settings, Accounts as “Taskies in Copilot”. Ending that session stops the plugin at its next call. The plugin forgets the session and key and waits for you to sign in again.
 
-Every account stores encrypted records. When the server can open your data, the plugin gets the key automatically. For **Only My Devices**, a password sign-in can unlock the [password slot](./e2ee.md#password-slot). If the device still needs a key, enter your passphrase or a recovery key in the plugin settings and retry the tool. This key is separate from a two-factor recovery code.
+Every account stores encrypted records. When the server can open your data, the plugin gets the key automatically. With E2EE enabled, a password sign-in can unlock the [password slot](./e2ee.md#password-slot). If the device still needs a key, enter your passphrase or a recovery key in the plugin settings and retry the tool. This key is separate from a two-factor recovery code.
 
-Copilot’s apps keep the session and data key in the system’s secret store. A browser keeps them in memory until you close or reload Copilot. The previous session remains listed until it ends or expires. The plugin keeps the vault checks for each server and username or email address separately, even after sign-out. After it has seen **Only My Devices**, it refuses an older or unproven replacement vault.
+Copilot’s apps keep the session and data key in the system’s secret store. A browser keeps them in memory until you close or reload Copilot. The previous session remains listed until it ends or expires. The plugin keeps the vault checks for each server and username or email address separately, even after sign-out. After it has seen an end-to-end encrypted vault, it refuses an older or unproven replacement vault.
 
 | After this change in Taskies | Do this in Copilot, on the plugin's tool server |
 | --- | --- |
-| You replaced the key for **Only My Devices** | Enter your passphrase or a recovery key again |
+| You replaced the key for an end-to-end encrypted account | Enter your passphrase or a recovery key again |
 | You started over in Taskies | Verify the change in Taskies, then choose **Forget on This Device** and set up the plugin again |
 
 ## Who Can Read What
 
 | Who | Sees |
 | --- | --- |
-| The Taskies server | Encrypted records and metadata. The server can open the records unless you chose **Only My Devices** |
+| The Taskies server | Encrypted records and metadata. The server can open the records unless you enabled E2EE |
 | The Copilot server | What the tools return and the arguments of each call, in plain text, since they are part of the chat (a Copilot account with its own end-to-end encryption keeps them sealed). Never the password, the session or the data key |
 | The AI provider of the chat | What the tools return |
 | The Copilot server, in a browser | **It delivers the page, so a hostile one could take what you enter there.** Use the app if you do not trust the operator with your tasks. Copilot says so before it takes a secret |

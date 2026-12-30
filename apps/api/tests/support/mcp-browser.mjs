@@ -69,7 +69,7 @@ async function signIn(browser, address) {
         })()`;
         const { result } = await send("Runtime.evaluate", { expression }, sessionId);
         if (result.value) {
-          assert.match(result.value, /Only My Devices.*taskies-mcp.*stdio/);
+          assert.match(result.value, /End-to-End Encrypted Accounts.*taskies-mcp.*stdio/);
           break;
         }
         await delay(100);

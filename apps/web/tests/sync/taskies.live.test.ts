@@ -1602,7 +1602,7 @@ async function serverTasks(token: string) {
     await two.synced();
     const before = one.records();
 
-    // The second device edits offline while the first switches to Only My Devices.
+    // The second device edits offline while the first enables E2EE.
     two.network.offline = true;
     await two.workspace.updateTask(parent.id, { title: "Book the night train" });
     await closeToServer(one);

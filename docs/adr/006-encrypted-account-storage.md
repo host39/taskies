@@ -10,7 +10,7 @@ Taskies needs to sync records and files without storing readable task content. A
 
 ## Decision
 
-Use one RSAuth vault and encrypted storage format for every Taskies account. Server access is the default. **Only My Devices** removes that access. Apply the same domain rules wherever a device or authorized job opens the content. Hold keys only for the authorized job or device session. Keep sync transport and access checks on identifiers, revisions and sharing metadata.
+Use one RSAuth vault and encrypted storage format for every Taskies account. Server access is the default. Enabling E2EE removes that access. Apply the same domain rules wherever a device or authorized job opens the content. Hold keys only for the authorized job or device session. Keep sync transport and access checks on identifiers, revisions and sharing metadata.
 
 Install this schema on a fresh database. Each account starts with a vault and sharing key.
 

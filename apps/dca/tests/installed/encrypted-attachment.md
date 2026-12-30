@@ -21,4 +21,4 @@ account without copying the uploader's files or key cache. It verifies the exact
 read-only text. Before opening, during the preview, and after closing, it checks that the reader
 has metadata but no attachment blob or plaintext record in native SQLite, no staged handoff
 file, and no MIME receipt. This covers the managed account and Taskies' storage paths.
-Android's Only My Devices fixture and operating-system temporary storage are separate.
+Android's E2EE fixture and operating-system temporary storage are separate.

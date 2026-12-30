@@ -1,18 +1,18 @@
 # Taskies Account Encryption
 
-Taskies seals account records and files from the first sign-in. In **Who Can Open My Data**, **My Devices and the Server** is the default. The server can help signed-in devices open their account and can open the data for authorized work. **Only My Devices** requires a device that can open the vault with a recovery or unlock method you set up. Both settings use the same stored format.
+Taskies seals account records and files from the first sign-in. In **Who Can Open My Data**, **My Devices and the Server** is the default. The server can help signed-in devices open their account and can open the data for authorized work. Turning on **Enable E2EE** requires a device that can open the vault with a recovery or unlock method you set up. Both settings use the same stored format.
 
-Milestones link edits use this server access for authenticated requests. Changed tasks stay in the same encrypted format and sync to other devices. **Only My Devices** pauses these edits and leaves the linked data in place. [Connected Apps](./integrations.md#connect-milestones) explains how to set up a link.
+Milestones link edits use this server access for authenticated requests. Changed tasks stay in the same encrypted format and sync to other devices. Enabling E2EE pauses these edits and leaves the linked data in place. [Connected Apps](./integrations.md#connect-milestones) explains how to set up a link.
 
 This change requires a fresh server database. Keep a separate copy of the old database and use the export workflow before replacing a deployment. See [Data on the Server](server-data.md) for what the server stores and [Privacy](privacy.md) for data sent to linked services.
 
-An administrator can set `AUTH_END_TO_END_BY_DEFAULT=true` to start new accounts with **Only My Devices**. On the first sync, open **End-to-End Encryption** in the account settings, save the recovery key, and confirm setup before syncing. The setting applies to new accounts.
+An administrator can set `AUTH_END_TO_END_BY_DEFAULT=true` to start new accounts with E2EE enabled. On the first sync, open **End-to-End Encryption** in the account settings, save the recovery key, and confirm setup before syncing. The setting applies to new accounts.
 
 ## Key Vault
 
 [RSAuth](https://github.com/atb00ker/rsauth/blob/2913ea388bc9fb95cac00487dab4ef5bc7226e7f/docs/integration.md#14-encrypting-application-data) creates and manages the account vault and sharing key. The vault header records who can open the vault. Each client remembers the last verified vault state for that server and account. Before opening or writing data, it uses RSAuth to compare that memory, the header and the verified history of retired keys.
 
-With server access enabled, a signed-in device can open through `/api/auth/vault/open` without a separate passphrase. A new device with an **Only My Devices** vault needs an unlock method established on an open device. The client pauses if it cannot verify that the vault belongs to the account it remembers. **Start Over** deletes the account’s synced data, including lists it owns and shares with other people. Earlier data may still be available on a previously synced device or in a backup.
+With server access enabled, a signed-in device can open through `/api/auth/vault/open` without a separate passphrase. A new device with an end-to-end encrypted vault needs an unlock method established on an open device. The client pauses if it cannot verify that the vault belongs to the account it remembers. **Start Over** deletes the account’s synced data, including lists it owns and shares with other people. Earlier data may still be available on a previously synced device or in a backup.
 
 ### Open From Another Device
 
@@ -39,7 +39,7 @@ A hardware security key or a passkey unlocks the vault through the WebAuthn PRF 
 
 ### Password Slot
 
-For **Only My Devices**, a password-based account can use its verified sign-in password as one vault unlock method. Keep a separate recovery method. Resetting the sign-in password restores access to the account session and a separate unlock method restores access to the data. A password change on an open device can update the password slot alongside the change.
+With E2EE enabled, a password-based account can use its verified sign-in password as one vault unlock method. Keep a separate recovery method. Resetting the sign-in password restores access to the account session and a separate unlock method restores access to the data. A password change on an open device can update the password slot alongside the change.
 
 ### Where Keys Work
 
@@ -105,11 +105,11 @@ A list uses an RSAuth group key from its first synced save. The first invitation
 
 If the list you join and an accessible list came from the same original, Taskies offers to keep both or merge tasks into an editable list. When both lists have a version of a task, the newer edit wins. The merge keeps destination-only tasks and leaves the incoming list available.
 
-With **Only My Devices**, open the list of people and choose **Not Compared** under a name to check the person's code. Ask them to read you their sharing code in person or on a call. Check every digit before marking it **Compared**. The other person can check your code in the same way. Until you compare, you cannot tell whether the server gave you someone else's key.
+With E2EE enabled, open the list of people and choose **Not Compared** under a name to check the person's code. Ask them to read you their sharing code in person or on a call. Check every digit before marking it **Compared**. The other person can check your code in the same way. Until you compare, you cannot tell whether the server gave you someone else's key.
 
 By default, when a key changes, sharing continues. A notice shows the person, the new code and what changed. A new key starts as **Not Compared**. An earlier key can confirm a new one when someone turns on end-to-end encryption, but the server could open their account before that switch. If they turn encryption off, their server can read what you share with them.
 
-Turn on **Stop Sharing When a Key Changes** under **Enable End-to-End Encryption** to pause sharing with anyone whose key changes until you compare the new code. The setting applies to all your devices. It also protects lists you joined. It cannot take back data already delivered. See [RSAuth's guidance on changed keys](https://github.com/atb00ker/rsauth/blob/2913ea388bc9fb95cac00487dab4ef5bc7226e7f/docs/integration.md#changed-keys) and [security limits](https://github.com/atb00ker/rsauth/blob/2913ea388bc9fb95cac00487dab4ef5bc7226e7f/SECURITY.md#end-to-end-encryption).
+Turn on **Stop Sharing When a Key Changes** under **Enable E2EE** to pause sharing with anyone whose key changes until you compare the new code. The setting applies to all your devices. It also protects lists you joined. It cannot take back data already delivered. See [RSAuth's guidance on changed keys](https://github.com/atb00ker/rsauth/blob/2913ea388bc9fb95cac00487dab4ef5bc7226e7f/docs/integration.md#changed-keys) and [security limits](https://github.com/atb00ker/rsauth/blob/2913ea388bc9fb95cac00487dab4ef5bc7226e7f/SECURITY.md#end-to-end-encryption).
 
 Each device stores an encrypted RSAuth key ring with its synced records. An unlocked account can read matching cached list keys offline. Sync and sharing changes require a fresh round with the server. An owner can renew the keys of several lists in one request when removing a member from them.
 
@@ -121,15 +121,15 @@ The MCP client and Copilot plugin read list key changes together in one paged RS
 
 ## Switching Rules
 
-Changing **Who Can Open My Data** changes vault access, with key rotation when moving to **Only My Devices**. Sync uses sealed records in both directions. Keep a recovery method before closing server access. CalDAV, WebDAV and DAVx⁵ have their own storage and transport rules. Taskies requires server access in its Taskies accounts before it permits a plain calendar account to coexist on the same device.
+Changing **Who Can Open My Data** changes vault access, with key rotation when you turn on **Enable E2EE**. Sync uses sealed records in both directions. Keep a recovery method before closing server access. CalDAV, WebDAV and DAVx⁵ have their own storage and transport rules. Taskies requires server access in its Taskies accounts before it permits a plain calendar account to coexist on the same device.
 
 ### Replacing the Key
 
-For **Only My Devices**, replace the data key after losing an unlocked device or exposing a passphrase. The account receives a new sharing key. An unlocked device can resume rewriting records after an interruption. The attachment files stay as they are. Add password and security-key unlock methods again as needed.
+With E2EE enabled, replace the data key after losing an unlocked device or exposing a passphrase. The account receives a new sharing key. An unlocked device can resume rewriting records after an interruption. The attachment files stay as they are. Add password and security-key unlock methods again as needed.
 
 ## Recovery and Loss
 
-Back up the server's `AUTH_ENCRYPTION_KEY` separately from the database, and keep it available for a server restore. Losing it can make a server-openable account irrecoverable when no device or other unlock method still has access. For **Only My Devices**, store a recovery key safely. An unlocked device can export a backup before you reset an account. Starting over removes the old synced data and the server's old vault records. It cannot recover data from an old key that no one has.
+Back up the server's `AUTH_ENCRYPTION_KEY` separately from the database, and keep it available for a server restore. Losing it can make a server-openable account irrecoverable when no device or other unlock method still has access. With E2EE enabled, store a recovery key safely. An unlocked device can export a backup before you reset an account. Starting over removes the old synced data and the server's old vault records. It cannot recover data from an old key that no one has.
 
 ## Server Backups
 

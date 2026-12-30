@@ -24,7 +24,7 @@ Links to the source code and docs (Settings > About, the CalDAV and EteSync help
 
 ## Taskies Account Data
 
-Taskies seals synced records and files before sending them. By default, the account permits the server to open them for supported work. Choose **Only My Devices** in account settings to restrict who can open them. Metadata such as record IDs, versions and sharing membership remains visible to the server. An integration you use can receive the data it needs, such as a question and selected tasks sent to your configured AI provider. See [Data on the Server](./server-data.md).
+Taskies seals synced records and files before sending them. By default, the account permits the server to open them for supported work. Turn on **Enable E2EE** in account settings to restrict who can open them. Metadata such as record IDs, versions and sharing membership remains visible to the server. An integration you use can receive the data it needs, such as a question and selected tasks sent to your configured AI provider. See [Data on the Server](./server-data.md).
 
 ## How It Is Enforced
 

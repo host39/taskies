@@ -453,7 +453,7 @@ describe("accounts", () => {
   test("each Taskies account says who can open it", () => {
     const html = detail();
     expect(html).toContain("Who Can Open My Data");
-    expect(html).toContain("Enable End-to-End Encryption");
+    expect(html).toContain("Enable E2EE");
     expect(html).toContain("the server can open your data");
     expect(html).not.toContain("Stop Sharing When a Key Changes");
     expect(html).toMatch(/role="switch"[^>]*aria-checked="false"/);

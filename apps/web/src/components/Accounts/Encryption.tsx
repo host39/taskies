@@ -172,7 +172,7 @@ export function Encryption({ account }: { account: Account }) {
     <PrefGroup title="Who Can Open My Data">
       <PrefSwitch
         icon={<LuLock aria-hidden size={24} />}
-        title="Enable End-to-End Encryption"
+        title="Enable E2EE"
         summary={
           personal
             ? "The server cannot read your tasks, notes or files, and cannot help you get them back."
@@ -1126,7 +1126,7 @@ function RecoveryDialog({
 /**
  * A new key for the account: a new passphrase, the recovery key to save, then the change and the
  * encryption of everything again, which goes on in the settings page if this is closed. With
- * `closing` it is the switch to "Only my devices can open it", which needs a new key because the
+ * `closing` it is the switch to "Enable E2EE", which needs a new key because the
  * server had the old one.
  */
 function ReplaceDialog({
@@ -1191,7 +1191,7 @@ function ReplaceDialog({
         open={open}
         label={
           closing
-            ? `Only your devices open ${account.name}`
+            ? `Enable E2EE for ${account.name}`
             : `Replace the encryption key of ${account.name}`
         }
         onClose={busy ? () => undefined : reset}
