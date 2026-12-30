@@ -1,8 +1,12 @@
 # Local Development Skills
 
-A copy of release 4 of the development guidance in DotMCP (`atb00ker/dotmcp`), from commit `c39fdf05ae3579776a33f5c97c088a0366a0679745f462c7462ea72b89275c22`.
+A copy of release 4 of the development guidance in DotMCP (`atb00ker/dotmcp`), from commit `149bb49417fb5e0db4ae9ed31320947a124252abb45f9543dbafc084e5135473` of 2026-12-29.
 
 Do not edit the files listed here. Change them in DotMCP, which refreshes this copy. Skills that are not listed belong to this repository.
+
+## Left Out
+
+This repository is public, so the copy leaves out the security audit skill, every row and sentence that points to it, and the list of decoded words in the Voice Input section of `shared/WRITING.md`.
 
 ## Versions
 
