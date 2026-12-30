@@ -793,7 +793,7 @@ class Run {
     );
     for (const accepted of response.accepted) {
       const row = sent.get(syncKey(this.account, accepted.kind as Kind, accepted.id));
-      if (row) this.accept(accepted, row.data, row.base === 0);
+      if (row) this.accept(accepted, row.data, row.createIfMissing === true);
     }
     for (const rejected of response.rejected) {
       if (sent.has(syncKey(this.account, rejected.kind as Kind, rejected.id)))
