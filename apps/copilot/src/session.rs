@@ -18,6 +18,7 @@ use zeroize::Zeroizing;
 const USERNAME: &str = "username";
 const PASSWORD: &str = "password";
 const EMAIL_CODE: &str = "email-code";
+const CAPTCHA_RESPONSE: &str = "captcha-response";
 const SECOND_FACTOR: &str = "second-factor";
 const PASSPHRASE: &str = "passphrase";
 /// The secret that holds the active [`Connection`].
@@ -63,6 +64,31 @@ struct Known {
     server: String,
     username: String,
     device: String,
+}
+
+#[derive(Default, Deserialize, Serialize)]
+struct MailSignIn {
+    device: Option<signin::KnownEmailDevice>,
+    requests: Vec<signin::EmailRequest>,
+}
+
+impl MailSignIn {
+    fn key(server: &str, email: &str) -> String {
+        format!("mail.{}", Memory::place(server, &email.to_lowercase()))
+    }
+
+    async fn load(device: &impl Device, server: &str, email: &str) -> BridgeResult<Self> {
+        let Some(text) = device.secret(&Self::key(server, email)).await? else {
+            return Ok(Self::default());
+        };
+        let text = Zeroizing::new(text);
+        serde_json::from_str(&text).map_err(|_| BridgeError::Tampered)
+    }
+
+    async fn save(&self, device: &impl Device, server: &str, email: &str) -> BridgeResult<()> {
+        let text = Zeroizing::new(serde_json::to_string(self).map_err(|_| BridgeError::Tampered)?);
+        device.keep(&Self::key(server, email), Some(&text)).await
+    }
 }
 
 /// One device's connection to Taskies, with the records in memory.
@@ -227,14 +253,50 @@ async fn sign_in(
             (signed.session, Some(signed.export_key))
         }
         (None, Some(code)) if code.trim().eq_ignore_ascii_case("SEND") => {
-            signin::request_email(server, username, AGENT).await?;
+            let mut mail = MailSignIn::load(device, address, username).await?;
+            let proof = take(device, CAPTCHA_RESPONSE).await?;
+            let request = signin::request_email(
+                server,
+                username,
+                mail.device.as_ref(),
+                proof.as_ref().map(|value| value.as_str()),
+                AGENT,
+            )
+            .await?;
+            mail.requests
+                .retain(|request| request.current(server.now()));
+            mail.requests.insert(0, request);
+            mail.requests.truncate(2);
+            mail.save(device, address, username).await?;
             return Err(BridgeError::Usage(
                 "Check your email. Enter the complete code and any second factor, then try again."
                     .into(),
             ));
         }
         (None, Some(code)) => {
-            let session = signin::email(server, username, &code, AGENT, second).await?;
+            let mail = MailSignIn::load(device, address, username).await?;
+            let code = code.trim();
+            let earlier = code
+                .split_once(char::is_whitespace)
+                .filter(|(word, _)| word.eq_ignore_ascii_case("PREVIOUS"))
+                .map(|(_, code)| code);
+            let request = mail
+                .requests
+                .get(usize::from(earlier.is_some()))
+                .ok_or_else(|| {
+                    BridgeError::Usage(
+                        "No matching email request. Request a fresh code with SEND.".into(),
+                    )
+                })?;
+            let session = signin::email(
+                server,
+                username,
+                earlier.unwrap_or(code),
+                request,
+                AGENT,
+                second,
+            )
+            .await?;
             (session, None)
         }
         (None, None) => return Err(BridgeError::SecondStep),
@@ -247,8 +309,25 @@ async fn sign_in(
     let replaced = replace(device, server, address, place, saved, &session).await;
     if replaced.is_err() {
         signin::sign_out(server, &session.token).await;
+    } else if let Some(email) = &session.email {
+        let _ = remember_email_device(device, server, address, email, &session).await;
     }
     Ok((replaced?, export_key))
+}
+
+async fn remember_email_device(
+    device: &impl Device,
+    server: &impl Api,
+    address: &str,
+    email: &str,
+    session: &signin::Session,
+) -> BridgeResult<()> {
+    let token = signin::known_email_device(server, session).await?;
+    let mail = MailSignIn {
+        device: Some(token),
+        requests: Vec::new(),
+    };
+    mail.save(device, address, email).await
 }
 
 async fn by_password(

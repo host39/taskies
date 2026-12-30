@@ -28,18 +28,25 @@ export function KeyNotices({
   client: Sharing;
 }) {
   const shares = Object.entries(readState(account.state).shares ?? {});
+  const byPerson = new Map<string, KeyNotice[]>();
+  for (const notice of notices) {
+    const current = byPerson.get(notice.account);
+    if (current) current.push(notice);
+    else byPerson.set(notice.account, [notice]);
+  }
+
   return (
     <ul className="space-y-2 py-1" aria-label={`Sharing Changes for ${account.name}`}>
-      {notices.map((notice) => {
+      {[...byPerson].map(([person, changes]) => {
         const name =
-          invitations.find((item) => item.owner === notice.account)?.ownerName ??
-          shares.find(([, share]) => share.owner === notice.account)?.[1].ownerName;
-        const list = shares.find(([, share]) => share.people?.includes(notice.account))?.[0];
+          invitations.find((item) => item.owner === person)?.ownerName ??
+          shares.find(([, share]) => share.owner === person)?.[1].ownerName;
+        const list = shares.find(([, share]) => share.people?.includes(person))?.[0];
         return (
           <Change
-            key={`${notice.account}-${notice.code}-${notice.change}`}
+            key={person}
             account={account.id}
-            notice={notice}
+            notices={changes}
             owner={name}
             list={list}
             client={client}
@@ -52,17 +59,19 @@ export function KeyNotices({
 
 function Change({
   account,
-  notice,
+  notices,
   owner,
   list,
   client,
 }: {
   account: string;
-  notice: KeyNotice;
+  notices: KeyNotice[];
   owner?: string;
   list?: string;
   client: Sharing;
 }) {
+  const notice = notices.find(({ change }) => change !== "server_can_open") ?? notices[0];
+  const dismissible = notices.find(({ held, change }) => !held || change === "server_can_open");
   const sync = useSync();
   const { run } = useUi();
   const [member, setMember] = useState<string>();
@@ -105,7 +114,9 @@ function Change({
   return (
     <li className="space-y-2 rounded-lg border border-line p-2.5 text-sm wrap-anywhere">
       <strong className="font-semibold">{name}</strong>
-      <p>{REASONS[notice.change]}</p>
+      {notices.map(({ change }) => (
+        <p key={change}>{REASONS[change]}</p>
+      ))}
       {notice.held && <p>Sharing is paused until you compare codes.</p>}
       {person ? (
         <KeyCheck
@@ -128,14 +139,14 @@ function Change({
             >
               Compare Code
             </button>
-            {!notice.held && (
+            {dismissible && (
               <button
                 type="button"
                 className="outline-button h-8 px-3 pointer-coarse:h-11"
                 disabled={busy}
-                onClick={() => act((groups) => groups.dismissNotice(notice))}
+                onClick={() => act((groups) => groups.dismissNotice(dismissible))}
               >
-                Dismiss
+                {notice.held ? "Dismiss Access Notice" : "Dismiss"}
               </button>
             )}
           </div>

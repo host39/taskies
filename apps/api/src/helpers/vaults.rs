@@ -4,8 +4,10 @@ use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 
 use async_trait::async_trait;
-use rsauth::vault::{Access, Caller, KeyRing, Keys, Trust, to_group, to_keys, to_sharing};
-use rsauth::{AuthError, AuthResult, GroupId, JobVault, RsAuth, UserId, VaultStatus};
+use rsauth::vault::{
+    Access, Caller, GroupState, KeyRing, Keys, Trust, to_group, to_keys, to_sharing,
+};
+use rsauth::{AuthError, AuthResult, GroupId, JobSharing, JobVault, RsAuth, UserId, VaultStatus};
 use sqlx::{PgConnection, Postgres, Transaction};
 use taskies_core::domains::sync::repositories::{CheckedVault, JobRecords, OpenAccount, VaultJob};
 use taskies_core::{DomainError, DomainResult, Vaults};
@@ -50,13 +52,8 @@ impl AuthVaults {
             .map_err(|_| AuthError::ServerKeyLost)?;
         let mut answers = Vec::new();
         for id in ids {
-            match sharing.group(id, None).await {
-                // Only a private list has its own account slot. Never open a member grant.
-                Ok(view) if view.own.is_some() && view.headers.is_empty() => {
-                    answers.push((id.to_string(), Some(to_group(&view))));
-                }
-                Ok(_) | Err(AuthError::NotFound { .. }) => {}
-                Err(error) => return Err(error),
+            if let Some(group) = private_group(&sharing, id).await? {
+                answers.push((id.to_string(), Some(group)));
             }
         }
         let caller = Caller {
@@ -72,6 +69,39 @@ impl AuthVaults {
             tracing::warn!(group, %error, "api.vault.milestones.group-refused");
         }
         Ok((ring, trust))
+    }
+}
+
+async fn private_group(sharing: &JobSharing<'_>, id: GroupId) -> AuthResult<Option<GroupState>> {
+    let Some(mut group) = private_group_page(sharing, id, None, None).await? else {
+        return Ok(None);
+    };
+    let mut position = (0, 0);
+    while let Some(rest) = group.rest {
+        if rest.from < position.0 || rest.past < position.1 || (rest.from, rest.past) == position {
+            return Err(AuthError::ServerKeyLost);
+        }
+        position = (rest.from, rest.past);
+        let Some(next) = private_group_page(sharing, id, Some(rest.from), Some(rest.past)).await?
+        else {
+            return Ok(None);
+        };
+        group.extend(next);
+    }
+    Ok(Some(group))
+}
+
+async fn private_group_page(
+    sharing: &JobSharing<'_>,
+    id: GroupId,
+    from: Option<i64>,
+    past: Option<i64>,
+) -> AuthResult<Option<GroupState>> {
+    match sharing.group(id, from, past).await {
+        // A list can be shared between pages. Never open a member grant.
+        Ok(view) if view.own.is_some() && view.headers.is_empty() => Ok(Some(to_group(&view))),
+        Ok(_) | Err(AuthError::NotFound { .. }) => Ok(None),
+        Err(error) => Err(error),
     }
 }
 

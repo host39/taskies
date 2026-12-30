@@ -1,50 +1,53 @@
+import { EarlierMail } from "@web/components/Accounts/EarlierMail";
 import { CodeServer, describe, Failure, Field } from "@web/components/Accounts/Field";
+import { useNow } from "@web/components/Time/useNow";
 import {
   AuthError,
   claimSetup,
   emailStart,
   emailVerify,
   isStep,
+  MAIL_RESEND_DELAY,
+  type MailDelivery,
   type MfaStep,
+  mailCaptcha,
   type SignIn,
+  trackMail,
 } from "@web/sync/auth";
 import { forget, remember } from "@web/sync/email";
 import { browserStore, type Intent } from "@web/sync/signin";
 import { type FormEvent, useEffect, useId, useState } from "react";
 
+type Problem = { message: string; field?: string } | null;
+type Mail = { delivery: MailDelivery; previous?: MailDelivery };
+
 type EmailSignInProps = {
   url: string;
   intent: Intent;
-  /** A first run: the account becomes the administrator with this token after the code. */
+  emailCaptcha: boolean;
   setupToken?: string;
-  /** Called with the session; `claimed` once the setup token made it the administrator. */
   onSession: (session: SignIn, claimed: boolean) => Promise<void>;
-  /** The account needs a second step after the code; `done` finishes with its session. */
   onStep: (step: MfaStep, done: (session: SignIn) => Promise<void>) => void;
   onCancel: () => void;
-  /** Starts on the code step for this address (tests). */
-  sentTo?: string;
+  initial?: { email: string; delivery: MailDelivery };
 };
 
-/**
- * Email sign-in: the address, then the code from the mail. The mail's link opens the
- * `/auth/email` page instead, which finishes the same sign-in in whichever tab opens it.
- */
 export function EmailSignIn({
   url,
   intent,
+  emailCaptcha,
   setupToken,
   onSession,
   onStep,
   onCancel,
-  sentTo,
+  initial,
 }: EmailSignInProps) {
   const id = useId();
-  const [email, setEmail] = useState(sentTo ?? "");
-  const [sent, setSent] = useState(sentTo !== undefined);
-  const [code, setCode] = useState("");
+  const [email, setEmail] = useState(initial?.email ?? "");
+  const [sent, setSent] = useState<Mail | null>(initial ?? null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<{ message: string; field?: string } | null>(null);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<Problem>(null);
   const [waitUntil, setWaitUntil] = useState(0);
 
   useEffect(() => {
@@ -66,30 +69,34 @@ export function EmailSignIn({
     }
   };
 
-  const start = (event: FormEvent) => {
-    event.preventDefault();
+  const send = async () => {
+    if (busy || waitUntil > 0) return;
     if (setupToken !== undefined && !setupToken.trim()) {
       setError({ message: "Enter the setup token first.", field: "setupToken" });
       return;
     }
-    void attempt(async () => {
-      const ttl = await emailStart(url, email);
+    setSending(true);
+    await attempt(async () => {
+      const captcha = await mailCaptcha(url, emailCaptcha);
+      const result = await emailStart(url, { email, captcha });
+      const delivery = trackMail(result);
       const storage = browserStore("local");
       if (storage) {
         remember(
           storage,
           { server: url, email: email.trim(), intent, setup: setupToken !== undefined },
-          ttl
+          result.expiresInSecs,
+          delivery.sentAt
         );
       }
-      setSent(true);
+      setSent((previous) => ({ delivery, previous: previous?.delivery }));
     });
+    setSending(false);
   };
 
-  const verify = (event: FormEvent) => {
-    event.preventDefault();
-    void attempt(async () => {
-      const outcome = await emailVerify(url, { email, code });
+  const verify = (code: string, request: string) =>
+    attempt(async () => {
+      const outcome = await emailVerify(url, { email, code, request });
       const storage = browserStore("local");
       if (storage) forget(storage);
       const done = async (session: SignIn) => {
@@ -100,41 +107,110 @@ export function EmailSignIn({
       if (isStep(outcome)) onStep(outcome, done);
       else await done(outcome);
     });
-  };
 
-  if (!sent) {
+  const disabled = busy || waitUntil > 0;
+  const sendLabel = emailCaptcha ? "Checking and Sending…" : "Sending Email…";
+  if (sent) {
     return (
-      <form onSubmit={start} className="space-y-3" aria-label="Sign In with an Email Code">
-        <Field id={`${id}-email`} label="Email Address">
-          <input
-            id={`${id}-email`}
-            type="email"
-            className="text-field"
-            autoComplete="email"
-            required
-            value={email}
-            aria-invalid={error?.field === "email" ? true : undefined}
-            onChange={(event) => setEmail(event.target.value)}
-          />
-        </Field>
-        <Failure error={error} />
-        <div className="pref-actions">
-          <button type="button" className="secondary-button" onClick={onCancel}>
-            Cancel
-          </button>
-          <button type="submit" className="primary-button" disabled={busy || waitUntil > 0}>
-            Email Me a Code
-          </button>
-        </div>
-      </form>
+      <EmailCodeForm
+        key={sent.delivery.request}
+        {...sent}
+        url={url}
+        email={email}
+        busy={disabled}
+        error={error}
+        sending={sending ? sendLabel : undefined}
+        onVerify={verify}
+        onResend={send}
+        onCancel={onCancel}
+        onBack={() => {
+          setSent(null);
+          setError(null);
+        }}
+      />
     );
   }
-
   return (
-    <form onSubmit={verify} className="space-y-3" aria-label="Enter the Code from the Mail">
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        void send();
+      }}
+      className="space-y-3"
+      aria-label="Sign In with an Email Code"
+    >
+      <Field id={`${id}-email`} label="Email Address">
+        <input
+          id={`${id}-email`}
+          type="email"
+          className="text-field"
+          autoComplete="email"
+          required
+          value={email}
+          readOnly={busy}
+          aria-invalid={error?.field === "email" ? true : undefined}
+          onChange={(event) => setEmail(event.target.value)}
+        />
+      </Field>
+      <Failure error={error} />
+      <div className="pref-actions">
+        <button type="button" className="secondary-button" onClick={onCancel} disabled={busy}>
+          Cancel
+        </button>
+        <button type="submit" className="primary-button" disabled={disabled}>
+          {sending ? sendLabel : "Email Me a Code"}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function EmailCodeForm({
+  url,
+  email,
+  delivery,
+  previous,
+  busy,
+  error,
+  sending,
+  onVerify,
+  onResend,
+  onCancel,
+  onBack,
+}: Mail & {
+  url: string;
+  email: string;
+  busy: boolean;
+  error: Problem;
+  sending?: string;
+  onVerify: (code: string, request: string) => Promise<void>;
+  onResend: () => Promise<void>;
+  onCancel: () => void;
+  onBack: () => void;
+}) {
+  const id = useId();
+  const now = useNow();
+  const [code, setCode] = useState("");
+  const [earlier, setEarlier] = useState(false);
+  const selected = earlier ? (previous ?? delivery) : delivery;
+  const expired = now >= selected.expiresAt;
+  const resend = Math.max(0, Math.ceil((delivery.sentAt + MAIL_RESEND_DELAY - now) / 1000));
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (busy || Date.now() >= selected.expiresAt) return;
+    void onVerify(code, selected.request);
+  };
+  return (
+    <form onSubmit={submit} className="space-y-3" aria-label="Enter the Code from the Mail">
       <p className="text-sm text-muted" role="status">
-        If {email.trim()} can sign in here, a code is on its way. Type it below, or open the link in
-        the mail in this browser.
+        {expired ? (
+          "The code expired. Request a new email."
+        ) : (
+          <>
+            If {email.trim()} can sign in here, a code is on its way. Type it below, or open the
+            link in the mail in this browser.
+          </>
+        )}
       </p>
       <Field id={`${id}-code`} label="Code">
         <input
@@ -144,6 +220,7 @@ export function EmailSignIn({
           // biome-ignore lint/a11y/noAutofocus: the code step follows the address the user just sent
           autoFocus
           required
+          disabled={busy || expired}
           placeholder="ABCD-EFGH"
           maxLength={16}
           value={code}
@@ -151,24 +228,30 @@ export function EmailSignIn({
           onChange={(event) => setCode(event.target.value)}
         />
       </Field>
+      {previous && <EarlierMail checked={earlier} disabled={busy} onChange={setEarlier} />}
       <CodeServer url={url} />
       <Failure error={error} />
       <div className="pref-actions">
         <button
           type="button"
           className="pref-text-button justify-center sm:mr-auto"
-          onClick={() => {
-            setSent(false);
-            setCode("");
-            setError(null);
-          }}
+          disabled={busy}
+          onClick={onBack}
         >
           Use Another Address
         </button>
         <button type="button" className="secondary-button" onClick={onCancel}>
           Cancel
         </button>
-        <button type="submit" className="primary-button" disabled={busy || waitUntil > 0}>
+        <button
+          type="button"
+          className="secondary-button"
+          disabled={busy || resend > 0}
+          onClick={() => void onResend()}
+        >
+          {sending ?? (resend ? `Resend in ${resend}s` : "Resend Email")}
+        </button>
+        <button type="submit" className="primary-button" disabled={busy || expired}>
           Sign In
         </button>
       </div>

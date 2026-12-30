@@ -19,8 +19,8 @@ use taskies_mcp::client::Server;
 use taskies_tools::rpc::{Call, Outcome};
 
 use crate::helpers::testing::{
-    PASSWORD, PUBLIC_URL, call, is_sealed_record, lock_out, mfa_app, opaque_app, opaque_proof,
-    opaque_sign_up, reach,
+    PASSWORD, PUBLIC_URL, call, email_captcha, is_sealed_record, lock_out, mfa_app, opaque_app,
+    opaque_proof, opaque_sign_up, reach,
 };
 
 const EMAIL: &str = "alice@example.com";
@@ -167,9 +167,16 @@ impl Plugin {
     async fn request_code(&mut self, fakes: &Fakes) {
         let sent = fakes.mailer.sent().len();
         self.enter("username", EMAIL);
+        let proof = email_captcha(&self.app).await;
+        self.enter("captcha-response", &proof);
         self.enter("email-code", "SEND");
-        assert!(matches!(self.today().await, Err(BridgeError::Usage(_))));
+        let requested = self.today().await;
+        assert!(
+            matches!(&requested, Err(BridgeError::Usage(message)) if message.starts_with("Check your email.")),
+            "{requested:?}"
+        );
         assert!(!self.entered("email-code"));
+        assert!(!self.entered("captcha-response"));
         assert!(!self.entered("session"));
         let mail = new_mail(fakes, sent, Purpose::SignIn).await;
         self.enter("email-code", mail.code());

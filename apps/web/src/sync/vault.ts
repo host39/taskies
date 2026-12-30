@@ -2,7 +2,15 @@
 // `docs/e2ee.md`, "Key Vault"). It reads the header and sends what `@taskies/wasm/crypto` makes.
 // Change and rotate bodies hold the proof of key possession, so nothing here logs a body.
 
-import { vaultRetiredListBodySchema, vaultRetiredPageSize } from "@rsauth/contracts";
+import {
+  type ApproveVaultTransferRequest,
+  authRoutes,
+  type VaultTransferOffer,
+  vaultRetiredListBodySchema,
+  vaultRetiredPageSize,
+  vaultTransferBodySchema,
+  vaultTransferOfferBodySchema,
+} from "@rsauth/contracts";
 import { errorResponseSchema } from "@taskies/contracts";
 import type {
   NewVault,
@@ -42,6 +50,7 @@ const headerSchema = z.object({
 });
 
 const nextSchema = z.object({ data: z.object({ epoch: z.number().int().min(1) }) });
+const encryptionPolicy = z.object({ data: z.object({ endToEndByDefault: z.boolean() }) });
 const serverSchema = z.object({ data: z.object({ publicKey: z.string() }) });
 const openedSchema = z.object({ data: z.object({ kid: z.string(), sealed: z.string() }) });
 
@@ -76,11 +85,16 @@ async function failure(response: Response): Promise<VaultFailure> {
   if (response.status === 401 && !PROOFS.has(code ?? "")) {
     return new VaultFailure("Your session ended. Sign in again.", "signedOut", code);
   }
-  if (response.status === 429) {
+  if (response.status === 429 || code === "VAULT_TRANSFER_PENDING") {
     const header = Number(response.headers.get("retry-after"));
     const detail = body?.details?.retryAfterSecs;
-    const seconds = typeof detail === "number" ? detail : header > 0 ? header : 60;
-    return new VaultFailure(text, "error", code, seconds * 1000);
+    const seconds =
+      typeof detail === "number" && Number.isFinite(detail) && detail > 0
+        ? detail
+        : Number.isFinite(header) && header > 0
+          ? header
+          : 60;
+    return new VaultFailure(text, "error", code, seconds * 1000, response.status);
   }
   return new VaultFailure(text, "error", code, undefined, response.status);
 }
@@ -137,6 +151,11 @@ export class AuthRoutes {
 
 /** `/api/auth/vault` of a Taskies server. */
 export class TaskiesVault extends AuthRoutes implements Vault {
+  async endToEndByDefault(input: VaultInput): Promise<boolean> {
+    const response = await this.send(input, `/api${authRoutes.setup}`, "GET");
+    return (await parsed(response, encryptionPolicy)).data.endToEndByDefault;
+  }
+
   async get(input: VaultInput): Promise<VaultHeader | undefined> {
     const response = await this.send(input, VAULT, "GET");
     // `VAULT_MISSING`, or a server without the vault: either way there is none.
@@ -208,6 +227,28 @@ export class TaskiesVault extends AuthRoutes implements Vault {
   /** Deletes everything stored under the key `kid`, for somebody who cannot unlock it. */
   async startOver(input: VaultInput, kid: string): Promise<void> {
     await this.tell(input, `${VAULT}/start-over`, "POST", { kid });
+  }
+
+  async startTransfer(input: VaultInput, offer: VaultTransferOffer): Promise<void> {
+    await this.tell(input, `/api${authRoutes.vaultTransfer}`, "POST", offer);
+  }
+
+  async transferOffer(input: VaultInput, requestId: string): Promise<VaultTransferOffer> {
+    const response = await this.send(input, `/api${authRoutes.vaultTransferOffer}`, "POST", {
+      requestId,
+    });
+    return (await parsed(response, vaultTransferOfferBodySchema)).data;
+  }
+
+  async approveTransfer(input: VaultInput, approval: ApproveVaultTransferRequest): Promise<void> {
+    await this.tell(input, `/api${authRoutes.approveVaultTransfer}`, "POST", approval);
+  }
+
+  async collectTransfer(input: VaultInput, requestId: string): Promise<string | null> {
+    const response = await this.send(input, `/api${authRoutes.collectVaultTransfer}`, "POST", {
+      requestId,
+    });
+    return (await parsed(response, vaultTransferBodySchema)).data.sealed;
   }
 
   async used(input: VaultInput, slot: string): Promise<void> {

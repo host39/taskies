@@ -20,7 +20,13 @@ val syncWorkerAssets = layout.buildDirectory.dir("generated/syncWorker/androidTe
 val generateSyncWorkerFixture = tasks.register<Exec>("generateSyncWorkerFixture") {
     val generator = rootProject.file("../../tests/sync-worker.mjs")
     val bindings = rootProject.file("../../../../packages/wasm/pkg")
-    inputs.files(generator, bindings.resolve("taskies_crypto_wasm.js"), bindings.resolve("taskies_crypto_wasm_bg.wasm"))
+    inputs.files(
+        generator,
+        bindings.resolve("taskies_crypto_wasm.js"),
+        bindings.resolve("taskies_crypto_wasm_bg.wasm"),
+        bindings.resolve("taskies_wasm.js"),
+        bindings.resolve("taskies_wasm_bg.wasm"),
+    )
     outputs.file(syncWorkerAssets.map { it.file("sync-worker.json") })
     commandLine("node", generator.absolutePath, syncWorkerAssets.get().asFile.absolutePath)
 }

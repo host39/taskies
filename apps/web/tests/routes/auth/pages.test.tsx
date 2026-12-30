@@ -71,6 +71,11 @@ describe("recover page", () => {
       return Response.json({
         data: {
           needsSetup: false,
+          accessTokenChoice: false,
+          emailCaptcha: false,
+          endToEndByDefault: false,
+          administratorMfaReset: false,
+          administratorPasswordEnrollment: false,
           passwordMinLength: 18,
           registration: "off",
           methods: ["password", "email"],

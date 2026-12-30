@@ -34,6 +34,10 @@ export function isCryptoError(error: unknown, name: CryptoErrorName): boolean {
   return error instanceof Error && error.name === name;
 }
 
+export function combineGroupPages(pages: unknown[]): unknown {
+  return wasm.combineGroupPages(pages);
+}
+
 /** Passphrases are compared as Unicode NFC, so every device types the same bytes. */
 function normal(passphrase: string): string {
   return passphrase.normalize("NFC");
@@ -155,6 +159,7 @@ export type ListKeys = {
   revision(): number;
   unsaved(): SharingUpdate | undefined;
   saved(revision: number): void;
+  acceptRestore(): void;
 
   plan(operations: ListOperation[]): { people: string[] } | { request: unknown } | undefined;
   know(asked: string[], found: { account: string; publicKey: PublicKey }[]): void;
@@ -426,6 +431,14 @@ export function createVault(
   start: number
 ): { vault: NewVault; keys: VaultKeys } {
   return wasm.createVault(account, serverKey, start);
+}
+
+export function createPrivateVault(account: string): {
+  vault: NewVault;
+  keys: VaultKeys;
+  recovery: string;
+} {
+  return wasm.createPrivateVault(account);
 }
 
 /** Where to keep what this device remembers of an account (`Memory`). */

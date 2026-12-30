@@ -2,9 +2,9 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use rsauth::vault::{
-    Access, Caller, Changed, Current, Familiarity, GroupHeader, GroupPage, Header, Identity,
-    KeyRing, Keys, Operation, People, Plan, Planned, PublicKey, RetiredKey, Rotation, Round,
-    Sharing, State, Trust, VaultError,
+    Access, Caller, Changed, Current, Familiarity, GroupHeader, GroupPage, GroupState, Header,
+    Identity, KeyRing, Keys, Operation, People, Plan, Planned, PublicKey, RetiredKey, Rotation,
+    Round, Sharing, State, Trust, VaultError,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -12,6 +12,17 @@ use wasm_bindgen::prelude::{JsValue, wasm_bindgen};
 
 use crate::vault::{cached, epoch, keys, replacement};
 use crate::{error_name, invalid, read, system, thrown, write};
+
+#[wasm_bindgen(js_name = combineGroupPages)]
+pub fn combine_group_pages(pages: JsValue) -> Result<JsValue, JsValue> {
+    let pages: Vec<GroupState> = read(pages)?;
+    let mut pages = pages.into_iter();
+    let mut group = pages.next().ok_or_else(|| invalid("Missing group page."))?;
+    for next in pages {
+        group.extend(next);
+    }
+    write(&group)
+}
 
 struct Owner {
     keys: Keys,
@@ -286,6 +297,11 @@ impl ListKeys {
         Ok(())
     }
 
+    #[wasm_bindgen(js_name = acceptRestore)]
+    pub fn accept_restore(&mut self) {
+        self.trust.accept_restore();
+    }
+
     pub fn plan(&mut self, operations: JsValue) -> Result<JsValue, JsValue> {
         self.plan = None;
         let operations: Vec<Operation> = read(operations)?;
@@ -479,9 +495,7 @@ impl ListKeys {
 
     #[wasm_bindgen(js_name = dismissNotice)]
     pub fn dismiss_notice(&mut self, account: &str) {
-        if !self.trust.held(account) {
-            self.trust.dismiss(account);
-        }
+        self.trust.dismiss(account);
     }
 
     #[wasm_bindgen(js_name = stopsOnChange)]

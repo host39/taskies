@@ -53,6 +53,7 @@ async function entry(id, name, description) {
       { name: "username", label: "Username or Email Address" },
       { name: "password", label: "Password", optional: true },
       { name: "email-code", label: "Email Code (Enter SEND to Request One)", optional: true },
+      { name: "captcha-response", label: "CAPTCHA Response", optional: true },
       { name: "second-factor", label: "Authenticator or Recovery Code", optional: true },
       {
         name: "passphrase",

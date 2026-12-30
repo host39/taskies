@@ -1,5 +1,6 @@
 // RSAuth owns the browser key, sign-in identity and cross-tab notifications (ADR-030).
 import { forgetKept, type KeptKeys, keepUnlocked } from "@rsauth/vault/kept";
+import { cachedKey, exportedKey } from "@web/sync/keys";
 import type { DataKey } from "@web/sync/types";
 
 type Session = { keys: KeptKeys; url: string; subject: string };
@@ -28,13 +29,11 @@ export class BrowserKeys {
     this.sessions.set(id, { keys, url, subject });
     const stored = await keys.load();
     if (!stored || this.sessions.get(id)?.keys !== keys) return;
-    const [kid, key, extra] = stored.split(".");
-    if (kid && key && extra === undefined) return { kid, key };
+    return cachedKey(stored);
   }
 
   async save(id: string, key: DataKey) {
-    // The pinned client accepts the two base64url strings in its Keys format.
-    await this.sessions.get(id)?.keys.save(`${key.kid}.${key.key}`);
+    await this.sessions.get(id)?.keys.save(exportedKey(key));
   }
 
   async drop(id: string) {

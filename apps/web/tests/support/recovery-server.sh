@@ -104,7 +104,7 @@ check_unavailable oidc "${no_password[@]}" "${no_mail[@]}" \
 
 # All scenarios share one loopback client. Leave enough headroom for setup and
 # enrollment calls while keeping a separate email-start limit for the retry test.
-start_api password,email AUTH_EMAIL_TTL_MINUTES=1 \
+start_api password,email AUTH_EMAIL_TTL_MINUTES=1 AUTH_EMAIL_CAPTCHA=true \
   AUTH_RATE_LIMIT_PER_MINUTE=180 AUTH_EMAIL_IP_PER_HOUR=30 \
   AUTH_MFA=true AUTH_MFA_KEY="$(openssl rand -base64 32 | tr "+/" "-_")" \
   AUTH_SMTP_URL=smtp://127.0.0.1:5592 AUTH_EMAIL_LINK_URL="$origin/auth/email" \

@@ -143,11 +143,19 @@ describe("signup decision", () => {
 });
 
 describe("password recovery", () => {
-  test("forgot posts the trimmed address and returns the code's lifetime", async () => {
-    const { calls, fetcher } = server(json({ data: { expiresInSecs: 600 } }, 202));
-    expect(await forgotPassword(SERVER, " jane@example.com ", fetcher)).toBe(600);
+  test("forgot posts the address and captcha, then returns the request and lifetime", async () => {
+    const { calls, fetcher } = server(
+      json({ data: { expiresInSecs: 600, request: "request-1" } }, 202)
+    );
+    expect(
+      await forgotPassword(
+        SERVER,
+        { email: " jane@example.com ", captcha: "captcha-answer" },
+        fetcher
+      )
+    ).toEqual({ expiresInSecs: 600, request: "request-1" });
     expect(calls[0]?.url).toBe(`${SERVER}/api/auth/password/forgot`);
-    expect(calls[0]?.body).toEqual({ email: "jane@example.com" });
+    expect(calls[0]?.body).toEqual({ email: "jane@example.com", captcha: "captcha-answer" });
   });
 
   const ENDED = { passkeysEnded: 1, signInEmail: "jane@example.com", contentNeedsKey: true };
@@ -170,17 +178,27 @@ describe("password recovery", () => {
 
   test("reset sends the code with its address, or the token alone", async () => {
     const { calls, fetcher } = server(json(RESET), json(RESET));
-    await resetPassword(SERVER, { email: " jane@example.com ", code: " ABCD-EFGH-E35D " }, fetcher);
+    await resetPassword(
+      SERVER,
+      { email: " jane@example.com ", code: " ABCD-EFGH-E35D ", request: "request-1" },
+      fetcher
+    );
     expect(await resetPassword(SERVER, { token: LINK }, fetcher)).toEqual(RESET.data);
     expect(calls[0]?.url).toBe(`${SERVER}/api/auth/password/reset`);
-    expect(calls[0]?.body).toEqual({ email: "jane@example.com", code: "ABCDEFGH" });
+    expect(calls[0]?.body).toEqual({
+      email: "jane@example.com",
+      code: "ABCDEFGH",
+      request: "request-1",
+    });
     expect(calls[1]?.body).toEqual({ token: LINK });
     expect(calls[1]?.init.redirect).toBe("error");
   });
 
   test("rejects malformed input before sending a request", async () => {
     const { calls, fetcher } = server();
-    await expect(forgotPassword(SERVER, "not-an-address", fetcher)).rejects.toMatchObject({
+    await expect(
+      forgotPassword(SERVER, { email: "not-an-address" }, fetcher)
+    ).rejects.toMatchObject({
       name: "AuthError",
       status: 400,
       code: "VALIDATION_ERROR",
@@ -202,12 +220,16 @@ describe("password recovery", () => {
       ),
       json({ data: { expiresInSecs: "600" } }, 202)
     );
-    await expect(forgotPassword(SERVER, "jane@example.com", fetcher)).rejects.toMatchObject({
+    await expect(
+      forgotPassword(SERVER, { email: "jane@example.com" }, fetcher)
+    ).rejects.toMatchObject({
       status: 429,
       code: "RATE_LIMITED",
       wait: 30,
     });
-    await expect(forgotPassword(SERVER, "jane@example.com", fetcher)).rejects.toMatchObject({
+    await expect(
+      forgotPassword(SERVER, { email: "jane@example.com" }, fetcher)
+    ).rejects.toMatchObject({
       name: "AuthError",
       status: 202,
       message: "This does not look like a Taskies server.",
@@ -219,7 +241,7 @@ describe("password recovery", () => {
     await expect(
       resetPassword(
         "https://other.example",
-        { email: "jane@example.com", code: "ABCD-EFGH-E35D" },
+        { email: "jane@example.com", code: "ABCD-EFGH-E35D", request: "request-1" },
         fetcher
       )
     ).rejects.toMatchObject({ code: "INVALID_CODE", field: "code" });
@@ -246,6 +268,9 @@ describe("password recovery", () => {
         const setup = json({
           data: {
             needsSetup: false,
+            accessTokenChoice: false,
+            emailCaptcha: false,
+            endToEndByDefault: false,
             passwordMinLength: 15,
             registration: "off",
             methods: ["password", "email"],
@@ -316,6 +341,11 @@ describe("password recovery", () => {
       json({
         data: {
           needsSetup: false,
+          accessTokenChoice: false,
+          emailCaptcha: false,
+          endToEndByDefault: false,
+          administratorMfaReset: false,
+          administratorPasswordEnrollment: false,
           registration: "off",
           methods: ["password"],
           passwordRecovery: false,
@@ -350,7 +380,7 @@ describe("password recovery", () => {
     );
     const redeemed = await resetPassword(
       SERVER,
-      { email: "jane@example.com", code: "ABCD-EFGH-E35D" },
+      { email: "jane@example.com", code: "ABCD-EFGH-E35D", request: "request-1" },
       fetcher
     );
     const set = await finishRecovery(SERVER, redeemed, PASSWORD, fetcher, 15);

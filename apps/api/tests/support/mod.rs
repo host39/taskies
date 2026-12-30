@@ -11,8 +11,8 @@ use axum::http::{HeaderMap, Request, StatusCode};
 use http_body_util::BodyExt;
 use rsauth::base64url::encode;
 use rsauth::opaque::{Login, Registration, Server, generate_setup};
-use rsauth::ports::MfaCrypto;
-use rsauth::testing::{FAKE_ISSUER, FakeOpaque, Fakes};
+use rsauth::ports::{HmacHasher, MfaCrypto};
+use rsauth::testing::{FAKE_ISSUER, FakeOpaque, Fakes, solve_captcha};
 use rsauth::vault::{
     Caller, GroupPage, Identity, KeyRing, Keys, OsRandom, Random, RecoveryKey, Trust, new_id,
 };
@@ -126,7 +126,7 @@ async fn auth_with_registration(registration: Signups) -> RsAuth {
         .expect("valid auth config");
     // Group creation verifies the vault proof produced by the real RSAuth client.
     let mut ports = Fakes::new().ports();
-    ports.digest = Some(Arc::new(rsauth::ports::ShaDigest));
+    ports.vault.digest = Arc::new(rsauth::ports::ShaDigest);
     RsAuth::builder()
         .ports(ports)
         .config(config)
@@ -230,9 +230,8 @@ async fn signin_app_with(
     if setup.is_some() {
         ports.opaque = Some(Arc::new(Server::new()));
     }
-    // Exercise RSAuth's actual server-slot adapter with the real client.
-    ports.vault_keys = None;
-    ports.digest = Some(Arc::new(rsauth::ports::ShaDigest));
+    use_real_vault(&mut ports);
+    ports.keyed = Some(Arc::new(HmacHasher));
     ports.tokens = Arc::new(rsauth::ports::RandomTokens);
     let auth = RsAuth::builder()
         .ports(ports)
@@ -336,11 +335,8 @@ pub(crate) async fn opaque_server(
     }
     let settings = settings.build().expect("valid auth config");
     let mut ports = fakes.ports();
-    // Exercise RSAuth's actual server-slot adapter with the real client.
-    ports.vault_keys = None;
+    use_real_vault(&mut ports);
     ports.opaque = Some(Arc::new(Server::new()));
-    // The vault's proof verifier as real clients compute it (SHA-256), for vault changes.
-    ports.digest = Some(Arc::new(rsauth::ports::ShaDigest));
     // The token port also checks the proof that a sign-in is for this server.
     ports.tokens = Arc::new(rsauth::ports::RandomTokens);
     let auth = RsAuth::builder()
@@ -457,6 +453,13 @@ pub(crate) async fn call(
     }
     .expect("request");
     send(app.clone(), request).await
+}
+
+pub(crate) async fn email_captcha(app: &Router) -> String {
+    let response = call(app, "GET", "/api/auth/email/captcha", None, None).await;
+    assert_eq!(response.status, StatusCode::OK);
+    let challenge = serde_json::from_value(response.body).expect("challenge");
+    solve_captcha(&HmacHasher, &challenge)
 }
 
 /// Make the vault's initial sharing identity for the signed-in test account.
@@ -725,4 +728,14 @@ pub(crate) async fn opaque_sign_up(app: &Router, username: &str, password: &str)
         .as_str()
         .expect("token")
         .to_owned()
+}
+
+fn use_real_vault(ports: &mut rsauth::ports::Ports) {
+    let encryption = rsauth::EncryptionConfig::new(Fakes::ENCRYPTION_KEY).expect("test key");
+    ports.vault.keys = rsauth::ports::VaultKeys::new(
+        Arc::new(rsauth::ports::MfaCipher),
+        Arc::new(rsauth::ports::VaultBoxes),
+        &encryption,
+    );
+    ports.vault.digest = Arc::new(rsauth::ports::ShaDigest);
 }

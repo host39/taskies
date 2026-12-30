@@ -12,7 +12,8 @@ post {
 
 body:json {
   {
-    "email": "{{email}}"
+    "email": "{{email}}",
+    "captcha": "{{emailCaptcha}}"
   }
 }
 
@@ -20,9 +21,14 @@ script:pre-request {
   bru.setVar("email", `bruno.${Date.now()}@example.com`);
 }
 
+script:post-response {
+  bru.setVar("signInRequest", res.body.data.request);
+}
+
 assert {
   res.status: eq 202
   res.body.data.expiresInSecs: isNumber
+  res.body.data.request: isString
 }
 
 docs {

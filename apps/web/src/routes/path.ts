@@ -16,6 +16,7 @@ const path = {
   settingsSection: "/settings/:section",
   assistant: "/assistant",
   authCallback: "/auth/callback",
+  authCaptcha: "/auth/captcha",
   authEmail: "/auth/email",
   authEnroll: "/auth/enroll",
   authRecover: "/auth/recover",

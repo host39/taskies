@@ -193,6 +193,8 @@ describe("password sign-in", () => {
         for (const administratorMfaReset of [false, true]) {
           const capabilities = {
             passwordRecovery,
+            emailCaptcha: false,
+            accessTokenChoice: false,
             administratorPasswordEnrollment,
             administratorMfaReset,
           };
@@ -200,6 +202,7 @@ describe("password sign-in", () => {
             json({
               data: {
                 needsSetup: false,
+                endToEndByDefault: false,
                 passwordMinLength: 15,
                 registration: "off",
                 methods: ["password"],
@@ -448,7 +451,7 @@ describe("second sign-in step", () => {
     const { fetcher } = server(json(STEP, 202));
     const outcome = await emailVerify(
       MAIL_SERVER,
-      { email: "jane@example.com", code: MAIL_CODE },
+      { email: "jane@example.com", code: MAIL_CODE, request: "request-1" },
       fetcher
     );
     expect(isStep(outcome)).toBe(true);
@@ -460,7 +463,7 @@ describe("second sign-in step", () => {
   });
 
   test("confirming a new email sends only the code portion", async () => {
-    const { calls, fetcher } = server(new Response(null, { status: 204 }));
+    const { calls, fetcher } = server(json({ data: SESSION.data.user }));
     await confirmMailed(MAIL_SERVER, "session-token", MAIL_CODE, fetcher);
     expect(calls[0]?.url).toBe(`${MAIL_SERVER}/api/auth/email/confirm`);
     expect(calls[0]?.body).toEqual({ code: "ABCDEFGH" });
@@ -633,6 +636,16 @@ describe("managing two-step sign-in", () => {
       "POST /api/auth/mfa/totp/confirm",
     ]);
     expect(calls[1]?.body).toEqual({ code: "123456" });
+  });
+
+  test("factor changes send the person's access token choice", async () => {
+    const { calls, fetcher } = recorder(DONE(), DONE());
+    await finishTotp(SERVER, "t", "123456", fetcher, "keep");
+    await removeTotp(SERVER, "t", { code: "654321" }, fetcher, "end");
+    expect(calls.map(({ body }) => body)).toEqual([
+      { code: "123456", accessTokens: "keep" },
+      { code: "654321", accessTokens: "end" },
+    ]);
   });
 
   test("a change needing a step-up steps up with the first code and runs with a second", async () => {

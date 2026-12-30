@@ -230,6 +230,7 @@ fn state(
         past,
         accepted: true,
         members,
+        rest: None,
     }
 }
 
@@ -248,6 +249,7 @@ impl Api for Server {
         }
         let body = match path {
             "api/auth/me" => json!({"data":{"id":ACCOUNT}}),
+            "api/auth/setup" => json!({"data":{"endToEndByDefault":false}}),
             "api/auth/sharing" => {
                 let revision = self.page.revision;
                 let saved = self

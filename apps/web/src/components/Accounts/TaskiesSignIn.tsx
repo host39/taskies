@@ -18,6 +18,7 @@ import {
   offersPasskeys,
   type Provider,
   register,
+  rememberEmailDevice,
   type Setup,
   type SignIn,
   setupStatus,
@@ -165,7 +166,10 @@ function SignInForm({
       setPending({ token: session.token, method });
       return;
     }
-    await run(() => onToken(session.token, keys));
+    await run(async () => {
+      await onToken(session.token, keys);
+      void rememberEmailDevice(url, session);
+    });
   };
 
   const forward = offersForward(setup, url, isNative() ? undefined : globalThis.location?.origin);
@@ -193,6 +197,7 @@ function SignInForm({
     return (
       <PasswordRecovery
         url={url}
+        emailCaptcha={setup.emailCaptcha}
         passwordMinLength={setup.passwordMinLength}
         onBack={(username) => {
           setReturning(username ?? "");
@@ -208,6 +213,7 @@ function SignInForm({
         <h3 className="text-base font-semibold">Second step</h3>
         <SecondStep
           url={url}
+          accessTokenChoice={setup.accessTokenChoice}
           step={second.step}
           onSession={second.done}
           onCancel={() => {
@@ -295,6 +301,7 @@ function SignInForm({
       {form === "email" && (
         <EmailSignIn
           url={url}
+          emailCaptcha={setup.emailCaptcha}
           intent={intent}
           setupToken={claim}
           onSession={(session, claimed) => finish(session, claimed, "email")}

@@ -8,8 +8,7 @@ publish.workspace = true
 license.workspace = true
 
 [features]
-# RSAuth's origin check for a code from an email (ADR-027).
-email = ["rsauth/crypto"]
+email = ["rsauth/contracts"]
 
 [dependencies]
 http = { workspace = true }
@@ -27,7 +26,7 @@ zeroize = { workspace = true }
 [dev-dependencies]
 futures-util = { workspace = true }
 getrandom = { workspace = true }
-rsauth-vault = { git = "https://github.com/atb00ker/rsauth", rev = "8a9bf23d790d3cffe1d76754bcb9e326219d3cbc", default-features = false }
+rsauth-vault = { git = "https://github.com/atb00ker/rsauth", rev = "2913ea388bc9fb95cac00487dab4ef5bc7226e7f", default-features = false }
 
 [lints]
 workspace = true

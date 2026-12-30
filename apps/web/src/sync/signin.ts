@@ -4,7 +4,13 @@
 // flows keep it in the browser's storage until they finish; nothing here is a credential.
 
 import { log } from "@web/logging";
-import { claimSetup, type ExportKeys, type SignIn, wipe } from "@web/sync/auth";
+import {
+  claimSetup,
+  type ExportKeys,
+  rememberEmailDevice,
+  type SignIn,
+  wipe,
+} from "@web/sync/auth";
 import type { PasswordUnlock, Sync } from "@web/sync/engine";
 import type { PeerApp } from "@web/sync/peer";
 import { z } from "zod";
@@ -102,6 +108,8 @@ export async function complete(
       session.token
     );
   }
+  if (!pending)
+    void rememberEmailDevice(server, { ...session, user: { ...session.user, pending } });
   return { pending, server, token: session.token };
 }
 

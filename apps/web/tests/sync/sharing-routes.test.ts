@@ -1,4 +1,5 @@
 import { describe, expect, test } from "@rstest/core";
+import { loadTestCrypto } from "@test/domain";
 import { SharingRoutes } from "@web/sync/groups";
 import { Sharing } from "@web/sync/shares";
 import type { Fetch, VaultInput } from "@web/sync/types";
@@ -38,6 +39,52 @@ describe("RSAuth sharing routes", () => {
       "https://tasks.example.com/api/auth/sharing/groups?since=4&seen=7",
       `https://tasks.example.com/api/auth/sharing/groups/${group}?from=3`,
     ]);
+  });
+
+  test("reads group history through both continuation cursors", async () => {
+    await loadTestCrypto();
+    const id = crypto.randomUUID();
+    const first = { header: "b2xk", signature: "c2ln" };
+    const second = { header: "bmV3", signature: "c2ln" };
+    const earlier = { kid: "b2xk", nextKid: "bmV3", wrap: "d3JhcA" };
+    const group = { id, members: [], accepted: true };
+    const responses = [
+      { ...group, headers: [first], past: [], accepted: false, rest: { from: 4, past: 0 } },
+      { ...group, headers: [second], past: [], rest: { from: 5, past: 1 } },
+      { ...group, headers: [], past: [earlier] },
+    ];
+    const queries: string[] = [];
+    const routes = new SharingRoutes(async (url) => {
+      queries.push(new URL(url).search);
+      return Response.json({ data: responses.shift() });
+    });
+
+    expect(await routes.readGroup(input, id, 3)).toEqual({
+      ...group,
+      headers: [first, second],
+      past: [earlier],
+    });
+    expect(queries).toEqual(["?from=3", "?from=4&past=0", "?from=5&past=1"]);
+  });
+
+  test("refuses a continuation that does not advance", async () => {
+    const id = crypto.randomUUID();
+    const data = {
+      id,
+      headers: [],
+      past: [],
+      members: [],
+      accepted: true,
+      rest: { from: 4, past: 0 },
+    };
+    let reads = 0;
+    const routes = new SharingRoutes(async () => {
+      reads++;
+      return Response.json({ data });
+    });
+
+    await expect(routes.readGroup(input, id, 3)).rejects.toThrow();
+    expect(reads).toBe(2);
   });
 
   test("looks up people in bounded batches and returns only the accounts that have keys", async () => {

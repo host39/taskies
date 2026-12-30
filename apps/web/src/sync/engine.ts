@@ -3,6 +3,7 @@
 // account's outbox entries to its adapter, and stores what comes back without an outbox entry
 // or an undo step.
 
+import type { TransferContext } from "@rsauth/vault";
 import { forgetKept } from "@rsauth/vault/kept";
 import {
   type Account,
@@ -18,6 +19,7 @@ import { type Collection, loadCaldav } from "@taskies/wasm/caldav";
 import {
   type Access,
   checkVault,
+  createPrivateVault,
   type Envelope,
   evaluationOptions,
   isRpId,
@@ -82,7 +84,7 @@ import {
 } from "@web/sync/caldav";
 import { digest } from "@web/sync/digest";
 import type { Groups } from "@web/sync/groups";
-import type { KeyStore } from "@web/sync/keys";
+import { cachedKey, exportedKey, type KeyStore } from "@web/sync/keys";
 import { Links } from "@web/sync/links";
 import { accountsFor, outboxEntries, sharedOrigin } from "@web/sync/outbox";
 import { changeVault, newKeys, unlockPassphrase } from "@web/sync/passphrase/stretch";
@@ -101,6 +103,7 @@ import {
   type AccountStatus,
   type Adapter,
   type DataKey,
+  EncryptionSetupRequired,
   type Files,
   type Outgoing,
   type Row,
@@ -158,6 +161,13 @@ export type Encryption = {
 };
 
 /** A new key made but not in use yet, and its recovery key. */
+export type PendingVaultTransfer = {
+  code: string;
+  expiresAt: number;
+  collect(): Promise<boolean>;
+  close(): void;
+};
+
 export type PreparedKey = { replacement: Replacement; recovery: string };
 
 /**
@@ -1057,6 +1067,7 @@ export class Sync {
         unproven: error instanceof UnprovenError,
         startedOver: error instanceof UnprovenError && error.startedOver,
         databaseRestored: error instanceof UnprovenError && error.databaseRestored,
+        encryptionSetup: error instanceof EncryptionSetupRequired,
       });
       return;
     }
@@ -1896,6 +1907,138 @@ export class Sync {
     const client = this.adapters[account.kind]?.vault;
     if (!client) throw new Error("End-to-end encryption is only for Taskies accounts.");
     return { client, input: { account, secret: this.secrets.get(account.id) } };
+  }
+
+  private async transferContext(
+    account: Account,
+    input: VaultInput,
+    client: Vault
+  ): Promise<TransferContext> {
+    const identity = this.browserIdentity(account);
+    if (!input.secret || !identity) throw new Error(REAUTH);
+    const [header, retired] = await Promise.all([this.ownVault(account), client.retired(input)]);
+    if (header.slots.some((slot) => slot.kind === "server")) {
+      throw new Error("Device transfer is only for accounts with end-to-end encryption.");
+    }
+    return {
+      origin: new URL(identity.server).origin,
+      account: identity.subject,
+      header,
+      memory: this.memories.get(account.id) ?? null,
+      retired,
+    };
+  }
+
+  async beginVaultTransfer(id: string): Promise<PendingVaultTransfer> {
+    this.requireNoPlaintext();
+    const account = this.taskies(id);
+    const { client, input } = this.vaultClient(account);
+    const library = await import("@rsauth/vault");
+    await library.loadVault();
+    const context = await this.transferContext(account, input, client);
+    if (input.secret !== this.secret(id)) throw new Error(REAUTH);
+    const handle = new library.VaultTransfer(context);
+    const request = handle.request();
+    let closed = false;
+    const close = () => {
+      if (closed) return;
+      closed = true;
+      handle.free();
+    };
+    try {
+      await client.startTransfer(input, request);
+      return {
+        code: handle.qr(),
+        expiresAt: request.expiresAt * 1000,
+        close,
+        collect: async () => {
+          if (closed) return false;
+          if (input.secret !== this.secret(id)) throw new Error(REAUTH);
+          const sealed = await client.collectTransfer(input, request.requestId);
+          if (closed || !sealed) return false;
+          const current = this.taskies(id);
+          const fresh = await this.transferContext(current, input, client);
+          if (closed) return false;
+          if (input.secret !== this.secret(id)) throw new Error(REAUTH);
+          this.requireNoPlaintext();
+          const opened = handle.finish(fresh, sealed);
+          close();
+          const key = cachedKey(opened.keys);
+          if (!key) throw new Error("The transferred encryption key could not be opened.");
+          await this.recall(current, opened.memory);
+          await this.saveKeys(current, this.changed(readState(current.state), fresh.header), key);
+          return true;
+        },
+      };
+    } catch (error) {
+      close();
+      throw error;
+    }
+  }
+
+  async approveVaultTransfer(id: string, scanned: string): Promise<void> {
+    const { account, key } = this.unlocked(id);
+    const { client, input } = this.vaultClient(account);
+    const library = await import("@rsauth/vault");
+    await library.loadVault();
+    const code = scanned.trim();
+    const requestId = library.transferRequestId(code);
+    const offer = await client.transferOffer(input, requestId);
+    const context = await this.transferContext(account, input, client);
+    if (input.secret !== this.secret(id)) throw new Error(REAUTH);
+    const approval = library.approveTransfer(context, exportedKey(key), offer, code);
+    await client.approveTransfer(input, approval);
+  }
+
+  async prepareEncryptionSetup(
+    id: string
+  ): Promise<{ recovery: string; confirm(): Promise<void> }> {
+    await this.idle(id);
+    this.requireNoPlaintext();
+    const account = this.taskies(id);
+    const { client, input } = this.vaultClient(account);
+    const identity = this.browserIdentity(account);
+    if (!input.secret || !identity) throw new Error(REAUTH);
+    const absent = async () => {
+      if ((await client.get(input)) || (await client.next(input)) !== 1) {
+        await this.run(id, true);
+        throw new Error("This account already has an encryption key. Unlock it to continue.");
+      }
+    };
+    await absent();
+    if (!(await client.endToEndByDefault(input))) {
+      await this.run(id, true);
+      throw new Error("The server no longer requires encryption setup for new accounts.");
+    }
+    await loadCrypto();
+    const { vault, keys, recovery } = createPrivateVault(identity.subject);
+    return {
+      recovery,
+      confirm: async () => {
+        await this.idle(id);
+        this.requireNoPlaintext();
+        if (input.secret !== this.secret(id)) throw new Error(REAUTH);
+        let header: VaultHeader;
+        try {
+          header = await client.create(input, vault);
+        } catch (error) {
+          if (!refused(error, "VAULT_EXISTS")) throw error;
+          const current = await client.get(input);
+          if (!current || current.kid !== keys.kid) {
+            await this.run(id, true);
+            throw new Error(
+              "Another device set up encryption first. Unlock with its recovery key."
+            );
+          }
+          header = current;
+        }
+        if (input.secret !== this.secret(id)) throw new Error(REAUTH);
+        checkVault(header, keys, null);
+        this.remember(id, header);
+        const current = this.taskies(id);
+        await this.saveKeys(current, this.changed(readState(current.state), header), keys);
+      },
+    };
   }
 
   /**

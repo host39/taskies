@@ -6,11 +6,19 @@ Milestones link edits use this server access for authenticated requests. Changed
 
 This change requires a fresh server database. Keep a separate copy of the old database and use the export workflow before replacing a deployment. See [Data on the Server](server-data.md) for what the server stores and [Privacy](privacy.md) for data sent to linked services.
 
+An administrator can set `AUTH_END_TO_END_BY_DEFAULT=true` to start new accounts with **Only My Devices**. On the first sync, open **End-to-End Encryption** in the account settings, save the recovery key, and confirm setup before syncing. The setting applies to new accounts.
+
 ## Key Vault
 
-[RSAuth](https://github.com/atb00ker/rsauth/blob/8a9bf23d790d3cffe1d76754bcb9e326219d3cbc/docs/integration.md#14-encrypting-application-data) creates and manages the account vault and sharing key. The vault header records who can open the vault. Each client remembers the last verified vault state for that server and account. Before opening or writing data, it uses RSAuth to compare that memory, the header and the verified history of retired keys.
+[RSAuth](https://github.com/atb00ker/rsauth/blob/2913ea388bc9fb95cac00487dab4ef5bc7226e7f/docs/integration.md#14-encrypting-application-data) creates and manages the account vault and sharing key. The vault header records who can open the vault. Each client remembers the last verified vault state for that server and account. Before opening or writing data, it uses RSAuth to compare that memory, the header and the verified history of retired keys.
 
 With server access enabled, a signed-in device can open through `/api/auth/vault/open` without a separate passphrase. A new device with an **Only My Devices** vault needs an unlock method established on an open device. The client pauses if it cannot verify that the vault belongs to the account it remembers. **Start Over** deletes the account’s synced data, including lists it owns and shares with other people. Earlier data may still be available on a previously synced device or in a backup.
+
+### Open From Another Device
+
+For accounts with end-to-end encryption, sign in on both devices. On the new device, choose **Open From Another Device** in the account's encryption settings. On the unlocked device, choose **Approve Another Device** and scan the QR code or enter the transfer code. Confirm only a device you control. The server relays the encrypted approval. The displayed code stays on your devices and expires in four minutes. If you have no unlocked device, use your recovery key.
+
+For device transfer, set `AUTH_PUBLIC_URL` to the origin both devices use. Each device needs its own full RSAuth session.
 
 ### Where a Device Keeps the Key
 
@@ -101,7 +109,7 @@ With **Only My Devices**, open the list of people and choose **Not Compared** un
 
 By default, when a key changes, sharing continues. A notice shows the person, the new code and what changed. A new key starts as **Not Compared**. An earlier key can confirm a new one when someone turns on end-to-end encryption, but the server could open their account before that switch. If they turn encryption off, their server can read what you share with them.
 
-Turn on **Stop Sharing When a Key Changes** under **Enable End-to-End Encryption** to pause sharing with anyone whose key changes until you compare the new code. The setting applies to all your devices. It also protects lists you joined. It cannot take back data already delivered. See [RSAuth's guidance on changed keys](https://github.com/atb00ker/rsauth/blob/8a9bf23d790d3cffe1d76754bcb9e326219d3cbc/docs/integration.md#changed-keys) and [security limits](https://github.com/atb00ker/rsauth/blob/8a9bf23d790d3cffe1d76754bcb9e326219d3cbc/SECURITY.md#end-to-end-encryption).
+Turn on **Stop Sharing When a Key Changes** under **Enable End-to-End Encryption** to pause sharing with anyone whose key changes until you compare the new code. The setting applies to all your devices. It also protects lists you joined. It cannot take back data already delivered. See [RSAuth's guidance on changed keys](https://github.com/atb00ker/rsauth/blob/2913ea388bc9fb95cac00487dab4ef5bc7226e7f/docs/integration.md#changed-keys) and [security limits](https://github.com/atb00ker/rsauth/blob/2913ea388bc9fb95cac00487dab4ef5bc7226e7f/SECURITY.md#end-to-end-encryption).
 
 Each device stores an encrypted RSAuth key ring with its synced records. An unlocked account can read matching cached list keys offline. Sync and sharing changes require a fresh round with the server. An owner can renew the keys of several lists in one request when removing a member from them.
 

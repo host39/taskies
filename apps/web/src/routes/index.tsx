@@ -2,6 +2,7 @@ import "@web/assets/styles/main.css";
 import { type Notices, Shell } from "@web/components/Shell/Shell";
 import AssistantPage from "@web/routes/assistant/page";
 import CallbackPage from "@web/routes/auth/callback";
+import CopilotCaptchaPage from "@web/routes/auth/captcha";
 import EmailLinkPage from "@web/routes/auth/email";
 import EnrollPage from "@web/routes/auth/enroll";
 import RecoverPage from "@web/routes/auth/recover";
@@ -44,6 +45,7 @@ export function AppRouter({ notices }: { notices: Notices }) {
         <Route path={path.assistant} element={<AssistantPage />} />
       </Route>
       <Route path={path.authCallback} element={<CallbackPage />} />
+      <Route path={path.authCaptcha} element={<CopilotCaptchaPage />} />
       <Route path={path.authEmail} element={<EmailLinkPage />} />
       <Route path={path.authEnroll} element={<EnrollPage />} />
       <Route path={path.authRecover} element={<RecoverPage />} />

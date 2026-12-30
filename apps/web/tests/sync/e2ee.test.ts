@@ -1,7 +1,13 @@
 // End-to-end encryption through the engine and the Taskies adapter against an in-memory server
 // that follows the sync rules of `docs/sync.md`, and the key vault rules of `docs/e2ee.md`.
 
-import { vaultRetiredPageSize } from "@rsauth/contracts";
+import {
+  approveVaultTransferRequestSchema,
+  type VaultTransferOffer,
+  vaultRetiredPageSize,
+  vaultTransferOfferSchema,
+  vaultTransferRequestSchema,
+} from "@rsauth/contracts";
 import { afterEach, beforeAll, describe, expect, rstest, test } from "@rstest/core";
 import { apiRoutes } from "@taskies/contracts";
 import { createProject } from "@taskies/wasm";
@@ -25,7 +31,7 @@ import {
   type VaultSlot,
 } from "@taskies/wasm/crypto";
 import { type FakeBrowser, FakeKey, fakeBrowser } from "@test/authenticator";
-import { loadTestCrypto, loadTestDomain } from "@test/domain";
+import { loadTestCrypto, loadTestDomain, loadTestVault } from "@test/domain";
 import { FakeSharing } from "@test/sharing";
 import { serverPublicKey, testVault } from "@test/vault";
 import { MemoryStore } from "@web/store/memory";
@@ -78,6 +84,10 @@ class Server {
   seq = 0;
   pushes: Push[] = [];
   vault: VaultHeader | undefined;
+  endToEndByDefault = false;
+  transfer:
+    | { offer: VaultTransferOffer; receiver: string | null; sealed: string | null }
+    | undefined;
   /** The account's ended keys; a new vault starts above their epochs. */
   retired: RetiredKey[] = [];
   /** Requests that fail as if the connection broke, once each: a path, and how many to let pass. */
@@ -108,6 +118,10 @@ class Server {
       throw new TypeError("network");
     }
     if (typeof init.body === "string") this.sent.push(init.body);
+    if (path === "/api/auth/setup") {
+      return Response.json({ data: { endToEndByDefault: this.endToEndByDefault } });
+    }
+    if (path.startsWith("/api/auth/vault/transfer")) return this.relay(path, init);
     if (path.startsWith("/api/auth/vault")) return this.keys(target, init);
     if (path === "/api/auth/me") return Response.json({ data: { id: this.sharing.user } });
     if (path === apiRoutes.cleanListKeys || path.startsWith("/api/auth/sharing")) {
@@ -140,6 +154,46 @@ class Server {
     return bytes ? new Response(bytes.slice(), { headers }) : new Response("{}", { status: 404 });
   };
 
+  private relay(path: string, init: RequestInit): Response {
+    const body: unknown = JSON.parse(String(init.body));
+    const session = new Headers(init.headers).get("authorization");
+    if (path === "/api/auth/vault/transfer") {
+      const offer = vaultTransferOfferSchema.parse(body);
+      const current = this.transfer;
+      const secondsLeft = (current?.offer.expiresAt ?? 0) - Math.floor(Date.now() / 1000);
+      if (current && current.receiver !== session && secondsLeft > 0) {
+        const retryAfterSecs = secondsLeft;
+        return Response.json(
+          {
+            error: "Another device has a transfer open.",
+            code: "VAULT_TRANSFER_PENDING",
+            details: { retryAfterSecs },
+          },
+          { status: 409, headers: { "Retry-After": String(retryAfterSecs) } }
+        );
+      }
+      this.transfer = { offer, receiver: session, sealed: null };
+      return new Response(null, { status: 204 });
+    }
+    const approval = path.endsWith("/approve")
+      ? approveVaultTransferRequestSchema.parse(body)
+      : undefined;
+    const { requestId } = approval ?? vaultTransferRequestSchema.parse(body);
+    const transfer = this.transfer;
+    if (transfer?.offer.requestId !== requestId) return refusal(404, "NOT_FOUND");
+    if (path.endsWith("/collect") && session === transfer.receiver) {
+      if (transfer.sealed) this.transfer = undefined;
+      return Response.json({ data: { sealed: transfer.sealed } });
+    }
+    if (session === transfer.receiver) return refusal(404, "NOT_FOUND");
+    if (path.endsWith("/offer")) return Response.json({ data: transfer.offer });
+    if (approval) {
+      transfer.sealed = approval.sealed;
+      return new Response(null, { status: 204 });
+    }
+    return refusal(404, "NOT_FOUND");
+  }
+
   /** `/api/auth/vault`: the slot rules, the epoch and the proof, as rsauth checks them. */
   private async keys(url: URL, init: RequestInit): Promise<Response> {
     const path = url.pathname;
@@ -154,7 +208,7 @@ class Server {
         .filter(({ epoch }) => epoch > after)
         .slice(0, vaultRetiredPageSize)
         .map((key) => ({ ...key, retiredAt: new Date(0).toISOString() }));
-      return Response.json({ items, total: items.length });
+      return Response.json({ items });
     }
     const ended = Math.max(0, ...this.retired.map((retired) => retired.epoch));
     if (path === "/api/auth/vault/next" && method === "GET") {
@@ -309,7 +363,7 @@ class Server {
 const PASSPHRASE = "correct horse battery";
 
 /** A device: its own store, workspace and engine, one Taskies account on `server`. */
-async function device(server: Server, keys?: KeyStore, browser = false) {
+async function device(server: Server, keys?: KeyStore, browser = false, token = "token") {
   const store = new MemoryStore();
   let clock = 10_000;
   let next = 0;
@@ -330,8 +384,8 @@ async function device(server: Server, keys?: KeyStore, browser = false) {
   );
   const input = { name: "Server", url: "https://tasks.example.com", order: 0 };
   const account = browser
-    ? await sync.connectTaskies(input, "token")
-    : await sync.addAccount({ ...input, kind: "taskies" }, "token");
+    ? await sync.connectTaskies(input, token)
+    : await sync.addAccount({ ...input, kind: "taskies" }, token);
   await workspace.setHomeAccount(account.id);
   // Every device shares one synced project, so tasks reach the server.
   await workspace.applyRemote(
@@ -343,6 +397,14 @@ async function device(server: Server, keys?: KeyStore, browser = false) {
     {}
   );
   return { store, workspace, sync, id: account.id };
+}
+
+function signInAs(server: Server) {
+  rstest.stubGlobal("fetch", async () =>
+    Response.json({
+      data: { id: server.sharing.user, username: "alice", displayName: "Alice", pending: false },
+    })
+  );
 }
 
 type Device = Awaited<ReturnType<typeof device>>;
@@ -627,6 +689,112 @@ describe("end-to-end encryption", () => {
     await phone.sync.unlock(phone.id, PASSPHRASE);
     const downloaded = await phone.sync.download(attachment.id);
     expect(await downloaded?.text()).toBe("the file's secret contents");
+  });
+});
+
+describe("first private sign-in", () => {
+  afterEach(() => {
+    rstest.unstubAllGlobals();
+  });
+
+  test("waits for recovery confirmation before writing anything", async () => {
+    const server = new Server();
+    server.endToEndByDefault = true;
+    signInAs(server);
+    const opener = await device(server, testKeys(), true);
+    await opener.workspace.addTask({ title: "Keep This Task", projectId: "shared" });
+    await opener.sync.run(opener.id);
+    expect(opener.sync.getState().status[opener.id]?.encryptionSetup).toBe(true);
+    const setup = await opener.sync.prepareEncryptionSetup(opener.id);
+    expect(server.vault).toBeUndefined();
+    expect(server.pushes).toEqual([]);
+
+    await setup.confirm();
+
+    expect(opener.sync.encryption(opener.id)).toMatchObject({
+      access: "end_to_end",
+      unlocked: true,
+    });
+    expect(server.vault?.slots.map(({ kind }) => kind)).toEqual(["recovery_key"]);
+    expect(forms(server)).not.toContain("plain");
+    expect(server.sent.join(" ")).not.toContain(setup.recovery);
+
+    const other = await device(server, testKeys(), true, "recovery-session");
+    await other.sync.run(other.id);
+    await other.sync.recover(other.id, setup.recovery, PASSPHRASE);
+    expect(titles(other)).toContain("Keep This Task");
+  });
+});
+
+describe("device vault transfer", () => {
+  beforeAll(loadTestVault);
+  afterEach(() => {
+    rstest.unstubAllGlobals();
+  });
+
+  test("relays an approval without sending the displayed code or the data key", async () => {
+    const server = new Server();
+    signInAs(server);
+    const keys = testKeys();
+    const sender = await device(server, keys, true, "sender-session");
+    await enable(sender);
+    await sender.workspace.addTask({ title: "Transfer This Task", projectId: "shared" });
+    await sender.sync.run(sender.id);
+
+    const recipient = await device(server, testKeys(), true, "recipient-session");
+    await recipient.sync.run(recipient.id);
+    const pending = await recipient.sync.beginVaultTransfer(recipient.id);
+    try {
+      expect(await pending.collect()).toBe(false);
+      await sender.sync.approveVaultTransfer(sender.id, pending.code);
+      expect(await pending.collect()).toBe(true);
+      expect(titles(recipient)).toContain("Transfer This Task");
+      expect(server.sent.join(" ")).not.toContain(pending.code);
+      expect(server.sent.join(" ")).not.toContain(keys.read().key);
+    } finally {
+      pending.close();
+    }
+  });
+
+  test("reports the wait when a different session already has an open transfer", async () => {
+    const server = new Server();
+    signInAs(server);
+    const sender = await device(server, testKeys(), true, "sender-session");
+    await enable(sender);
+    const first = await device(server, testKeys(), true, "first-session");
+    const second = await device(server, testKeys(), true, "second-session");
+    const pending = await first.sync.beginVaultTransfer(first.id);
+    try {
+      await expect(second.sync.beginVaultTransfer(second.id)).rejects.toMatchObject({
+        code: "VAULT_TRANSFER_PENDING",
+        httpStatus: 409,
+        retryAfter: expect.any(Number),
+      });
+      expect(await pending.collect()).toBe(false);
+      await sender.sync.approveVaultTransfer(sender.id, pending.code);
+      expect(await pending.collect()).toBe(true);
+    } finally {
+      pending.close();
+    }
+  });
+
+  test("rejects a response replaced by the relay", async () => {
+    const server = new Server();
+    signInAs(server);
+    const sender = await device(server, testKeys(), true, "sender-session");
+    await enable(sender);
+    const recipient = await device(server, testKeys(), true, "recipient-session");
+    await recipient.sync.run(recipient.id);
+    const pending = await recipient.sync.beginVaultTransfer(recipient.id);
+    try {
+      await sender.sync.approveVaultTransfer(sender.id, pending.code);
+      if (!server.transfer?.sealed) throw new Error("Missing transfer approval");
+      server.transfer.sealed = "A".repeat(server.transfer.sealed.length);
+      await expect(pending.collect()).rejects.toThrow();
+      expect(recipient.sync.encryption(recipient.id).unlocked).toBe(false);
+    } finally {
+      pending.close();
+    }
   });
 });
 
@@ -2047,11 +2215,7 @@ describe("where the key stays", () => {
 
   async function browserDevice(server: Server) {
     rstest.stubGlobal("indexedDB", new IDBFactory());
-    rstest.stubGlobal("fetch", async () =>
-      Response.json({
-        data: { id: server.sharing.user, username: "alice", displayName: "Alice", pending: false },
-      })
-    );
+    signInAs(server);
     return device(server, undefined, true);
   }
 

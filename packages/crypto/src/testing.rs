@@ -157,6 +157,7 @@ pub fn rotated_list(owner: &str, group: &str) -> (vault::KeyRing, vault::KeyRing
         past: vec![],
         accepted: true,
         members: vec![],
+        rest: None,
     };
     let identity = Identity::generate(&mut OsRandom, owner).expect("identity");
     let caller = Caller {

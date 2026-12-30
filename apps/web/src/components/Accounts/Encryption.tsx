@@ -7,6 +7,8 @@ import {
   type VaultSlotKind,
 } from "@taskies/wasm/crypto";
 import { useProof } from "@web/components/Accounts/useProof";
+import { useReauth } from "@web/components/Accounts/useReauth";
+import { ApproveVault, ReceiveVault } from "@web/components/Accounts/VaultTransfer";
 import { ConfirmDialog } from "@web/components/Dialog/ConfirmDialog";
 import { Dialog } from "@web/components/Dialog/Dialog";
 import { PrefButton, PrefGroup, PrefItem, PrefSwitch } from "@web/components/Settings/Pref";
@@ -15,13 +17,13 @@ import { useSharing } from "@web/components/Sharing/useSharing";
 import { useUi } from "@web/components/Shell/ui";
 import { StatusNotice } from "@web/components/Status/StatusNotice";
 import { isWindows } from "@web/native";
-import { latest, passwordKey, setupStatus, stepped } from "@web/sync/auth";
+import { confirmed, latest, passwordKey, setupStatus, stepped } from "@web/sync/auth";
 import { type PreparedKey, STALE_PASSWORD } from "@web/sync/engine";
 import { useSync, useSyncState } from "@web/sync/hooks";
 import { type RestoreReview, readState } from "@web/sync/taskies";
 import type { Progress } from "@web/sync/types";
 import { keyPath, keySupport, knownSupport, rpId } from "@web/sync/webauthn";
-import { type FormEvent, type ReactNode, useEffect, useId, useState } from "react";
+import { type FormEvent, type ReactNode, useCallback, useEffect, useId, useState } from "react";
 import {
   LuFingerprint,
   LuKeyRound,
@@ -29,6 +31,7 @@ import {
   LuLock,
   LuLogIn,
   LuPlus,
+  LuQrCode,
   LuRefreshCw,
   LuShieldCheck,
   LuTrash2,
@@ -39,7 +42,7 @@ import {
 /** Matches `kdf::MIN_PASSPHRASE` in `taskies-crypto`, which refuses shorter ones itself. */
 const MIN_LENGTH = 12;
 
-type Mode = "close" | "open" | "passphrase" | "unlock" | "replace" | "restart";
+type Mode = "close" | "open" | "passphrase" | "setup" | "unlock" | "replace" | "restart";
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -154,6 +157,7 @@ export function Encryption({ account }: { account: Account }) {
   const [mode, setMode] = useState<Mode | null>(null);
   const [savingPolicy, setSavingPolicy] = useState(false);
   const { run } = useUi();
+  const close = () => setMode(null);
   if (!sync) return null;
   const { access, unlocked, pending } = sync.encryption(account.id);
   const locked = status[account.id]?.status === "locked";
@@ -161,7 +165,8 @@ export function Encryption({ account }: { account: Account }) {
   const header = sync.vault(account.id);
   const state = status[account.id];
   const review = readState(account.state).restoreReview;
-  const close = () => setMode(null);
+  const needsUnlock = locked && !state?.unproven && !state?.encryptionSetup;
+  const open = personal && !locked && unlocked;
 
   return (
     <PrefGroup title="Who Can Open My Data">
@@ -206,25 +211,36 @@ export function Encryption({ account }: { account: Account }) {
       {review?.length ? <RestoredMembers account={account} lists={review} /> : null}
       {!locked && pending && <Rewriting progress={state?.progress} />}
       {personal && <Stale account={account} />}
-      {locked && !state?.unproven && (
-        <>
-          <PrefButton
-            icon={<LuKeyRound aria-hidden size={24} />}
-            tone="accent"
-            title="Unlock"
-            aria-label={`Unlock ${account.name}`}
-            onClick={() => setMode("unlock")}
-          />
-          <PrefButton
-            icon={<LuTrash2 aria-hidden size={24} />}
-            tone="danger"
-            title="Start Over"
-            summary="If nothing unlocks this account: delete what the server stores for it."
-            onClick={() => setMode("restart")}
-          />
-        </>
+      {state?.encryptionSetup && (
+        <PrefButton
+          icon={<LuKeyRound aria-hidden size={24} />}
+          tone="accent"
+          title="Set Up End-to-End Encryption"
+          summary="Save a recovery key before this account starts syncing."
+          onClick={() => setMode("setup")}
+        />
       )}
-      {personal && !locked && unlocked && (
+      {mode === "setup" && <EncryptionSetup account={account} onClose={close} />}
+      {needsUnlock && (
+        <PrefButton
+          icon={<LuKeyRound aria-hidden size={24} />}
+          tone="accent"
+          title="Unlock"
+          aria-label={`Unlock ${account.name}`}
+          onClick={() => setMode("unlock")}
+        />
+      )}
+      <DeviceTransfer account={account} header={header} locked={needsUnlock} unlocked={open} />
+      {needsUnlock && (
+        <PrefButton
+          icon={<LuTrash2 aria-hidden size={24} />}
+          tone="danger"
+          title="Start Over"
+          summary="If nothing unlocks this account: delete what the server stores for it."
+          onClick={() => setMode("restart")}
+        />
+      )}
+      {open && (
         <>
           <PrefButton
             icon={<LuKeyRound aria-hidden size={24} />}
@@ -282,6 +298,69 @@ export function Encryption({ account }: { account: Account }) {
       />
       <UnlockDialog open={mode === "unlock"} account={account} onClose={close} />
     </PrefGroup>
+  );
+}
+
+function DeviceTransfer({
+  account,
+  header,
+  locked,
+  unlocked,
+}: {
+  account: Account;
+  header: VaultHeader | undefined;
+  locked: boolean;
+  unlocked: boolean;
+}) {
+  const sync = useSync();
+  const [mode, setMode] = useState<"receive" | "approve" | null>(null);
+  const close = useCallback(() => setMode(null), []);
+  const transfer = useStepped(account);
+  const reauth = useReauth(account.url, sync?.secret(account.id) ?? "");
+  if (!sync) return null;
+  const canReceive = locked && header && !header.slots.some((slot) => slot.kind === "server");
+  return (
+    <>
+      {canReceive && (
+        <PrefButton
+          icon={<LuQrCode aria-hidden size={24} />}
+          title="Open From Another Device"
+          summary="Use another device that can already open this account."
+          onClick={() => setMode("receive")}
+        />
+      )}
+      {unlocked && (
+        <PrefButton
+          icon={<LuQrCode aria-hidden size={24} />}
+          title="Approve Another Device"
+          summary="Open this account on another device you control."
+          onClick={() => setMode("approve")}
+        />
+      )}
+      {mode === "receive" && (
+        <>
+          <ReceiveVault
+            begin={() => transfer.step(() => sync.beginVaultTransfer(account.id))}
+            onClose={close}
+          />
+          {transfer.dialog}
+        </>
+      )}
+      {mode === "approve" && (
+        <>
+          <ApproveVault
+            approve={(code) =>
+              confirmed(reauth.confirm, () =>
+                transfer.step(() => sync.approveVaultTransfer(account.id, code))
+              )
+            }
+            onClose={close}
+          />
+          {transfer.dialog}
+          {reauth.dialog}
+        </>
+      )}
+    </>
   );
 }
 
@@ -599,6 +678,71 @@ function Saved({ checked, onChange }: { checked: boolean; onChange: (checked: bo
       />
       <label htmlFor={id}>I saved my recovery key somewhere safe.</label>
     </div>
+  );
+}
+
+function EncryptionSetup({ account, onClose }: { account: Account; onClose: () => void }) {
+  const sync = useSync();
+  const { step, dialog } = useStepped(account);
+  const [prepared, setPrepared] = useState<{ recovery: string; confirm(): Promise<void> }>();
+  const [saved, setSaved] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!sync || busy || (prepared && !saved)) return;
+    setBusy(true);
+    setProblem(null);
+    try {
+      if (prepared) {
+        await step(prepared.confirm);
+        onClose();
+      } else {
+        setPrepared(await sync.prepareEncryptionSetup(account.id));
+      }
+    } catch (error) {
+      setProblem(message(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <Frame open label="Set Up End-to-End Encryption" onClose={busy ? () => undefined : onClose}>
+        <form className="space-y-3" onSubmit={submit}>
+          {prepared ? (
+            <>
+              <p className="text-sm">
+                Keep the recovery key somewhere you can reach from another device.
+              </p>
+              <RecoveryKey account={account} recovery={prepared.recovery} />
+              <Saved checked={saved} onChange={setSaved} />
+            </>
+          ) : (
+            <p className="text-sm">
+              This server requires end-to-end encryption for new accounts. Create a recovery key so
+              you can unlock this account on another device.
+            </p>
+          )}
+          <Problem text={problem} />
+          <div className="sheet-actions pt-1">
+            <button type="button" className="secondary-button" disabled={busy} onClick={onClose}>
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="primary-button"
+              disabled={busy || (prepared && !saved)}
+            >
+              {prepared ? "Save and Sync" : "Make Recovery Key"}
+            </button>
+          </div>
+        </form>
+      </Frame>
+      {dialog}
+    </>
   );
 }
 

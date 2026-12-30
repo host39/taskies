@@ -1,6 +1,7 @@
 package app.taskies
 
 import android.database.sqlite.SQLiteDatabase
+import android.net.Uri
 import android.util.Base64
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -74,10 +75,15 @@ class SyncWorkerTest {
     assertEquals("water", task.getString("id"))
     assertEquals("tasks", task.getString("kind"))
     val envelope = task.getJSONObject("data")
-    assertEquals(fixture.getJSONObject("keys").getString("kid"), envelope.getString("kid"))
-    assertTrue(envelope.getString("sealed").isNotBlank())
+    assertEquals("garden", envelope.getString("list"))
+    assertEquals(fixture.getJSONObject("water").getString("group"), envelope.getString("group"))
+    val shared = envelope.getJSONObject("shared")
+    assertEquals(fixture.getString("listKid"), shared.getString("kid"))
+    assertTrue(shared.getString("sealed").isNotBlank())
     assertFalse(envelope.has("completedAt"))
     assertFalse(envelope.has("title"))
+    assertFalse(shared.has("completedAt"))
+    assertFalse(shared.has("title"))
     assertTrue(WidgetData.pending(context).isEmpty())
     assertEquals(0, WidgetData.lists(context).orEmpty().single { it.name == "Garden" }.total)
 
@@ -363,11 +369,14 @@ class SyncWorkerTest {
         "/api/auth/me" -> data(JSONObject().put("id", fixture.getString("account")))
         "/api/auth/vault" -> data(fixture.getJSONObject("header"))
         "/api/auth/vault/retired" -> {
-          val retired = fixture.getJSONArray("retired")
-          JSONObject().put("items", retired).put("total", retired.length()).toString()
+          JSONObject().put("items", fixture.getJSONArray("retired")).toString()
         }
         "/api/auth/sharing" -> data(fixture.getJSONObject("sharing"))
-        "/api/auth/sharing/groups" -> data(fixture.getJSONObject("groupPage"))
+        "/api/auth/sharing/groups" -> {
+          val page = fixture.getJSONObject("groupPage")
+          val since = Uri.parse(route).getQueryParameter("since")?.toIntOrNull()
+          data(if (since == page.getInt("position")) JSONObject(page.toString()).put("groups", JSONArray()) else page)
+        }
         "/api/v1/sync" -> sync(JSONObject(String(body)))
         else -> null
       }
