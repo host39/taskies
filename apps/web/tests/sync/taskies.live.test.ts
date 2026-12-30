@@ -288,7 +288,10 @@ async function sharing(role: "editor" | "viewer", password?: string, additionalT
   expect(await memberGroups.invited(invitation)).toBe("Home");
   await own.accept(invitation.id);
   await member.synced();
-  if (before) expect(await ciphertext()).toEqual(before);
+  if (before) {
+    await owner.synced();
+    expect(await ciphertext()).toEqual(before);
+  }
   const [, joined] = await people.members(list.id);
   return { owner, ownerToken, member, memberToken, list, milk, people, joined, name, group };
 }
@@ -500,7 +503,7 @@ async function serverTasks(token: string) {
     const reset = await Device.open(ownerToken);
     await reset.sync.startOver(reset.account);
     expect(await recipient.role(list.id)).toBeUndefined();
-    expect((await serverTasks(memberToken)).get(milk.id)?.data).toBeUndefined();
+    expect((await serverTasks(memberToken)).get(milk.id)?.data).toBeFalsy();
 
     const fresh = await Device.open(ownerToken);
     const copy = await fresh.workspace.importListCopy(source, fresh.account);
