@@ -2,6 +2,7 @@ package app.taskies
 
 import android.app.NotificationManager
 import android.os.ParcelFileDescriptor.AutoCloseInputStream
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
@@ -55,6 +56,7 @@ class ReminderNotificationSettingsTest {
           app.until("Android notification channel settings to appear", "document.hidden")
           assertEquals(channel, observed.get())
           assertNotNull("$label must work before the first notification", notifications.getNotificationChannel(channel))
+          awaitChannelSettingsFocus(app, label)
           app.shell("input keyevent KEYCODE_BACK")
           try {
             app.until("return to General settings", "!document.hidden && location.pathname === '/settings/general'")
@@ -68,19 +70,42 @@ class ReminderNotificationSettingsTest {
     }
   }
 
+  private fun awaitChannelSettingsFocus(app: ForegroundTask, label: String) {
+    val deadline = SystemClock.elapsedRealtime() + 30_000
+    while (SystemClock.elapsedRealtime() < deadline) {
+      val focused = focusedComponent()
+      // The WebView can go hidden before Settings owns Back. On Android 15 the panel
+      // forwards this intent to the full settings page, so wait past that activity too.
+      if (focused?.startsWith("com.android.settings/") == true &&
+        !focused.endsWith(".ChannelPanelActivity")) return
+      SystemClock.sleep(100)
+    }
+    throw AssertionError("Android Settings did not take focus for $label. ${returnState(app)}")
+  }
+
+  private fun focusedComponent(): String? = foregroundComponent("dumpsys window displays", "mCurrentFocus=")
+
+  private fun foregroundComponent(command: String, vararg fields: String): String? {
+    val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+    return AutoCloseInputStream(automation.executeShellCommand(command))
+      .bufferedReader().useLines { lines ->
+        lines.filter { line -> fields.any { field -> line.contains(field) } }
+          .firstNotNullOfOrNull { COMPONENT.find(it)?.value }
+      }
+  }
+
   private fun returnState(app: ForegroundTask): String {
-    val component = Regex("""\b[\w.]+/[\w.\x24]+""")
     val resumed = runCatching {
-      val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
-      AutoCloseInputStream(automation.executeShellCommand("dumpsys activity activities"))
-        .bufferedReader().useLines { lines ->
-          lines.filter { it.contains("topResumedActivity=") || it.contains("mResumedActivity:") }
-            .firstNotNullOfOrNull { component.find(it)?.value }
-        }
+      foregroundComponent("dumpsys activity activities", "topResumedActivity=", "mResumedActivity:")
     }.getOrNull() ?: "unavailable"
+    val focused = runCatching { focusedComponent() }.getOrNull() ?: "unavailable"
     val web = runCatching {
       app.evaluate("({ path: location.pathname, hidden: document.hidden })")
     }.getOrNull() ?: "unavailable"
-    return "Resumed activity: $resumed. WebView: $web"
+    return "Resumed activity: $resumed. Focused window: $focused. WebView: $web"
+  }
+
+  private companion object {
+    val COMPONENT = Regex("""\b[\w.]+/[\w.\x24]+""")
   }
 }
