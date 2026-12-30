@@ -1,6 +1,7 @@
 // End-to-end encryption through the engine and the Taskies adapter against an in-memory server
 // that follows the sync rules of `docs/sync.md`, and the key vault rules of `docs/e2ee.md`.
 
+import { vaultRetiredPageSize } from "@rsauth/contracts";
 import { afterEach, beforeAll, describe, expect, rstest, test } from "@rstest/core";
 import { createProject } from "@taskies/wasm";
 import {
@@ -98,7 +99,7 @@ class Server {
       throw new TypeError("network");
     }
     if (typeof init.body === "string") this.sent.push(init.body);
-    if (path.startsWith("/api/auth/vault")) return this.keys(path, init);
+    if (path.startsWith("/api/auth/vault")) return this.keys(target, init);
     if (path === "/api/auth/me") return Response.json({ data: { id: this.sharing.user } });
     if (path.startsWith("/api/auth/sharing")) {
       const body: unknown = init.body ? JSON.parse(String(init.body)) : undefined;
@@ -131,14 +132,19 @@ class Server {
   };
 
   /** `/api/auth/vault`: the slot rules, the epoch and the proof, as rsauth checks them. */
-  private async keys(path: string, init: RequestInit): Promise<Response> {
+  private async keys(url: URL, init: RequestInit): Promise<Response> {
+    const path = url.pathname;
     const method = init.method ?? "GET";
     const body: unknown = init.body ? JSON.parse(String(init.body)) : undefined;
     if (path === "/api/auth/vault" && method === "GET") {
       return this.vault ? Response.json({ data: this.vault }) : refusal(404, "VAULT_MISSING");
     }
     if (path === "/api/auth/vault/retired") {
-      const items = this.retired.map((key) => ({ ...key, retiredAt: new Date(0).toISOString() }));
+      const after = Number(url.searchParams.get("after"));
+      const items = this.retired
+        .filter(({ epoch }) => epoch > after)
+        .slice(0, vaultRetiredPageSize)
+        .map((key) => ({ ...key, retiredAt: new Date(0).toISOString() }));
       return Response.json({ items, total: items.length });
     }
     const ended = Math.max(0, ...this.retired.map((retired) => retired.epoch));
@@ -168,7 +174,7 @@ class Server {
         : refusal(403, "VAULT_CLOSED");
     }
     if (path === "/api/auth/vault/start-over") {
-      this.retired.unshift({ kid: vault.kid, epoch: vault.epoch });
+      this.retired.push({ kid: vault.kid, epoch: vault.epoch });
       this.vault = undefined;
       this.sharing.reset();
       this.records.clear();
@@ -200,7 +206,7 @@ class Server {
       if (!sharing !== !this.sharing.state) return refusal(409, "SHARING_CONFLICT");
       const conflict = sharing && this.sharing.save(sharing, replaced, own);
       if (conflict) return conflict;
-      this.retired.unshift({
+      this.retired.push({
         kid: vault.kid,
         epoch: vault.epoch,
         nextKid: next.kid,

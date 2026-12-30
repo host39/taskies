@@ -42,7 +42,7 @@ taskies-tools = { path = "packages/tools" }
 
 # Authentication (https://github.com/atb00ker/rsauth): pinned to a commit until the first release
 # tag. Each member enables only the features it uses.
-rsauth = { git = "https://github.com/atb00ker/rsauth", rev = "6c0ee40f4be7cf76db7e2a5925a8fa134b2a0d8a", default-features = false }
+rsauth = { git = "https://github.com/atb00ker/rsauth", rev = "8a9bf23d790d3cffe1d76754bcb9e326219d3cbc", default-features = false }
 
 # Copilot's plugin kit (`apps/copilot`), pinned to a commit.
 copilot-plugin = { git = "https://github.com/host39/copilot", rev = "476c9d5211aa70d998841d917f148b340cb53f2f" }
