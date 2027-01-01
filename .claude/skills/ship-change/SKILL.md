@@ -31,6 +31,6 @@ When reading GitHub issues, pull requests or discussion, [check each author](../
 
 ## Finish
 
-- Close fulfilled issues and update the existing roadmap or checkpoint. Keep outstanding work visible. Go on with the [build skill](../build-tickets/SKILL.md) when continuing a backlog.
+- Close fulfilled issues and update the relevant GitHub tracker or checkpoint if one exists. Keep outstanding work visible. Go on with the [build skill](../build-tickets/SKILL.md) when continuing a backlog.
 - Clean up verified merged feature branches as part of authorized delivery. Never delete `main`, any default or protected branch, a branch still needed by another PR, or an advanced tip. For remote deletion verify the repository, exact merged PR head or ancestry, and use a lease tied to the verified tip. For local deletion check other worktrees, uncommitted changes and unique commits. The local helper requires ancestry. After a rebase, verify the original PR head and equivalent integrated changes before retiring a local branch. Preserve uncertain work.
 - Report shipped outcomes and gaps concisely. Obtain explicit owner authorization for production changes, releases, tags, version bumps, destructive operations and published history rewrites. Updating your own open PR branch as above needs no extra authorization.

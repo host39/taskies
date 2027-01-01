@@ -10,7 +10,7 @@ Dependencies point inward. Adapters know the core, and the core knows no adapter
 | --- | --- |
 | **ARC-01** Choose the simplest architecture that meets today's requirements. | A package, service, queue, cache or layer can be removed and no written requirement fails. |
 | **ARC-02** Match the pattern to the module. Use entities with behavior where a rule relates several fields or records. A plain list with create, edit and delete needs only a service and a repository. | A simple module gained aggregates, factories, events or a generic base class that no rule uses, or a service decides something that the record itself should refuse. |
-| **ARC-03** Keep `docs/ARCHITECTURE.md` and the decision records true. They describe the design in the present tense, with rejected options in one section. | A document names a part that neither exists nor belongs to an open step of the roadmap, or a part exists that the map leaves out. |
+| **ARC-03** Keep `docs/ARCHITECTURE.md` and the decision records true. They describe the design in the present tense, with rejected options in one section. | A document names a part that neither exists nor serves an approved pending requirement, or a part exists that the map leaves out. |
 
 ## Apps and Packages
 

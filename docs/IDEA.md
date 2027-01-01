@@ -4,7 +4,7 @@
 
 Build a self-hostable daily to-do list for every screen, with the task management and UI strengths of [Tasks.org](http://Tasks.org) and the reliable, unobtrusive background sync of Todoist. It is the place to capture and complete everyday work, whether a reminder, a recurring chore or a next step in a longer project. Neither a single backend nor the wider host39 suite should be a prerequisite. Taskies is for day-to-day execution, Milestones for long-term planning and Habits for recording behavior. These tools should feel seamlessly connected when enabled, and each must still be useful on its own.
 
-[Product requirements](./product/requirements.md) hold the detail and map each requirement to code and issues.
+[Features](./FEATURE.md) specifies supported behavior, approved work that is still pending and open product decisions. The [product requirements](./product/requirements.md) record the original scope and its evidence.
 
 ## Who Uses It
 
@@ -23,27 +23,27 @@ Build a self-hostable daily to-do list for every screen, with the task managemen
 4. The app must organize work with projects, sections, subtasks, labels, filters, search and several views.
 5. Reminders must reach the person on phone and desktop.
 6. A person must be able to track time on a task.
-7. A change on one screen must appear on the others in the background, without opening the app to force sync.
+7. A change on one screen should reach connected devices automatically. Android has scheduled background sync and the desktop tray keeps syncing while the app is running. The web app syncs while a tab is open.
 8. When sync cannot complete, the person must be able to tell captured work from work that reached their other devices.
 9. A person must be able to sync with a backend of their choice, including CalDAV and EteSync.
 10. A person must be able to back up and restore their data.
-11. A person must be able to pull a whole Milestones project, or one chosen task or subtask, into a Taskies project they select, with completion and time tracking on linked work.
+11. A person can pair selected Milestones projects and admit chosen tasks or subtasks into a Taskies project. The broader whole-project and recurring two-way integration remains a product goal. Eligible pairs support completion and time tracking.
 12. A scheduled habit must be able to appear as a due task.
 13. AI assistants must be able to read and add tasks for the person, and an optional AI helper must ask before deleting or changing many tasks.
 
 ## Rules
 
 - Completing a recurring task advances its schedule. The activity never disappears.
-- Completing linked work in Taskies or Milestones updates the other, and linking or completing one subtask never completes unrelated work.
-- A Habits completion updates Taskies and exposes the next occurrence. Calendar and streak history stay in Habits.
+- Eligible linked one-time work mirrors completion in either direction after confirmation. Taskies also sends recurring completion summaries for eligible pairs. Linking or completing one subtask never completes unrelated work.
+- A completion from a compatible Habits peer updates Taskies and exposes the next occurrence. Calendar and streak history stay in Habits.
 - Both integrations are optional. A person who uses only Taskies never needs to connect either app.
 - New tasks take the person's [normal defaults](./defaults.md).
 - By default the server may open an account's data for authorized work. The person can restrict this to their own devices ([encryption](./e2ee.md)).
 
 ## Platforms and Constraints
 
-- Web, Linux and Android ship today. Windows and macOS builds are part of the stack decision ([ADR-005](./adr/005-cross-platform-stack.md)) and follow [platform scope](../.claude/skills/ship-change/PLATFORMS.md).
-- Self-hosted, and fully usable offline.
+- Web, Linux and Android are implemented. The first signed Android release is pending. Windows and macOS builds are part of the stack decision ([ADR-005](./adr/005-cross-platform-stack.md)) and follow [platform scope](../.claude/skills/ship-change/PLATFORMS.md).
+- Self-hosted, with a local workspace usable offline. Remote actions require their configured services.
 - The apps talk only to servers the person connects, with no web fonts, CDNs, analytics or crash reporting ([privacy](./privacy.md)).
 - Source-available for noncommercial use ([license](../LICENSE)).
 

@@ -1,12 +1,12 @@
 # Taskies: Architecture
 
-These are engineering choices made while building the [idea](./IDEA.md), recorded here as the code stands. The [package map](./dev.md#package-map) lists paths, the [ADRs](./adr) hold decisions in full, and the [boundary rules](../boundaries.config.mjs) enforce dependency direction.
+These are engineering choices behind the [idea](./IDEA.md) and [feature specification](./FEATURE.md). The [package map](./dev.md#package-map) lists paths, the [ADRs](./adr) hold decisions in full, and the [boundary rules](../boundaries.config.mjs) enforce dependency direction.
 
 ## Priorities
 
 1. **No lost work.** The device's store is the source of truth and sync must preserve local edits.
 2. **Works without a server.** The idea makes no backend a prerequisite.
-3. **Privacy.** Synced content is sealed and the apps contact only chosen servers.
+3. **Privacy.** Taskies API account content is sealed. Other sync sources use their own formats and trust models. The apps contact only chosen servers.
 4. **One behavior everywhere.** Task rules are written once for every client and the server.
 
 ## Constraints
@@ -22,7 +22,7 @@ People use the web app, the Linux app (the shell also targets Windows and macOS)
 
 | Record | Rules and ownership |
 | --- | --- |
-| Project, section | A project may belong to one account. Sections and tasks follow their project |
+| Project, section | Sections and tasks follow their project. Subprojects follow their top-level project's sync account. Sharing permissions are per list |
 | Task | Title, dates, recurrence, labels, reminders, priority, estimate, links and parent. Completing a recurring task moves the same record to its next date |
 | Label, filter, view, settings | Follow the home account, or stay on the device |
 | Time entry, attachment | Follow their task's account |
@@ -52,7 +52,7 @@ The server checks one sync request in one transaction. Conflicts resolve per rec
 | `wasm` (with `backup`, `caldav`, `etesync`, `crypto`, `tools` modules) | Browser bindings, split so modules load on demand | the crate each one binds |
 | `core` | Server services and ports | domain, backup, crypto |
 | `database` | SQL, migrations, repositories | core, logger, RSAuth |
-| `storage` | Attachment and backup files on disk or S3 | core |
+| `storage` | Attachments on disk or S3, server backups on disk | core |
 | `contracts` | API shapes in Rust, TypeScript and Zod | none |
 | `middleware` | Error mapping, caller guard and request logs | core, contracts, RSAuth |
 | `logger` | Tracing subscriber | core |
@@ -63,7 +63,7 @@ The server checks one sync request in one transaction. Conflicts resolve per rec
 
 - Browsers keep records in IndexedDB and the shells in SQLite, behind one store interface. An outbox records local writes in the same transaction.
 - The server is Postgres only. It stores records as sealed JSON beside readable routing metadata ([server data](./server-data.md)).
-- Attachment files and server backups go to disk or S3. Hourly jobs delete files whose record is gone, after a grace period.
+- Attachment files go to disk or S3. Server account backups go to disk. Hourly jobs delete attachment files whose record is gone, after a grace period.
 - [Retention and recovery](./sync.md#retention-and-recovery) covers each backend, and [backup and restore](./backup.md) the format.
 
 ## Interfaces
@@ -71,12 +71,12 @@ The server checks one sync request in one transaction. Conflicts resolve per rec
 - JSON under `/api/v1` with shared contracts and envelopes ([contracts](./adr/004-contracts-and-type-sharing.md), [OpenAPI](./openapi.md)).
 - RSAuth is mounted at `/api/auth` with password (OPAQUE), OpenID Connect, email and passkey methods, and forward auth for the web ([settings](./env.md#authentication)).
 - The [password recovery flow](./env.md#password-recovery) uses RSAuth. [Copilot sign-in](./copilot.md#sign-in) lists the methods the plugin supports and links to the browser sign-in handoff still needed for OpenID Connect and passkeys.
-- Sync pushes changes with their base sequence and pulls by cursor. The server does no search, filtering or paging for apps ([sync](./sync.md)).
-- [Optional App Links](./integrations.md) describes Milestones project and task pairing, field sync and completion, and Habits projections. Taskies devices coordinate links between separately authenticated APIs. The [linked-write follow-up](https://github.com/host39/taskies/issues/398) covers consuming the committed Milestones task returned by the peer. [Encrypted Habits accounts](https://github.com/host39/habits/issues/99) need an updated peer contract.
+- Sync pushes changes with their base sequence and pulls bounded pages by cursor. The server applies account and list access rules. Task search and view filtering run on the device.
+- Taskies devices coordinate optional Milestones and Habits links between separately authenticated APIs. Eligible Milestones writes open and reseal private records on the Taskies server with account authorization. In the app, the assistant applies approved changes on the device and uses a provider relay hosted by the Taskies API. External tool clients use their own connection through MCP or the Copilot host.
 
 ## Shared Concerns
 
-- **Security and privacy.** Every account has an RSAuth vault ([ADR-006](./adr/006-encrypted-account-storage.md), [encryption](./e2ee.md)). `pnpm egress` guards outbound hosts.
+- **Security and privacy.** Every Taskies API account has an RSAuth vault ([ADR-006](./adr/006-encrypted-account-storage.md), [encryption](./e2ee.md)). `pnpm egress` guards outbound hosts.
 - **Logs and errors.** `tracing` with dotted keys. Services fail with `DomainError`, mapped to HTTP in middleware.
 - **Tests.** Rust and TypeScript unit tests, PostgreSQL tests, Bruno API tests, live sync suites and native checks ([development](./dev.md#make-commands)).
 - **Performance.** Lists and filters run on the device, and sync pulls are bounded by rows and bytes.
@@ -84,7 +84,7 @@ The server checks one sync request in one transaction. Conflicts resolve per rec
 
 ## Deployment
 
-One scratch container image holds the API, web bundle and `taskies-mcp`, behind an HTTPS reverse proxy with PostgreSQL ([container guide](./deployment-container.md)). Desktop and Android builds and the plugin are published through GitHub releases.
+One scratch container image holds the API, web bundle and `taskies-mcp`, behind an HTTPS reverse proxy with PostgreSQL ([container guide](./deployment-container.md)). Linux packages, Android APKs and the Copilot plugin use the GitHub release workflow. The first signed Android release still requires owner configuration and publication.
 
 ## Decisions
 
@@ -95,7 +95,7 @@ Checked against the repository on 2026-12-29. Versions and support status were n
 | 1 | Layered core with ports, so rules stay free of infrastructure | See record | [ADR-001](./adr/001-domain-driven-design.md) |
 | 2 | Rust with axum and sqlx on Postgres | See record | [ADR-003](./adr/003-rust-backend-stack.md) |
 | 3 | One Rust domain, WebAssembly for one React UI, Tauri shells | Dioxus or Slint, native Kotlin, rules in TypeScript | [ADR-005](./adr/005-cross-platform-stack.md) |
-| 4 | One sealed storage format for every account, so changing access never converts data | See record | [ADR-006](./adr/006-encrypted-account-storage.md) |
+| 4 | One sealed storage format for every Taskies API account, so changing access never converts data | See record | [ADR-006](./adr/006-encrypted-account-storage.md) |
 | 5 | MCP as a sync client outside the API, so the server serves no tools | MCP inside the API | [MCP](./mcp.md) |
 
 ## Risks

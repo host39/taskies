@@ -30,13 +30,13 @@ In a full review, the naming and size rules are searched and not read. The comma
 
 | Item | How to check | Fails when |
 | --- | --- | --- |
-| **REV-02** The design covers the idea | Put each ability and rule of `docs/IDEA.md` next to the part that serves it | An ability has no part, or a part serves nothing in the idea |
+| **REV-02** The design covers product behavior | Map the idea and [feature specification](../document-features/SKILL.md) to the design and actual behavior in both directions | A supported capability is missing, inaccurate or lacks a responsible component |
 | **REV-03** The code follows the design | Compare the packages, dependencies, data flow and decisions of `docs/ARCHITECTURE.md` with the manifests and the code | The two differ, whichever is right |
 | **REV-04** The design is the right one for the idea | For each priority and constraint, ask what a simpler or more common design would do | You can name a priority or constraint of the idea that is missed today, with a measurement or an example, and another design that would meet it. A newer or nicer tool is no reason |
 
-- What belongs to an open step of the roadmap, or stands under "Later" in the idea, is not a finding.
+- An approved pending outcome or deferred idea is not a defect merely because it is unfinished. Check claims marked Supported against the product.
 - An issue for REV-03 says whether the code or the document has to change. The idea or a decision record settles it. When neither does, it gets the `human-blocked` label.
-- When the documents are missing, that is one finding with the `human-blocked` label, because only the owner knows the idea. Then check the code against the [rules](../code-quality/ARCHITECTURE.md) alone and do not guess the idea.
+- A missing roadmap file or tracker is never a finding. For a missing feature inventory alone, use available evidence and recommend [Document features](../document-features/SKILL.md). When the product intent is missing, that is one finding with the `human-blocked` label, because only the owner knows the idea. Then check the code against the [rules](../code-quality/ARCHITECTURE.md) alone and do not guess the idea.
 
 ## Security
 
@@ -74,7 +74,7 @@ Before 1.0.0, a missing alias, fallback or upgrade path in code is no finding by
 
 | Item | How to check | Fails when |
 | --- | --- | --- |
-| **REV-15** Main flows are covered | Put each flow and rule of the idea next to its test. Use the coverage report of the project when it has one | A main flow, a rule of the domain or its most likely failure has no test |
+| **REV-15** Main flows are covered | Map each supported feature and its acceptance examples to tests. Use the coverage report of the project when it has one | A main flow, a rule of the domain or its most likely failure has no test |
 | **REV-16** The tests can fail | In a scratch copy, break the five rules that matter most, one at a time. Build again and run every suite that can reach the rule, also the one of a client in another language | All suites stay green for one of them |
 | **REV-17** The tools see all code | Compare the jobs of CI with the workspaces, languages, build targets and features of the project | No job lints and tests some code, such as a part that is only compiled for another target |
 

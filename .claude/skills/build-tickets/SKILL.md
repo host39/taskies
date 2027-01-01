@@ -31,17 +31,17 @@ Autonomous mode is the owner's permission to merge your own tickets. It covers n
 
 ## Read the Queue
 
-1. Read the owner's scope, `docs/ROADMAP.md`, all open issues on every page and the active pull requests. Read the description, comments, labels, dependencies and linked decisions of a ticket before you commit to it.
+1. Read the owner's scope, the relevant entries in `docs/FEATURE.md` when present, all open issues on every page and the active pull requests. Read the description, comments, labels, dependencies and linked decisions of a ticket before you commit to it.
 2. Compare each ticket with the default branch. Reuse what works. When the outcome is already there, verify it and close the ticket.
 3. Leave out tickets marked `human-blocked`, `blocked` or `later`. Never start a `human-blocked` ticket. Only the owner removes that label. For a `blocked` ticket, check whether what lifts it has happened. If it has, write the evidence on the ticket, remove the label and take it into the queue.
 4. Work with other people's open pull requests and never around them. Keep their changes.
 5. For application delivery, apply the [security follow-up rule](../security-check/SKILL.md#the-hardening-issue) once for each project.
-6. If nothing can be built, say why and stop. If tickets are missing for a step of the roadmap, say so and let [create tickets](../create-tickets/SKILL.md) file them.
+6. If nothing can be built, say why and stop. If tickets are missing for an approved feature, say so and let [create tickets](../create-tickets/SKILL.md) file them.
 7. The queue is fixed when the build starts. A ticket that is filed later joins it only when it is Critical or High, when a ticket in the queue cannot be finished without it, or when the owner adds it. All others wait for the next build, so that this one can end.
 
 ## Use the Roadmap Issue When Available
 
-Reuse the existing open roadmap issue if there is one. Create a single issue named "Roadmap" only when running Build Tickets as part of initial project setup. For an established project with no open roadmap issue, build from the existing GitHub issues in dependency order. A routine build, a fresh agent session, or a closed roadmap issue does not trigger creation.
+Use GitHub issue dependencies and priorities as the tentative plan. Neither a roadmap file nor a tracker is required, even at initialization. Reuse a relevant open tracker when available. Create or reopen one only if the owner explicitly asks. Leave legacy files alone.
 
 When using a roadmap issue, start it with a line that says it tracks the order of work and is not an implementation ticket.
 
@@ -62,7 +62,7 @@ When using a roadmap issue, start it with a line that says it tracks the order o
 - #15, approve the macOS app
 ```
 
-- Order the list by [platform scope](../ship-change/PLATFORMS.md), from the back end to the desktop. Leave out what the project does not have. Inside a part, order by dependency, then by the owner's priority, then by severity, then by the roadmap.
+- Order the list by [platform scope](../ship-change/PLATFORMS.md), from the back end to the desktop. Leave out what the project does not have. Inside a part, order by dependency, then by the owner's priority, then by severity, then by issue number.
 - What the owner names as first goes before the order of the parts. Critical and High findings do too, in a first part named "Fix First". No ticket comes before one that it depends on.
 - macOS and Windows join the list after the owner has approved them and their work tickets exist.
 - After verifying the result on the default branch, tick the ticket and add the pull request to its line if a roadmap issue is in use. Otherwise, track the result on the work issue and its pull request.
@@ -80,7 +80,7 @@ When using a roadmap issue, start it with a line that says it tracks the order o
 1. Keep one ticket active. Take one branch and one pull request for each ticket. Small fixes with the same cause may share one, with one commit for each issue.
 2. Write the code by the [code quality rules](../code-quality/SKILL.md) from the first line, with the rules of its language and the [performance checks](../code-quality/PERFORMANCE.md) that fit the change. The review uses the same rules, so what you skip comes back as an issue.
 3. When the ticket fixes a broken rule, fix the rule and not only the case in the ticket. List every path that has to keep it, check it in one place that they all pass through, and add a test that fails for a path without the check. When one place is not possible, check each path and test each. Put the list of paths into the pull request.
-4. Build and test the behavior first. Add the documents that the change needs to the same pull request.
+4. Build and test the behavior first. Include the documents that the change needs in the same pull request. For behavior changes, [update the affected features](../document-features/SKILL.md#keep-it-current) and their acceptance examples.
 5. Let the formatters and linters fix what they can. Then run the [local checks](../run-checks/SKILL.md).
 6. Open the pull request by [ship a change](../ship-change/SKILL.md), with `Closes #<number>` when it fulfills the whole ticket. When a part stays open, write down what is left and keep the ticket open.
 7. Get the pull request [reviewed](../review-project/SKILL.md) by an agent that did not write it, and fix the findings. The second and the third round look only at the open findings and the lines that changed since. When a finding of Medium or above is still open after the third round, do not merge. Label the ticket `human-blocked`, say what is open and go on with the next one. After the owner has decided, or a person asked for changes, the rounds start again at one and look only at that.
