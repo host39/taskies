@@ -16,7 +16,7 @@ The title says what is wrong or what to do, in plain words and without a number 
 
 ## Why
 
-<The need or the harm. Link the section of the idea, architecture or roadmap, and code at a fixed commit.>
+<The need or the harm. Link the section of the idea, architecture or feature specification, and code at a fixed commit.>
 
 ## Steps
 

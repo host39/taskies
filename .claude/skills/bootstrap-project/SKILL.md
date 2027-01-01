@@ -5,7 +5,7 @@ description: Start a repository, integrate with an existing system or handle a t
 
 # Bootstrap a Project
 
-Confirm the target URL, repository ID, owner, default branch, visibility, permissions, branch rules and current checkout. Resolve redirects. Read matching project notes, local instructions, active PRs and issues. Identify the requested scope and make the plan before writing code. A new product starts with [its idea](../shape-idea/SKILL.md), which writes the three documents that scope comes from.
+Confirm the target URL, repository ID, owner, default branch, visibility, permissions, branch rules and current checkout. Resolve redirects. Read matching project notes, local instructions, active PRs and issues. Identify the requested scope and make the plan before writing code. A new product starts with [its idea](../shape-idea/SKILL.md), which writes `docs/IDEA.md`, `docs/ARCHITECTURE.md` and `docs/FEATURE.md`.
 
 ## Choose the Starting Point
 

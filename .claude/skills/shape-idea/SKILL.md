@@ -1,6 +1,6 @@
 ---
 name: shape-idea
-description: Ideation for a new project. Turn a long, messy transcript of the owner thinking aloud into docs/IDEA.md, docs/ARCHITECTURE.md and docs/ROADMAP.md. Use before any ticket or code exists.
+description: Ideation for a new project. Turn a long, messy transcript of the owner thinking aloud into docs/IDEA.md, docs/ARCHITECTURE.md and docs/FEATURE.md. Use before any ticket or code exists.
 ---
 
 # Shape an Idea
@@ -76,7 +76,7 @@ Give each fact one home and link to it from the other files. Write plain, dense 
 | Section | Content |
 | --- | --- |
 | Priorities | Three to five qualities that win a conflict, in order, each with its reason in the idea |
-| Constraints | The standing rules that shape the design, as links |
+| Constraints | The constraints that shape the design, explained inline with optional references |
 | Context | Users, other systems and the border of the application |
 | Domain Model | The records with their rules, what changes together, and the words for them |
 | Apps and Packages | Each one with its purpose, its reason to exist and what it may depend on |
@@ -87,18 +87,11 @@ Give each fact one home and link to it from the other files. Write plain, dense 
 | Decisions | Each engineering choice with a number, its reason, the rejected options and the date it was checked. Name what you could not read or verify |
 | Risks | What can go wrong and what is still unknown. An unknown that the design depends on becomes a step that proves it early |
 
-**`docs/ROADMAP.md`** says in which order it is built. Tickets come from it later, so it names outcomes, without ticket sizes, issue numbers or a review mode.
+**`docs/FEATURE.md`** defines every approved observable outcome. Follow [Document features](../document-features/SKILL.md) for the format and three-file test. Expand each numbered ability into testable behavior. Include exceptions, meaningful variations and acceptance examples. Keep delivery order for GitHub issues. Write no roadmap file or tracker.
 
-| Section | Content |
-| --- | --- |
-| Phases | Foundation, then the order of [platform scope](../ship-change/PLATFORMS.md). Leave out what does not apply. macOS and Windows wait for the owner's approval |
-| Steps | For each phase a list with a number, the outcome, what it depends on and the check that proves it |
-| First Version | The steps that make the first usable version, and the flow that proves it |
-| Coverage | Every ability and rule of the idea with its step, and every promise of the architecture that needs work, such as removing a person. A line without a step is a gap. Place what the owner did not order yourself, and say so |
+Preserve older documents and existing links unless the owner requests migration. Include essential facts in the three files so a reader can use them independently.
 
-An older project may have `docs/product/`. Propose to move its content into the three files in one change, with every link. Until the owner agrees, link to it and repeat nothing.
-
-The last two files hold engineering choices. Say so in their first lines, and never write one as if the owner had asked for it. Aim for less than 2,000 words in each file, and never drop a fact to get there.
+Identify engineering choices in the architecture. Keep the idea and architecture concise. The feature specification has no word limit.
 
 ## Check With Fresh Eyes
 
@@ -107,7 +100,7 @@ Give the three files, the list of facts and the transcript to a reader that did 
 1. Is every fact in a file, or marked as replaced, dropped or open?
 2. Does every sentence of the idea come from a fact, and every choice in the other files from a fact, a rule or a marked decision?
 3. Does any replaced fact or side topic appear?
-4. Do the three files agree with each other and with the standing rules?
+4. Do the three files agree with each other and with the standing rules? Can a reader derive every acceptance case using only those three files?
 
 One check and one round of fixes is enough. Look only at the fixed parts after that.
 

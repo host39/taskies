@@ -1,6 +1,6 @@
 ---
 name: create-tickets
-description: Turn docs/IDEA.md, docs/ARCHITECTURE.md and docs/ROADMAP.md into GitHub issues that an agent can build one by one. Ask for the mode, human-reviewed or autonomous, before filing. Use after the idea is shaped and before any code.
+description: Turn docs/IDEA.md, docs/ARCHITECTURE.md and docs/FEATURE.md into GitHub issues that an agent can build one by one. Ask for the mode, human-reviewed or autonomous, before filing. Use after the idea is shaped and before any code.
 ---
 
 # Create Tickets
@@ -28,12 +28,14 @@ The owner names the mode with the request. If it is missing, ask before you file
 
 ## Read First
 
-1. Read all three documents. If one is missing, look for an open pull request that adds it and ask the owner to merge that one. If there is none, stop and point to [shape an idea](../shape-idea/SKILL.md). If they leave a question open or contradict each other, ask the owner before you file the tickets that it touches. When no answer comes, file those tickets as `human-blocked`, with the question and your proposal in the first lines.
+1. Read the idea, architecture and feature specification. If any of these three is missing, check for a pending documentation PR first. If there is none, point to [Document features](../document-features/SKILL.md) for a missing feature specification or [Shape an idea](../shape-idea/SKILL.md) for missing product decisions. Continue with clearly established scope in existing projects. If the documents leave a question open or contradict each other, ask the owner before you file the tickets that it touches. When no answer comes, file those tickets as `human-blocked`, with the question and your proposal in the first lines.
 2. Read the code that exists. A step that already works needs no ticket.
 3. Read all open and closed issues, every page, and the pull requests that mention them. Never file what is already filed, done or turned down. When an open issue covers part of a step, extend it with a comment or file only the rest.
 4. Read [platform scope](../ship-change/PLATFORMS.md) and the [architecture rules](../code-quality/ARCHITECTURE.md).
 
 ## Cut the Work
+
+Derive a tentative order from the required outcomes, architecture, dependencies and owner priorities. Identify the first usable end-to-end flow. Capture the order through GitHub issue dependencies. Reuse a relevant open tracker when available. Create one only if the owner explicitly requests it. Never generate a roadmap file as a prerequisite.
 
 A ticket is one complete change that leaves the product working and can be proven. It may be a part of the back end, a screen, a part of a feature or a whole small feature, whichever is best. Completeness comes before size.
 
@@ -51,7 +53,7 @@ A ticket is one complete change that leaves the product working and can be prove
 - Split a big step by layer or by feature slice, so that each part works alone.
 - More than eight steps, or two results in one title, means two tickets.
 - Do not file "verify everything" or "polish" tickets. A check that needs a real device or a live server gets its own ticket with an exact list. Label it `human-blocked` when only the owner can run it.
-- A step of the roadmap that waits for a decision of the owner becomes a `human-blocked` ticket with the question.
+- An outcome that waits for a decision of the owner becomes a `human-blocked` ticket with the question.
 
 The numbers come from 230 merged pull requests of one project that was built in autonomous mode, and from [published advice on small changes](https://google.github.io/eng-practices/review/developer/small-cls.html) for the human-reviewed column. Adjust them when the project shows something else.
 
@@ -65,9 +67,9 @@ The numbers come from 230 merged pull requests of one project that was built in 
 
 Write all tickets as local drafts first, in the [ticket format](TICKET.md). Then check the whole set.
 
-1. Every step of the roadmap has a ticket, already works, or waits for the owner. Keep a small table that shows it, for your report.
-2. Every ticket serves a step of the roadmap. Remove the ones that nobody asked for. Only the approval tickets for macOS and Windows need no step. When the architecture promises something that no step delivers, tell the owner and file nothing for it.
-3. "Depends On" names every ticket that has to be merged first and has no circle. A ticket waits for a check by a person only when the result can change it, so that such a check does not stop everything after it. The order is the one of the roadmap. Inside a step, the back end comes first.
+1. Every in-scope feature ID and required architecture outcome has a ticket, already works, or waits for the owner. Keep a small table that shows it, for your report.
+2. Every ticket serves an approved outcome. Include the relevant feature IDs and acceptance examples. Remove the ones that nobody asked for. Keep required platform approvals separate. Flag unresolved conflicts before filing affected work.
+3. "Depends On" names every ticket that has to be merged first and has no circle. A ticket waits for a check by a person only when the result can change it, so that such a check does not stop everything after it. Put prerequisites first, then prioritize the earliest usable flow.
 4. Each "Done When" can be proven by a test, a CI job or a command. In a ticket that only a person can finish, it is what they write on the issue.
 5. A person who reads only the ticket and its links can build it.
 
@@ -83,4 +85,4 @@ Create a missing label once. Use the labels that the repository already has when
 
 ## Finish
 
-You are done when every step of the roadmap is covered and each filed ticket matches its draft. Give the owner the list in build order, the tickets that wait for them and the steps that you left out with the reason. If every step already has a ticket, say so and file nothing. Do not start to build.
+You are done when every approved outcome in scope is covered and each filed ticket matches its draft. Give the owner the list in build order, the tickets that wait for them and the steps that you left out with the reason. If every step already has a ticket, say so and file nothing. Do not start to build.

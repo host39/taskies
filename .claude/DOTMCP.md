@@ -1,6 +1,6 @@
 # Local Development Skills
 
-A copy of release 8 of the development guidance in DotMCP (`atb00ker/dotmcp`), from commit `485107f0ed7bf27feaf55577138daaba9eb8766ad1b6a7cac1009319b7714314` of 2027-01-01.
+A copy of release 9 of the development guidance in DotMCP (`atb00ker/dotmcp`), from commit `f99f0e2234ac557267228fff64d1a420391461916467e03354d01c6e7fdfa6b7` of 2027-01-02.
 
 Do not edit the files listed here. Change them in DotMCP, which refreshes this copy. Skills that are not listed belong to this repository.
 
@@ -12,25 +12,26 @@ This repository is public, so the copy leaves out the security audit skill, ever
 
 | Item | Version |
 | --- | --- |
-| `development/CLAUDE.md` | 3 |
+| `development/CLAUDE.md` | 4 |
 | `development/hooks/README.md` | 1 |
 | `development/performance/BASELINE.md` | 1 |
 | `development/projects/host39/LOGOS.md` | 1 |
-| `development/skills/bootstrap-project` | 1 |
+| `development/skills/bootstrap-project` | 2 |
 | `development/skills/brand-kit-workflow` | 1 |
-| `development/skills/build-tickets` | 3 |
-| `development/skills/code-quality` | 2 |
-| `development/skills/create-tickets` | 1 |
+| `development/skills/build-tickets` | 4 |
+| `development/skills/code-quality` | 3 |
+| `development/skills/create-tickets` | 2 |
 | `development/skills/dependency-updates` | 1 |
+| `development/skills/document-features` | 1 |
 | `development/skills/homelab-deploy` | 1 |
 | `development/skills/product-ui` | 1 |
 | `development/skills/read-github` | 2 |
 | `development/skills/review-accessibility` | 1 |
-| `development/skills/review-project` | 5 |
+| `development/skills/review-project` | 6 |
 | `development/skills/run-checks` | 1 |
 | `development/skills/security-check` | 1 |
-| `development/skills/shape-idea` | 1 |
-| `development/skills/ship-change` | 2 |
+| `development/skills/shape-idea` | 2 |
+| `development/skills/ship-change` | 3 |
 | `development/skills/test-desktop-web` | 1 |
 | `development/skills/test-mobile-screens` | 1 |
 | `shared/MODELS.md` | 2 |
@@ -78,6 +79,8 @@ Paths are relative to this directory.
 - [`skills/create-tickets/SKILL.md`](skills/create-tickets/SKILL.md)
 - [`skills/create-tickets/TICKET.md`](skills/create-tickets/TICKET.md)
 - [`skills/dependency-updates/SKILL.md`](skills/dependency-updates/SKILL.md)
+- [`skills/document-features/FEATURE.md`](skills/document-features/FEATURE.md)
+- [`skills/document-features/SKILL.md`](skills/document-features/SKILL.md)
 - [`skills/homelab-deploy/SKILL.md`](skills/homelab-deploy/SKILL.md)
 - [`skills/product-ui/SKILL.md`](skills/product-ui/SKILL.md)
 - [`skills/read-github/SKILL.md`](skills/read-github/SKILL.md)
