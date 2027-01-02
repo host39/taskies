@@ -129,8 +129,24 @@ export class Sharing {
     private readonly fetcher: Fetch = (input, init) => fetch(input, init)
   ) {}
 
-  async members(list: string): Promise<ListMember[]> {
-    return (await this.get(this.people(list), listResponseSchema(listMemberSchema))).items;
+  async members(list: string, signal?: AbortSignal): Promise<ListMember[]> {
+    return (await this.get(this.people(list), listResponseSchema(listMemberSchema), signal)).items;
+  }
+
+  async restoredNames(
+    lists: readonly string[],
+    signal: AbortSignal
+  ): Promise<ReadonlyMap<string, string>> {
+    const names = new Map<string, string>();
+    for (const list of lists) {
+      if (signal.aborted) break;
+      try {
+        for (const { id, name } of await this.members(list, signal)) names.set(id, name);
+      } catch {
+        // A list can already be gone while other restored lists still need review.
+      }
+    }
+    return names;
   }
 
   /** The caller's current access to a list. A missing list and lost access are equivalent here. */
@@ -183,19 +199,25 @@ export class Sharing {
     return `${apiRoutes.lists}/${encodeURIComponent(list)}/members`;
   }
 
-  private async get<T>(path: string, schema: z.ZodType<T>): Promise<T> {
-    return responseData(await this.request("GET", path), schema);
+  private async get<T>(path: string, schema: z.ZodType<T>, signal?: AbortSignal): Promise<T> {
+    return responseData(await this.request("GET", path, undefined, signal), schema);
   }
 
   private async send(method: string, path: string, body?: unknown): Promise<void> {
     await this.request(method, path, body);
   }
 
-  private async request(method: string, path: string, body?: unknown): Promise<Response> {
+  private async request(
+    method: string,
+    path: string,
+    body?: unknown,
+    signal?: AbortSignal
+  ): Promise<Response> {
     let response: Response;
     try {
       response = await accountRequest(this.fetcher, `${baseUrl(this.url)}${path}`, {
         method,
+        signal,
         headers: {
           authorization: `Bearer ${this.token}`,
           ...(body === undefined ? {} : { "content-type": "application/json" }),

@@ -436,22 +436,16 @@ function RestoredMembers({ account, lists }: { account: Account; lists: RestoreR
   const [names, setNames] = useState<ReadonlyMap<string, string>>(new Map());
   useEffect(() => {
     if (!open || !client) return;
-    let active = true;
-    void Promise.allSettled(lists.map(({ list }) => client.members(list))).then((answers) => {
-      if (!active) return;
-      setNames(
-        new Map(
-          answers.flatMap((answer) =>
-            answer.status === "fulfilled"
-              ? answer.value.map(({ id, name }) => [id, name] as const)
-              : []
-          )
-        )
-      );
-    });
-    return () => {
-      active = false;
-    };
+    const controller = new AbortController();
+    void client
+      .restoredNames(
+        lists.map(({ list }) => list),
+        controller.signal
+      )
+      .then((next) => {
+        if (!controller.signal.aborted) setNames(next);
+      });
+    return () => controller.abort();
   }, [client, lists, open]);
   return (
     <>
