@@ -635,6 +635,48 @@ async fn an_owner_cannot_try_out_many_accounts() {
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn one_account_cannot_fill_the_invitations_of_another(pool: PgPool) {
+    let app = postgres_app(pool.clone()).await;
+    let users = [
+        opaque_sign_up(&app, "olive", PASSWORD).await,
+        opaque_sign_up(&app, "mara", PASSWORD).await,
+        opaque_sign_up(&app, "zoe", PASSWORD).await,
+    ];
+    let (app, [owner, member, _], _) = encrypted_list(app, users).await;
+    let invited = invite(&app, &owner, "mara", "editor").await;
+    assert_eq!(invited.status, StatusCode::CREATED, "{}", invited.body);
+    let first = get(&app, &member, INVITATIONS).await.body;
+    assert_eq!(first["items"].as_array().expect("items").len(), 1);
+    let next = get(&app, &member, &format!("{INVITATIONS}?offset=1")).await;
+    assert_eq!(next.body, json!({ "items": [], "total": 1 }));
+    let invalid = get(&app, &member, &format!("{INVITATIONS}?offset=-1")).await;
+    assert_eq!(invalid.status, StatusCode::BAD_REQUEST);
+    assert_eq!(invalid.body["code"], "VALIDATION_ERROR");
+    let declined = call(&app, "DELETE", INVITATIONS, Some(&member), None).await;
+    assert_eq!(declined.status, StatusCode::NO_CONTENT, "{}", declined.body);
+
+    sqlx::query(
+        "INSERT INTO list_members (owner_id, user_id, list_id, role, invited_as)
+         SELECT owner.id, member.id, 'list-' || number, 'viewer', 'mara'
+         FROM auth.users owner, auth.users member, generate_series(1, 100) AS number
+         WHERE owner.username = 'olive' AND member.username = 'mara'",
+    )
+    .execute(&pool)
+    .await
+    .expect("open invitations");
+    let refused = invite(&app, &owner, "mara", "editor").await;
+    assert_eq!(
+        refused.status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "{}",
+        refused.body
+    );
+    assert_eq!(refused.body["code"], "TOO_MANY_INVITATIONS");
+    assert_eq!(get(&app, &member, INVITATIONS).await.body["total"], 100);
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn declining_all_closes_the_list_and_key_invitations(pool: PgPool) {
     let app = postgres_app(pool).await;
     let users = [

@@ -399,7 +399,7 @@ impl ListWrites for FixtureListWrites {
     async fn decline_all(&self, principal: &Principal) -> Result<(), HttpError> {
         self.auth.sharing().decline_all(principal).await?;
         let user = principal.user_id.as_uuid();
-        for invitation in self.records.invitations(user).await? {
+        while let Some(invitation) = self.records.invitations(user, 0).await?.first() {
             self.records.decline(user, invitation.id).await?;
         }
         Ok(())

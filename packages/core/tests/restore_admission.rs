@@ -180,7 +180,7 @@ async fn restoration_cannot_create_rows_in_a_joined_list() {
         .await
         .expect("invite editor");
     let invitation = sharing
-        .invitations(editor)
+        .invitations(editor, 0)
         .await
         .expect("invitations")
         .remove(0);

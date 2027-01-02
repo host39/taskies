@@ -15,8 +15,9 @@ use taskies_core::domains::sync::repositories::VaultStatus;
 use taskies_core::testing::e2ee;
 use taskies_core::testing::sharing::{SomeVaults, World, group_memberships};
 use taskies_core::{
-    Change, DomainError, DomainResult, Kind, NewMember, RecordRepository, Role, ShareRepository,
-    SyncService, Synced, Write,
+    Change, DomainError, DomainResult, INVITATION_PAGE, Kind, MAX_INVITATIONS,
+    MAX_SENDER_INVITATIONS, NewMember, PULL_BYTES, RecordRepository, Role, ShareRepository,
+    SyncService, Synced, TOO_MANY_INVITATIONS, Write,
 };
 use taskies_database::repositories::groups::{GroupKeys, GroupStep};
 use taskies_database::{SqlxRecordRepository, SqlxShareRepository};
@@ -65,8 +66,7 @@ async fn world(pool: PgPool) -> World {
     World::new(Arc::new(records), shares, vaults, accept_key, users).await
 }
 
-/// `owner` shares the list `list` with `member`, who joined.
-async fn share(pool: &PgPool, owner: Uuid, list: &str, member: Uuid) {
+async fn store_list(pool: &PgPool, owner: Uuid, list: &str) {
     let project = json!({ "id": list, "name": list, "createdAt": 1, "updatedAt": 1 });
     let mut transaction = SqlxRecordRepository::new(pool.clone())
         .begin(owner)
@@ -80,19 +80,25 @@ async fn share(pool: &PgPool, owner: Uuid, list: &str, member: Uuid) {
     };
     transaction.write(&[write]).await.expect("written");
     transaction.commit().await.expect("committed");
-    let shares = SqlxShareRepository::new(pool.clone());
+}
+
+async fn invite(pool: &PgPool, owner: Uuid, list: &str, member: Uuid) -> DomainResult<bool> {
     let new = NewMember {
         user: member,
         role: Role::Editor,
         invited_as: "member".to_owned(),
     };
-    assert!(
-        shares
-            .invite(owner, list, &new, KeyStep::none())
-            .await
-            .expect("invited")
-    );
-    let open = shares.invitations(member).await.expect("open");
+    SqlxShareRepository::new(pool.clone())
+        .invite(owner, list, &new, KeyStep::none())
+        .await
+}
+
+/// `owner` shares the list `list` with `member`, who joined.
+async fn share(pool: &PgPool, owner: Uuid, list: &str, member: Uuid) {
+    store_list(pool, owner, list).await;
+    assert!(invite(pool, owner, list, member).await.expect("invited"));
+    let shares = SqlxShareRepository::new(pool.clone());
+    let open = shares.invitations(member, 0).await.expect("open");
     shares
         .accept(member, open[0].id, KeyStep::none())
         .await
@@ -103,6 +109,29 @@ async fn share(pool: &PgPool, owner: Uuid, list: &str, member: Uuid) {
         .await
         .expect("accepted membership");
     assert!(address.is_empty());
+}
+
+/// `owner` invites `member` to `count` lists whose names have `length` characters, one a second.
+async fn store_invitations(pool: &PgPool, owner: Uuid, member: Uuid, count: usize, length: usize) {
+    sqlx::query(
+        "WITH lists AS (
+           INSERT INTO records (user_id, kind, id, data, seq, updated_at)
+           SELECT $1, 'projects', 'list-' || number,
+             jsonb_build_object('id', 'list-' || number, 'name', repeat('x', $4),
+                                'createdAt', 1, 'updatedAt', 1),
+             nextval('records_seq'), number
+           FROM generate_series(1, $3) AS number RETURNING id, updated_at
+         )
+         INSERT INTO list_members (owner_id, user_id, list_id, role, invited_as, created_at)
+         SELECT $1, $2, id, 'viewer', 'member', to_timestamp(updated_at) FROM lists",
+    )
+    .bind(owner)
+    .bind(member)
+    .bind(count as i64)
+    .bind(length as i32)
+    .execute(pool)
+    .await
+    .expect("open invitations");
 }
 
 fn task(id: &str, list: &str) -> Change {
@@ -251,6 +280,114 @@ async fn people_who_leave_lose_the_list(pool: PgPool) {
 #[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn encrypted_accounts_share_through_a_group(pool: PgPool) {
     world(pool).await.checks_encrypted_lists().await;
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn one_sender_leaves_room_for_the_invitations_of_others(pool: PgPool) {
+    let [sender, other, member, _] = accounts(&pool).await;
+    store_invitations(&pool, sender, member, MAX_SENDER_INVITATIONS - 1, 1).await;
+    for list in ["one", "two", "three"] {
+        store_list(&pool, sender, list).await;
+    }
+    let calls = key_probe(&pool).await;
+    let mut tasks = tokio::task::JoinSet::new();
+    for list in ["one", "two", "three"] {
+        let shares = SqlxShareRepository::new(pool.clone());
+        let keys = key_step(&calls, false);
+        tasks.spawn(async move {
+            let new = NewMember {
+                user: member,
+                role: Role::Editor,
+                invited_as: "member".to_owned(),
+            };
+            shares.invite(sender, list, &new, keys).await
+        });
+    }
+    let (invited, refused): (Vec<_>, Vec<_>) =
+        tasks.join_all().await.into_iter().partition(Result::is_ok);
+    assert_eq!((invited.len(), refused.len()), (1, 2));
+    for error in refused.into_iter().filter_map(Result::err) {
+        assert_eq!(error.code(), TOO_MANY_INVITATIONS);
+    }
+    assert_eq!(saved_key_changes(&pool).await, 1, "no key for the refused");
+
+    store_list(&pool, other, "other").await;
+    assert!(
+        invite(&pool, other, "other", member)
+            .await
+            .expect("room for others")
+    );
+
+    // An answer makes room again.
+    let shares = SqlxShareRepository::new(pool.clone());
+    let oldest = shares.invitations(member, 0).await.expect("open")[0].id;
+    assert!(shares.decline(member, oldest).await.expect("declined"));
+    store_list(&pool, sender, "four").await;
+    assert!(
+        invite(&pool, sender, "four", member)
+            .await
+            .expect("invited")
+    );
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn an_account_has_a_limit_for_the_invitations_of_everybody(pool: PgPool) {
+    let [sender, other, member, _] = accounts(&pool).await;
+    store_invitations(&pool, other, member, MAX_INVITATIONS, 1).await;
+    store_list(&pool, sender, "one").await;
+    let refused = invite(&pool, sender, "one", member)
+        .await
+        .expect_err("no room");
+    assert_eq!(refused.code(), TOO_MANY_INVITATIONS);
+    let shares = SqlxShareRepository::new(pool.clone());
+    let open = shares.invitation_count(member).await.expect("counted");
+    assert_eq!(open, MAX_INVITATIONS);
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn invitations_come_in_bounded_pages(pool: PgPool) {
+    let [owner, large, member, other] = accounts(&pool).await;
+    let shares = SqlxShareRepository::new(pool.clone());
+    let read = async |user| {
+        let (mut pages, mut lists) = (Vec::new(), Vec::new());
+        loop {
+            let page = shares.invitations(user, lists.len()).await.expect("page");
+            if page.is_empty() {
+                return (pages, lists);
+            }
+            pages.push(page.len());
+            lists.extend(page.into_iter().map(|open| (open.list, open.id)));
+        }
+    };
+    let count = 2 * INVITATION_PAGE + 5;
+    store_invitations(&pool, owner, member, count, 1).await;
+    let (pages, lists) = read(member).await;
+    assert_eq!(pages, [INVITATION_PAGE, INVITATION_PAGE, 5]);
+    for (index, (list, _)) in lists.iter().enumerate() {
+        assert_eq!(*list, format!("list-{}", index + 1), "oldest first");
+    }
+
+    // One project can be as large as a page.
+    store_invitations(&pool, large, other, 5, PULL_BYTES * 2 / 5).await;
+    assert_eq!(read(other).await.0, [2, 2, 1]);
+    sqlx::query("UPDATE records SET data = data || jsonb_build_object('name', repeat('x', $2)) WHERE user_id = $1")
+        .bind(large)
+        .bind(PULL_BYTES as i32)
+        .execute(&pool)
+        .await
+        .expect("larger projects");
+    assert_eq!(read(other).await.0, [1; 5]);
+
+    // Only the invited account finds a single invitation, on whichever page it is.
+    let (list, id) = lists.last().expect("last").clone();
+    let found = shares.invitation(member, id).await.expect("read");
+    assert_eq!(found.expect("open").list, list);
+    for user in [owner, other] {
+        assert_eq!(shares.invitation(user, id).await.expect("read"), None);
+    }
 }
 
 /// Deleting an account takes its lists from the members, and it out of the lists it joined.
@@ -439,7 +576,7 @@ async fn a_failed_key_change_leaves_no_member(pool: PgPool) {
     assert_eq!(calls.load(Ordering::Relaxed), 1);
     assert!(
         shares
-            .invitations(candidate)
+            .invitations(candidate, 0)
             .await
             .expect("open")
             .is_empty()
@@ -647,7 +784,7 @@ async fn a_membership_serialization_failure_rolls_back_the_key_change(pool: PgPo
     assert_eq!(saved_key_changes(&pool).await, 0);
     assert!(
         shares
-            .invitations(candidate)
+            .invitations(candidate, 0)
             .await
             .expect("open")
             .is_empty()
