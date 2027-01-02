@@ -10,7 +10,7 @@ import { AddProject } from "@web/components/Sidebar/AddProject";
 import { ProjectMenu } from "@web/components/Sidebar/ProjectMenu";
 import { projectPath } from "@web/routes/path";
 import { useProjectShare } from "@web/sync/hooks";
-import { isJoined } from "@web/sync/shares";
+import { isJoined, personLabel } from "@web/sync/shares";
 import { colorHex } from "@web/views/colors";
 import { dragId } from "@web/views/drag";
 import { maxInputCodeUnits } from "@web/views/fields";
@@ -43,6 +43,7 @@ export function ProjectItem({ project, count, depth, subprojects, collapsed }: P
   const share = useProjectShare(project.id);
   const role = share?.role;
   const joined = isJoined(role);
+  const owner = joined ? personLabel(share?.ownerName, share?.ownerUsername) : "";
   const sortable = useSortable({
     disabled: { draggable: joined },
     id: dragId("project", project.id),
@@ -100,12 +101,10 @@ export function ProjectItem({ project, count, depth, subprojects, collapsed }: P
             />
             <span
               className={`flex-1 truncate ${subprojects ? "md:pr-6" : ""}`}
-              title={share?.ownerName}
+              title={owner || undefined}
             >
               {project.name}
-              {joined && share?.ownerName && (
-                <span className="ml-1.5 text-xs font-normal text-muted">· {share.ownerName}</span>
-              )}
+              {owner && <span className="ml-1.5 text-xs font-normal text-muted">· {owner}</span>}
             </span>
             {role && <SharedMark viewOnly={role === "viewer"} />}
             {count > 0 && (

@@ -397,6 +397,7 @@ export const sharedListSchema = z.object({
   role: listRoleSchema,
   owner: z.string(),
   ownerName: z.string().optional(),
+  ownerUsername: z.string().optional(),
   group: z.string().optional(),
   people: z.array(z.string()).optional(),
 }) satisfies z.ZodType<SharedList>;
@@ -429,6 +430,7 @@ export const listInventoryBodySchema = detailsResponseSchema(
 export const listMemberSchema = z.object({
   id: z.string(),
   name: z.string(),
+  username: z.string().optional(),
   role: listRoleSchema,
   joined: z.boolean(),
   you: z.boolean(),
@@ -442,6 +444,7 @@ export const listInvitationSchema = z.object({
   project: z.unknown().optional(),
   owner: z.string(),
   ownerName: z.string(),
+  ownerUsername: z.string().optional(),
   role: listRoleSchema,
 }) satisfies z.ZodType<ListInvitation>;
 

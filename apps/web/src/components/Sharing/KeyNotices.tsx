@@ -4,7 +4,7 @@ import { KeyCheck, KeyCode } from "@web/components/Sharing/KeyCheck";
 import { useUi } from "@web/components/Shell/ui";
 import type { Groups, PersonKey } from "@web/sync/groups";
 import { useSync } from "@web/sync/hooks";
-import type { ListInvitation, Sharing } from "@web/sync/shares";
+import { type ListInvitation, personLabel, type Sharing } from "@web/sync/shares";
 import { readState } from "@web/sync/taskies";
 import { useEffect, useState } from "react";
 
@@ -38,9 +38,10 @@ export function KeyNotices({
   return (
     <ul className="space-y-2 py-1" aria-label={`Sharing Changes for ${account.name}`}>
       {[...byPerson].map(([person, changes]) => {
-        const name =
-          invitations.find((item) => item.owner === person)?.ownerName ??
-          shares.find(([, share]) => share.owner === person)?.[1].ownerName;
+        const owner =
+          invitations.find((item) => item.owner === person) ??
+          shares.find(([, share]) => share.owner === person)?.[1];
+        const name = personLabel(owner?.ownerName, owner?.ownerUsername) || undefined;
         const list = shares.find(([, share]) => share.people?.includes(person))?.[0];
         return (
           <Change
@@ -81,7 +82,11 @@ function Change({
     if (owner || !list) return;
     let live = true;
     client.members(list).then(
-      (members) => live && setMember(members.find((item) => item.id === notice.account)?.name),
+      (members) => {
+        if (!live) return;
+        const person = members.find((item) => item.id === notice.account);
+        setMember(personLabel(person?.name, person?.username) || undefined);
+      },
       () => undefined
     );
     return () => {

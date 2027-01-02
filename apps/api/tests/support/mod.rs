@@ -754,6 +754,15 @@ pub(crate) async fn opaque_proof(app: &Router, username: &str, password: &str) -
 /// Registers an account on [`opaque_app`] with rsauth's OPAQUE client (the first one with the
 /// setup token) and returns its session token.
 pub(crate) async fn opaque_sign_up(app: &Router, username: &str, password: &str) -> String {
+    opaque_sign_up_named(app, username, username, password).await
+}
+
+pub(crate) async fn opaque_sign_up_named(
+    app: &Router,
+    username: &str,
+    name: &str,
+    password: &str,
+) -> String {
     let (registration, request) = Registration::start(password, 15).expect("starts");
     let start = json!({ "username": username, "registrationRequest": encode(&request) });
     let started = call(
@@ -772,7 +781,7 @@ pub(crate) async fn opaque_sign_up(app: &Router, username: &str, password: &str)
     let registered = registration.finish(password, &response).expect("finishes");
     let finish = json!({
         "registration": started.body["data"]["registration"],
-        "displayName": username,
+        "displayName": name,
         "setupToken": SETUP,
         "registrationRecord": encode(&registered.upload),
     });

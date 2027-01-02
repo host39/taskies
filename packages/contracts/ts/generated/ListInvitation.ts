@@ -25,6 +25,10 @@ owner: string,
  */
 ownerName: string, 
 /**
+ * The unique username of the account sending the invitation, when it still exists.
+ */
+ownerUsername?: string, 
+/**
  * `editor` or `viewer`.
  */
 role: string, };

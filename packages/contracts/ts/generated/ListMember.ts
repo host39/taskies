@@ -13,6 +13,10 @@ id: string,
  */
 name: string, 
 /**
+ * The joined account's unique username. Open invitations keep the entered handle.
+ */
+username?: string, 
+/**
  * `owner`, `editor` or `viewer`.
  */
 role: string, 

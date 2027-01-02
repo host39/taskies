@@ -24,6 +24,9 @@ pub struct SharedList {
     /// The display name, supplied to the members who have joined this list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner_name: Option<String>,
+    /// The user's unique username, supplied with the display name to joined members.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_username: Option<String>,
     /// The rsauth group whose key encrypts the list. Missing for one the server can read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
@@ -34,13 +37,16 @@ pub struct SharedList {
 
 /// `GET /api/v1/lists/{listId}/members` item: the owner first, then the others.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
-#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export, optional_fields))]
 #[serde(rename_all = "camelCase")]
 pub struct ListMember {
     /// The account id.
     pub id: String,
     /// The display name, or what the owner typed while the invitation is open.
     pub name: String,
+    /// The joined account's unique username. Open invitations keep the entered handle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
     /// `owner`, `editor` or `viewer`.
     pub role: String,
     /// `false` for an open invitation, which only the owner sees.
@@ -196,6 +202,9 @@ pub struct ListInvitation {
     pub owner: String,
     /// The display name of its owner.
     pub owner_name: String,
+    /// The unique username of the account sending the invitation, when it still exists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_username: Option<String>,
     /// `editor` or `viewer`.
     pub role: String,
 }

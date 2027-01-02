@@ -4,7 +4,7 @@ use axum::http::header::{CACHE_CONTROL, CONTENT_SECURITY_POLICY, X_CONTENT_TYPE_
 use taskies_core::Environment;
 
 use crate::AppConfig;
-use crate::helpers::testing::{app, app_with, config, get};
+use crate::helpers::testing::{app, app_with, call, config, get};
 use crate::routes::docs::SWAGGER_UI_POLICY;
 
 #[tokio::test]
@@ -34,6 +34,44 @@ async fn serves_the_openapi_document() {
         assert!(operation["responses"]["401"].is_object());
     }
     assert!(response.body["components"]["securitySchemes"]["bearerAuth"].is_object());
+}
+
+#[tokio::test]
+async fn every_documented_account_operation_requires_sign_in() {
+    let app = app().await;
+    let document = get(app.clone(), "/doc").await;
+    assert_eq!(document.status, StatusCode::OK);
+    let paths = document.body["paths"]
+        .as_object()
+        .expect("OpenAPI path items");
+    let methods = ["get", "post", "put", "patch", "delete", "head", "options"];
+    let mut checked = 0;
+    for (path, operations) in paths
+        .iter()
+        .filter(|(path, _)| path.starts_with("/api/v1/"))
+    {
+        let path = path
+            .split('/')
+            .map(|part| {
+                if part.starts_with('{') && part.ends_with('}') {
+                    "0f65ca70-826e-4e15-abc7-c537353c960b"
+                } else {
+                    part
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("/");
+        for method in methods
+            .iter()
+            .filter(|method| operations[**method].is_object())
+        {
+            let method = method.to_ascii_uppercase();
+            let response = call(&app, &method, &path, None, None).await;
+            assert_eq!(response.status, StatusCode::UNAUTHORIZED, "{method} {path}");
+            checked += 1;
+        }
+    }
+    assert!(checked >= 30, "covered only {checked} account operations");
 }
 
 #[tokio::test]

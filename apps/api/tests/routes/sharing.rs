@@ -21,7 +21,7 @@ use taskies_database::{SqlxBackupRepository, SqlxRecordRepository, SqlxShareRepo
 
 use crate::helpers::testing::{
     PASSWORD, PUBLIC_URL, SETUP, TestResponse, app, call, config, create_vault, opaque_sign_up,
-    read_groups, sign_up,
+    opaque_sign_up_named, read_groups, sign_up,
 };
 use crate::helpers::vaults::AuthVaults;
 use crate::routes::sharing::{ListKeyChanges, MAX_LIST_SEEDS};
@@ -306,8 +306,8 @@ async fn open_group(app: &Router, member: &str, list: &List) -> Group {
 async fn a_list_is_shared_from_invitation_to_leaving(pool: PgPool) {
     let app = postgres_app(pool).await;
     let users = [
-        opaque_sign_up(&app, "olive", PASSWORD).await,
-        opaque_sign_up(&app, "Mara", PASSWORD).await,
+        opaque_sign_up_named(&app, "olive", "Ann Lee", PASSWORD).await,
+        opaque_sign_up_named(&app, "mara", "Ann Lee", PASSWORD).await,
         opaque_sign_up(&app, "zoe", PASSWORD).await,
     ];
     let (app, [owner, member, stranger], list) = encrypted_list(app, users).await;
@@ -344,8 +344,9 @@ async fn a_list_is_shared_from_invitation_to_leaving(pool: PgPool) {
 
     let members = get(&app, &owner, MEMBERS).await.body;
     assert_eq!(members["total"], 2);
-    assert_eq!(members["items"][0]["name"], "olive");
+    assert_eq!(members["items"][0]["name"], "Ann Lee");
     assert_eq!(members["items"][0]["you"], true);
+    assert_eq!(members["items"][0]["username"], "olive");
     let olive = &members["items"][0]["id"];
     let open = &members["items"][1];
     assert_eq!(open["name"], "mara", "what the owner typed");
@@ -357,7 +358,7 @@ async fn a_list_is_shared_from_invitation_to_leaving(pool: PgPool) {
     assert_eq!(
         *invitation,
         json!({
-            "id": id, "list": "home", "project": list.project, "owner": olive, "ownerName": "olive",
+            "id": id, "list": "home", "project": list.project, "owner": olive, "ownerName": "Ann Lee", "ownerUsername": "olive",
             "role": "editor",
         })
     );
@@ -409,6 +410,11 @@ async fn a_list_is_shared_from_invitation_to_leaving(pool: PgPool) {
     let accepted = call(&app, "POST", &accept, Some(&member), None).await;
     assert_eq!(accepted.status, StatusCode::NO_CONTENT, "{}", accepted.body);
     let joined = open_group(&app, &member, &list).await;
+    let members = get(&app, &member, MEMBERS).await.body;
+    assert_eq!(members["items"][0]["name"], "Ann Lee");
+    assert_eq!(members["items"][0]["username"], "olive");
+    assert_eq!(members["items"][1]["name"], "Ann Lee");
+    assert_eq!(members["items"][1]["username"], "mara");
     let project = opened(&joined, "projects", "home", &invitation["project"]);
     assert_eq!(project["name"], "Home");
 
@@ -422,7 +428,7 @@ async fn a_list_is_shared_from_invitation_to_leaving(pool: PgPool) {
     assert_eq!(synced["accepted"][0]["id"], "milk", "{synced}");
     assert_eq!(
         synced["shares"],
-        json!([{ "id": "home", "group": group, "owner": olive, "ownerName": "olive", "role": "editor" }])
+        json!([{ "id": "home", "group": group, "owner": olive, "ownerName": "Ann Lee", "ownerUsername": "olive", "role": "editor" }])
     );
     let synced = sync(&app, &owner, json!([])).await;
     assert_eq!(
@@ -463,7 +469,7 @@ async fn a_list_is_shared_from_invitation_to_leaving(pool: PgPool) {
 
     // The member sees who is in the list, and leaves it.
     let members = get(&app, &member, MEMBERS).await.body;
-    assert_eq!(members["items"][1]["name"], "Mara");
+    assert_eq!(members["items"][1]["name"], "Ann Lee");
     let you = format!(
         "{MEMBERS}/{}",
         members["items"][1]["id"].as_str().expect("id")
@@ -521,6 +527,24 @@ async fn a_list_is_shared_from_invitation_to_leaving(pool: PgPool) {
     else {
         panic!("expected removal plan");
     };
+    let before = get(&app, &owner, &inventory).await.body;
+    let _stranger_key = create_vault(&app, &stranger, &Keys::generate(&mut OsRandom)).await;
+    for (path, body) in [
+        (CHANGES, json!({ "keys": plan.request(), "lists": [] })),
+        (
+            "/api/v1/lists/cleanup-keys",
+            json!({ "keys": plan.request(), "absent": [{ "group": group, "people": [mara] }] }),
+        ),
+    ] {
+        let foreign = call(&app, "POST", path, Some(&stranger), Some(body)).await;
+        assert!(foreign.status.is_client_error(), "{path}: {}", foreign.body);
+    }
+    assert_eq!(get(&app, &owner, &inventory).await.body, before);
+    let (unchanged, _) = read_groups(&app, &owner, caller, &mut trust).await;
+    let unchanged = unchanged.group(group).expect("unchanged group");
+    assert_eq!(unchanged.keys().kid(), &previous_kid);
+    assert_eq!(unchanged.members().len(), 2);
+
     let removed = call(
         &app,
         "POST",

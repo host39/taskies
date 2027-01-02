@@ -642,6 +642,13 @@ async fn project_retirement_checks_all_revisions_in_one_transaction() {
     assert_eq!(intact.body["pull"][0]["data"], project["data"]);
     assert_eq!(intact.body["pull"][1]["data"], updated["data"]);
     let latest = retirement(&edited.body["cursor"], &edited.body["accepted"][0]["seq"]);
+    let other = sign_up_with_vault(&app, "other").await;
+    let foreign = call(&app, "POST", path, Some(&other), Some(latest.clone())).await;
+    assert_eq!(foreign.status, StatusCode::OK, "{}", foreign.body);
+    assert_eq!(foreign.body["accepted"], json!([]));
+    let intact = call(&app, "POST", "/api/v1/sync", Some(&token), Some(json!({}))).await;
+    assert_eq!(intact.body["pull"][0]["data"], project["data"]);
+    assert_eq!(intact.body["pull"][1]["data"], updated["data"]);
     let retired = call(&app, "POST", path, Some(&token), Some(latest)).await;
     assert_eq!(
         retired.body["accepted"].as_array().expect("accepted").len(),

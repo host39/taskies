@@ -133,7 +133,7 @@ async fn backs_up_previews_and_restores() {
     assert_eq!(restored["data"], home["data"]);
 
     // Another account sees none of these backups.
-    let other = sign_up(&app, "bob").await;
+    let other = sign_up_with_vault(&app, "bob").await;
     let theirs = call(
         &app,
         "GET",
@@ -143,6 +143,20 @@ async fn backs_up_previews_and_restores() {
     )
     .await;
     assert_eq!(theirs.status, StatusCode::NOT_FOUND, "{}", theirs.body);
+    let other_label = label("other-label", "Other account", 3);
+    push(&app, &other, other_label.clone()).await;
+    let denied = call(
+        &app,
+        "POST",
+        &format!("/api/v1/backups/{id}/restore"),
+        Some(&other),
+        Some(json!({ "confirm": true })),
+    )
+    .await;
+    assert_eq!(denied.status, StatusCode::NOT_FOUND, "{}", denied.body);
+    let unchanged = call(&app, "POST", "/api/v1/sync", Some(&other), Some(json!({}))).await;
+    assert_eq!(unchanged.body["pull"].as_array().expect("records").len(), 1);
+    assert_eq!(unchanged.body["pull"][0]["data"], other_label["data"]);
 
     let undone = call(
         &app,
