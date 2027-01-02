@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname } from "node:path";
-import { check, withPage } from "../support/browser.mjs";
+import { check, withPage } from "#web-test/support/browser";
 
 const dist = new URL("../../dist/", import.meta.url);
 const types = {
