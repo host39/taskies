@@ -253,6 +253,39 @@ describe("AI helper", () => {
     expect(last?.role === "assistant" && last.text).toContain("too many steps");
   });
 
+  test("keeps only the latest whole exchanges and five hundred actions", async () => {
+    const turnPairs = Array.from({ length: 100 }, (_, index) => [
+      { role: "user", text: `Question ${index}` },
+      { role: "assistant", text: `Answer ${index}`, calls: [] },
+    ]).flat();
+    const actions = Array.from({ length: 500 }, (_, index) => ({
+      at: index,
+      tool: "add_task",
+      summary: `Old action ${index}`,
+      applied: true,
+    }));
+    storage.setItem(
+      conversationKey(helper()),
+      JSON.stringify({ version: scopeVersion(local()), turns: turnPairs, actions })
+    );
+    const provider = new Script([
+      {
+        text: "",
+        calls: [{ id: "latest", name: "add_task", input: { text: "Water plants" } }],
+        stop: "tools",
+      },
+    ]);
+    const assistant = open();
+    await assistant.send(provider, "The latest question", { confirm: async () => false });
+    expect(provider.sent[0]?.turns).toHaveLength(199);
+    expect(provider.sent[0]?.turns[0]).toEqual({ role: "user", text: "Question 1" });
+    expect(assistant.current().turns.length).toBeLessThanOrEqual(200);
+    expect(assistant.current().actions).toHaveLength(500);
+    expect(assistant.current().actions[0]?.summary).toBe("Old action 1");
+    expect(assistant.current().actions.at(-1)).toMatchObject({ applied: false });
+    expect(workspace.getState().tasks).toEqual([]);
+  });
+
   test("clears the action log and keeps the conversation", () => {
     storage.setItem(
       conversationKey(helper()),
