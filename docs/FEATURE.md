@@ -633,7 +633,7 @@ When the server sync history changes, clients read the restored history from the
 
 Status: **Supported**.
 
-Taskies API exchanges the full Taskies record format, encrypted. CalDAV uses VTODO collections. EteSync uses the Etebase 2.0 VTODO model. WebDAV uses a dedicated folder containing Taskies records and files. DAVx⁵ on Android exposes tasks already synchronized into compatible Android providers. Direct DAV uses HTTPS, with HTTP allowed for loopback development. Browser connections require the DAV endpoint to allow the application’s origin, methods and headers and expose the headers required for conditional requests. These providers have different supported fields, sharing rules, and attachment behavior.
+Taskies API exchanges the full Taskies record format, encrypted. CalDAV uses VTODO collections. EteSync uses the Etebase 2.0 VTODO model. WebDAV uses a dedicated folder containing Taskies records and files. DAVx⁵ on Android exposes tasks already synchronized into compatible Android providers. Direct DAV uses HTTPS, with HTTP allowed for loopback development. Browser connections require the DAV endpoint to allow the application’s origin, methods and headers and expose the headers required for conditional requests. These providers have different supported fields, sharing rules, and attachment behavior. CalDAV, EteSync, and DAVx⁵ show **Untitled Task** for a blank title and at most 500 characters for an overlong title. Editing unrelated fields preserves the provider’s original title. A valid correction from the original account and list can recover a task previously hidden for its title, provided there is no pending edit.
 
 ### F-130 — CalDAV Discovery and Project Mapping
 

@@ -832,6 +832,10 @@ export function createAccount(input: NewAccount, id: string, now: number): Accou
   return wasm.createAccount(defined(input), id, now);
 }
 
+export function calendarTitle(value: string): string {
+  return wasm.calendarTitle(value);
+}
+
 /** Checks a stored plaintext sync record against the domain rules. */
 export function checkSyncRecord(kind: RecordKind, data: unknown, id?: string): void {
   wasm.checkSyncRecord(kind, data, id);

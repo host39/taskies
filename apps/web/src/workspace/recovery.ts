@@ -3,9 +3,9 @@
 import { checkSyncRecord } from "@taskies/wasm";
 import { KINDS, type Kind, SETTINGS, type Snapshot } from "@web/store/types";
 
-type Row = { id: string; projectId?: string };
+type Row = { id: string; projectId?: string } & Record<string, unknown>;
 
-function readable(kind: Kind, row: Row): boolean {
+export function readableRecord(kind: Kind, row: Row): boolean {
   if (typeof row?.id !== "string" || !row.id) return false;
   try {
     checkSyncRecord(kind, row, row.id);
@@ -25,7 +25,7 @@ export function reviewStored(snapshot: Snapshot) {
   for (const kind of KINDS) {
     const rows = snapshot[kind] as Row[];
     const valid = rows.filter((row) => {
-      if (readable(kind, row)) return true;
+      if (readableRecord(kind, row)) return true;
       skipped++;
       if (typeof row?.id === "string") {
         const ids = hidden.get(kind) ?? new Set<string>();

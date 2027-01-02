@@ -155,6 +155,31 @@ const task = (projectId: string, id: string, title: string): Task =>
     await loadTestEtesync();
   });
 
+  test("imports an overlong EteSync title without losing the task on restart", async () => {
+    const { username, secret } = await signup();
+    const writer = new Device(username, secret);
+    const reader = new Device(username, secret);
+    const list = project("Calendar");
+    await writer.sync([["projects", list.id, list]]);
+    const raw = { ...task(list.id, crypto.randomUUID(), "Original"), title: "🌱".repeat(501) };
+    await writer.sync([["tasks", raw.id, raw]]);
+    await reader.sync();
+    const imported = reader.snapshot.tasks[0];
+    expect(imported?.title).toBe("🌱".repeat(500));
+
+    const store = new MemoryStore();
+    await store.write({
+      projects: { put: reader.snapshot.projects },
+      tasks: { put: reader.snapshot.tasks },
+    });
+    const reopened = await Workspace.open(store);
+    expect(reopened.task(imported.id)?.title).toBe("🌱".repeat(500));
+
+    await writer.sync([["tasks", raw.id, { ...raw, title: "Corrected", updatedAt: tick() }]]);
+    await reader.sync();
+    expect(reader.snapshot.tasks.map((item) => item.title)).toEqual(["Corrected"]);
+  });
+
   test("signs in with the password and opens the same account key", async () => {
     const { username } = await signup();
     const first = await connect(URL_, username, PASSWORD);

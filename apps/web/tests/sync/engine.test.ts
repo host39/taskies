@@ -136,6 +136,53 @@ describe("sync engine", () => {
     expect(restarted.task(good.id)?.title).toBe("Send");
   });
 
+  test("only a valid calendar correction from the original account and list repairs a hidden title", async () => {
+    const connect = (name: string) =>
+      sync.addAccount(
+        { kind: "caldav", name, url: `https://${name}.example.com/dav`, username: "sam", order: 0 },
+        "calendar-password"
+      );
+    const owner = await connect("owner");
+    const other = await connect("other");
+    const list = await workspace.addProject({ name: "Original list", account: owner.id });
+    const sibling = await workspace.addProject({ name: "Sibling list", account: owner.id });
+    const foreign = await workspace.addProject({ name: "Another account", account: other.id });
+    const task = await workspace.addTask({ title: "Before", projectId: list.id });
+    await sync.run(owner.id);
+    await sync.run(other.id);
+    const hidden = { ...task, title: "" };
+    await store.write({ tasks: { put: [hidden] } });
+
+    const reopened = await Workspace.open(store);
+    const engine = await Sync.open(reopened, store, { caldav });
+    expect(reopened.quarantined("tasks", task.id)).toBe(true);
+    const corrected = { ...task, title: "Corrected", updatedAt: task.updatedAt + 1 };
+    const suggest = (candidate: typeof task) => {
+      caldav.answer = () => ({
+        state: {},
+        remote: { tasks: { put: [candidate] } },
+        meta: [],
+        done: [],
+        warnings: [],
+      });
+    };
+    for (const [source, candidate] of [
+      [other.id, { ...corrected, projectId: foreign.id }],
+      [owner.id, { ...corrected, projectId: sibling.id }],
+      [owner.id, { ...corrected, title: "" }],
+    ] as const) {
+      suggest(candidate);
+      await engine.run(source);
+      expect(reopened.task(task.id)).toBeUndefined();
+      expect((await store.load()).tasks).toContainEqual(hidden);
+    }
+    suggest(corrected);
+    await engine.run(owner.id);
+    expect(reopened.quarantined("tasks", task.id)).toBe(false);
+    expect(reopened.task(task.id)).toEqual(corrected);
+    expect((await Workspace.open(store)).task(task.id)).toEqual(corrected);
+  });
+
   test("records nothing while no account exists", async () => {
     await workspace.addTask({ title: "Local" });
     expect((await store.loadDevice()).outbox).toEqual([]);

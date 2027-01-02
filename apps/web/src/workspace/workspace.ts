@@ -914,6 +914,7 @@ export class Workspace {
     const stored = await this.store.write(change, device, undefined, undefined, revision);
     if (stored == null) return null;
     stampEntries(device, stored);
+    this.clearReplacedUnreadableRows(change);
     if (!isEmpty(change)) this.set(apply(this.state, change));
     return stored;
   }

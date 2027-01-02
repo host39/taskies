@@ -122,6 +122,35 @@ describe("DAVx⁵ provider sync", () => {
     expect(provider.rows.size).toBe(0);
   });
 
+  test.each([
+    ["a blank title", "", "Untitled Task"],
+    ["an overlong title", "🌱".repeat(501), "🌱".repeat(500)],
+  ])(
+    "keeps %s valid locally without changing it on unrelated edits",
+    async (_, title, displayed) => {
+      const provider = new Provider();
+      provider.rows.set("4", {
+        id: "4",
+        revision: "1",
+        title,
+        allDay: true,
+        priority: 0,
+      });
+      const { workspace, store, sync } = await connected(provider);
+      const task = workspace.snapshot().tasks[0];
+      if (!task) throw new Error("Missing provider task");
+      expect(task.title).toBe(displayed);
+      expect((await Workspace.open(store)).task(task.id)?.title).toBe(displayed);
+
+      await workspace.updateTask(task.id, { notes: "Bring a printout" });
+      await sync();
+      expect(provider.rows.get("4")).toMatchObject({ title, notes: "Bring a printout" });
+      provider.edit("4", { title: "Bring the tickets" });
+      await sync();
+      expect(workspace.task(task.id)?.title).toBe("Bring the tickets");
+    }
+  );
+
   test("keeps floating jtx start dates separate from the due date time zone", async () => {
     const provider = new Provider("jtx");
     provider.rows.set("4", {

@@ -1,5 +1,6 @@
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
+use taskies_domain::commands::calendar_title;
 use taskies_domain::recurrence::to_rrule;
 use taskies_domain::{Due, Recurrence, Task};
 
@@ -82,12 +83,14 @@ impl Edit<'_> {
             Some(Property::new("UID", escape(&task.id))),
             |found| unescape(&found[0].value).trim() == id,
         );
-        let title = task.title.trim().to_owned();
-        self.set(
-            |property| property.is("SUMMARY"),
-            Some(Property::new("SUMMARY", escape(&title))),
-            |found| unescape(&found[0].value).trim() == title,
-        );
+        let title = task.title.trim();
+        if fresh || calendar_title(&self.todo.text("SUMMARY").unwrap_or_default()) != title {
+            self.set(
+                |property| property.is("SUMMARY"),
+                Some(Property::new("SUMMARY", escape(title))),
+                |_| false,
+            );
+        }
         let notes = task.notes.clone();
         self.set(
             |property| property.is("DESCRIPTION"),
