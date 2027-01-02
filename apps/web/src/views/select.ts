@@ -20,15 +20,38 @@ function reopened(tasks: Task[]): Task[] {
     .map((task) => ({ ...task, completedAt: null }));
 }
 
+type TodaySections = { overdue: Task[]; today: Task[] };
+type DateViews = {
+  date: string;
+  matches: Map<string, Task[]>;
+  sections: Map<boolean, TodaySections>;
+};
+
+const dateViews = new WeakMap<Task[], DateViews>();
+
+function forDate(tasks: Task[], date: string): DateViews {
+  const cached = dateViews.get(tasks);
+  if (cached?.date === date) return cached;
+  const current: DateViews = { date, matches: new Map(), sections: new Map() };
+  dateViews.set(tasks, current);
+  return current;
+}
+
 /**
  * The tasks of a date view, in input order. With `completed`, the completed tasks that would be
  * in it if they were open follow the open ones.
  */
 export function inView(tasks: Task[], view: DateView, today: string, completed = false): Task[] {
-  const open = pick(tasks, selectView(tasks, view, today));
-  if (!completed) return open;
-  const done = pick(tasks, selectView(reopened(tasks), view, today));
-  return [...open, ...done];
+  const { matches } = forDate(tasks, today);
+  const viewKey = view.kind === "upcoming" ? `upcoming:${view.days}` : view.kind;
+  const key = completed ? `${viewKey}:completed` : viewKey;
+  const cached = matches.get(key);
+  if (cached) return cached;
+  const listed = completed
+    ? [...inView(tasks, view, today), ...pick(tasks, selectView(reopened(tasks), view, today))]
+    : pick(tasks, selectView(tasks, view, today));
+  matches.set(key, listed);
+  return listed;
 }
 
 /** The tasks of a project: open ones, then completed ones when asked. */
@@ -44,13 +67,18 @@ export function openCount(tasks: Task[], projectId: string): string {
 }
 
 /** Today's page: overdue tasks, then the rest due today. */
-export function todaySections(tasks: Task[], today: string, completed = false) {
+export function todaySections(tasks: Task[], today: string, completed = false): TodaySections {
+  const { sections } = forDate(tasks, today);
+  const cached = sections.get(completed);
+  if (cached) return cached;
   const overdue = inView(tasks, { kind: "overdue" }, today, completed);
   const late = new Set(overdue.map((task) => task.id));
   const due = inView(tasks, { kind: "today" }, today, completed).filter(
     (task) => !late.has(task.id)
   );
-  return { overdue, today: due };
+  const result = { overdue, today: due };
+  sections.set(completed, result);
+  return result;
 }
 
 /** The tasks due after today, up to `days` days ahead, soonest first. */
@@ -94,8 +122,7 @@ export function counts(tasks: Task[], today: string, inboxId: string) {
   }
   return {
     inbox: perProject.get(inboxId) ?? 0,
-    today: selectView(tasks, { kind: "today" }, today).length,
-    upcoming: selectView(tasks, { kind: "upcoming", days: UPCOMING_DAYS }, today).length,
+    today: inView(tasks, { kind: "today" }, today).length,
     projects: perProject,
   };
 }

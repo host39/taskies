@@ -30,27 +30,36 @@ type CalendarGridProps = {
 
 /** The days of a week, month or year with their tasks, recurring ones on every date. */
 export function CalendarGrid({ calendar, tasks, scope, onView, defaults }: CalendarGridProps) {
-  const state = useWorkspaceState();
+  const { tasks: all, projects } = useWorkspaceState();
   const { today, quickAdd } = useUi();
   const phone = usePhone();
   const { view, anchor, range, selected } = calendar;
-  const { accountId } = scope;
+  const { from, to } = range;
+  const yearly = view === "year";
+  const { accountId, completed, labelId, priority, projectId } = scope;
+  const base = tasks ?? all;
+  const sourceProjects = !tasks && accountId !== undefined ? projects : null;
+  const scopeProjects = projectId ? projects : null;
   const listed = useMemo(
-    () => tasks ?? inSource(state.tasks, accountId, state.projects),
-    [tasks, accountId, state.tasks, state.projects]
+    () => (sourceProjects ? inSource(base, accountId, sourceProjects) : base),
+    [base, accountId, sourceProjects]
   );
   const options = useMemo(
-    () => toOptions(scope, scope.projectId ? subprojects(state.projects, scope.projectId) : []),
-    [scope, state.projects]
+    () =>
+      toOptions(
+        { completed, labelId, priority, projectId },
+        scopeProjects ? subprojects(scopeProjects, projectId) : []
+      ),
+    [completed, labelId, priority, projectId, scopeProjects]
   );
   const byId = useMemo(() => new Map(listed.map((task) => [task.id, task])), [listed]);
   const days = useMemo(
-    () => (view === "year" ? [] : calendarDays(listed, range.from, range.to, today, options)),
-    [view, listed, range, today, options]
+    () => (yearly ? [] : calendarDays(listed, from, to, today, options)),
+    [yearly, listed, from, to, today, options]
   );
   const counts = useMemo(
-    () => (view === "year" ? calendarCounts(listed, range.from, range.to, today, options) : []),
-    [view, listed, range, today, options]
+    () => (yearly ? calendarCounts(listed, from, to, today, options) : []),
+    [yearly, listed, from, to, today, options]
   );
   const add = (date: string) => quickAdd({ ...defaults, date });
   const open = (next: CalendarView, date: string) => {
@@ -72,9 +81,9 @@ export function CalendarGrid({ calendar, tasks, scope, onView, defaults }: Calen
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: arrow keys move between the day buttons inside
     <div onKeyDown={onGridKey}>
-      {view === "year" ? (
+      {yearly ? (
         <YearView
-          from={range.from}
+          from={from}
           counts={counts}
           today={today}
           onDay={(date) => open(phone ? "month" : "week", date)}

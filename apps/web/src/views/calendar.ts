@@ -175,7 +175,10 @@ export function arrowTarget(key: string, date: string): string | null {
 }
 
 /** The domain's options for a filter. `children` are the project's sub-projects, which it covers. */
-export function toOptions(filter: Scope, children: string[] = []): CalendarOptions {
+export function toOptions(
+  filter: Omit<Scope, "accountId">,
+  children: string[] = []
+): CalendarOptions {
   return {
     completed: filter.completed,
     projects: filter.projectId ? [filter.projectId, ...children] : [],

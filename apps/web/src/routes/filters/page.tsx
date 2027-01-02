@@ -5,10 +5,11 @@ import { LabelItem } from "@web/components/Labels/LabelItem";
 import { PageTitle } from "@web/components/Layout/PageTitle";
 import { useUi } from "@web/components/Shell/ui";
 import { NavItem } from "@web/components/Sidebar/NavItem";
+import { useFilterCounts } from "@web/components/View/useFilterCounts";
 import { ViewHeader } from "@web/components/View/ViewHeader";
 import path from "@web/routes/path";
 import { dragId } from "@web/views/drag";
-import { filterCounts, orderedFilters } from "@web/views/filters";
+import { orderedFilters } from "@web/views/filters";
 import { labelCounts } from "@web/views/labels";
 import { useWorkspaceState } from "@web/workspace/hooks";
 import { type ReactNode, useMemo, useState } from "react";
@@ -16,12 +17,11 @@ import { LuCalendarOff, LuCircleCheckBig, LuListTodo, LuPlus, LuTimer } from "re
 
 /** Every saved filter and label, and the built-in views, with their counts. */
 export default function FiltersPage() {
-  const state = useWorkspaceState();
-  const { filters, labels, tasks } = state;
-  const { today, editFilter } = useUi();
+  const { filters, labels, tasks } = useWorkspaceState();
+  const { editFilter } = useUi();
   const [adding, setAdding] = useState(false);
   const sorted = useMemo(() => orderedFilters(filters), [filters]);
-  const perFilter = useMemo(() => filterCounts(filters, state, today), [filters, state, today]);
+  const perFilter = useFilterCounts(filters);
   const perLabel = useMemo(() => labelCounts(tasks), [tasks]);
 
   return (

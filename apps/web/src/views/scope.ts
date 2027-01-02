@@ -38,7 +38,11 @@ export function inSource(
 }
 
 /** The tasks the bar leaves, in their order; the same array when it filters nothing. */
-export function inScope(tasks: Task[], scope: Scope, projects: Project[]): Task[] {
+export function inScope(
+  tasks: Task[],
+  scope: Omit<Scope, "completed">,
+  projects: Project[]
+): Task[] {
   const { projectId, labelId, priority } = scope;
   const sourced = inSource(tasks, scope.accountId, projects);
   if (!projectId && !labelId && priority === 4) return sourced;

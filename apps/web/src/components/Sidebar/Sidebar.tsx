@@ -11,13 +11,14 @@ import { NavItem } from "@web/components/Sidebar/NavItem";
 import { ProjectItem } from "@web/components/Sidebar/ProjectItem";
 import { SidebarFooter } from "@web/components/Sidebar/SidebarFooter";
 import { TimerPill } from "@web/components/Time/TimerPill";
+import { useFilterCounts } from "@web/components/View/useFilterCounts";
 import path, { filterPath } from "@web/routes/path";
 import { isMac, keyText } from "@web/shortcuts";
 import { useSyncState } from "@web/sync/hooks";
 import { projectAccounts } from "@web/sync/outbox";
 import { colorHex } from "@web/views/colors";
 import { dragId } from "@web/views/drag";
-import { filterCounts, orderedFilters } from "@web/views/filters";
+import { orderedFilters } from "@web/views/filters";
 import { projectRows } from "@web/views/projects";
 import { counts } from "@web/views/select";
 import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
@@ -47,8 +48,7 @@ export function Sidebar({
   onCloseDrawer: () => void;
 }) {
   const workspace = useWorkspace();
-  const state = useWorkspaceState();
-  const { projects, tasks, filters } = state;
+  const { projects, tasks, filters } = useWorkspaceState();
   const { today, quickAdd, openSearch } = useUi();
   const keys = useCollapsed();
   const dragging = useDragging();
@@ -59,7 +59,7 @@ export function Sidebar({
     () => orderedFilters(filters).filter((filter) => filter.favorite),
     [filters]
   );
-  const perFilter = useMemo(() => filterCounts(favorites, state, today), [favorites, state, today]);
+  const perFilter = useFilterCounts(favorites);
   const draggedProject = dragging?.type === "project" ? dragging.id : null;
   const { accounts, status } = useSyncState();
   const owner = useMemo(() => projectAccounts(projects), [projects]);

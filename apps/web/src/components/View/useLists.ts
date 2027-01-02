@@ -14,31 +14,16 @@ export function useLists(
   options: ViewOptions,
   tasks?: Task[]
 ): Group[][] {
-  const state = useWorkspaceState();
+  const { projects, sections, labels, tasks: all, timeEntries } = useWorkspaceState();
   const { today } = useUi();
+  const { sort, group, showCompleted } = options;
+  const listed = tasks ?? all;
   return useMemo(() => {
     if (!filters) return [];
-    const data = {
-      projects: state.projects,
-      sections: state.sections,
-      labels: state.labels,
-      tasks: tasks ?? state.tasks,
-      timeEntries: state.timeEntries,
-    };
     return runFilter(
-      withCompleted(filters, options.showCompleted),
-      data,
-      runOptions(today, options)
+      withCompleted(filters, showCompleted),
+      { projects, sections, labels, tasks: listed, timeEntries },
+      runOptions(today, { sort, group })
     );
-  }, [
-    filters,
-    options,
-    tasks,
-    state.projects,
-    state.sections,
-    state.labels,
-    state.tasks,
-    state.timeEntries,
-    today,
-  ]);
+  }, [filters, showCompleted, projects, sections, labels, listed, timeEntries, today, sort, group]);
 }
