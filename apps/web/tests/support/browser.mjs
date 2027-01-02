@@ -48,7 +48,7 @@ export async function check(label, predicate) {
   throw new Error(`Timed out waiting for ${label}.`);
 }
 
-export async function withPage(run) {
+export async function withPage(run, timeoutMs = 30_000) {
   const profile = await mkdtemp(join(tmpdir(), "taskies-browser-"));
   const browser = spawn(
     process.env.CHROME_BIN || "chromium",
@@ -64,7 +64,7 @@ export async function withPage(run) {
     { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] }
   );
   const closed = new Promise((resolve) => browser.once("close", resolve));
-  const deadline = setTimeout(() => browser.kill("SIGKILL"), 30_000);
+  const deadline = setTimeout(() => browser.kill("SIGKILL"), timeoutMs);
 
   try {
     const call = protocol(browser);
