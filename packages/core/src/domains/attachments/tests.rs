@@ -52,12 +52,16 @@ fn sealed(size: u64) -> Bytes {
 }
 
 async fn push(setup: &Setup, owner: Uuid, id: &str, data: Option<Value>) {
+    let updated_at = if data.is_some() { 1 } else { 2 };
+    push_at(setup, owner, id, data, updated_at).await;
+}
+
+async fn push_at(setup: &Setup, owner: Uuid, id: &str, data: Option<Value>, updated_at: i64) {
     let change = Change {
         source_list: None,
         kind: "attachments".to_owned(),
         id: id.to_owned(),
-        // A deletion comes later than the record it deletes.
-        updated_at: if data.is_some() { 1 } else { 2 },
+        updated_at,
         data,
         base: None,
     };
@@ -219,8 +223,8 @@ async fn deletes_only_existing_files() {
 
 #[tokio::test]
 async fn cleans_files_of_deleted_or_missing_records_after_the_grace_period() {
-    let setup = setup_with_quota(3 * FILE_BYTES);
-    for id in ["live", "deleted", "young"] {
+    let setup = setup_with_quota(4 * FILE_BYTES);
+    for id in ["live", "deleted", "young", "rewritten"] {
         push(&setup, user(1), id, Some(record(id))).await;
         setup
             .service
@@ -228,14 +232,16 @@ async fn cleans_files_of_deleted_or_missing_records_after_the_grace_period() {
             .await
             .expect("stored");
     }
+    push_at(&setup, user(1), "deleted", None, 200).await;
+    push_at(&setup, user(1), "rewritten", None, 20).await;
+    push_at(&setup, user(1), "young", None, 500).await;
     setup.blobs.set_now(500);
-    push(&setup, user(1), "young", None).await;
+    let rewritten = BlobKey::new(user(1), "rewritten");
     setup
         .blobs
-        .put(&BlobKey::new(user(1), "young"), sealed(FILE_BYTES))
+        .put(&rewritten, sealed(FILE_BYTES))
         .await
         .expect("rewritten later");
-    push(&setup, user(1), "deleted", None).await;
     setup
         .blobs
         .put(&BlobKey::new(user(2), "missing"), sealed(FILE_BYTES))
@@ -249,7 +255,8 @@ async fn cleans_files_of_deleted_or_missing_records_after_the_grace_period() {
         deleted, 2,
         "the young tombstone and the file without a record"
     );
-    assert_eq!(setup.blobs.count(), 1);
+    assert_eq!(setup.blobs.count(), 2);
+    assert!(setup.blobs.get(&rewritten).await.expect("get").is_some());
     assert!(setup.service.download(user(1), "live").await.is_ok());
 }
 
