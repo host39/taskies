@@ -409,7 +409,7 @@ fn to_response(synced: Synced) -> Result<SyncResponse, DomainError> {
 
 fn share_response(
     synced: Synced<RawData>,
-    names: &HashMap<Uuid, super::sharing::AccountName>,
+    names: &HashMap<Uuid, crate::routes::sharing::AccountName>,
 ) -> SyncResponse {
     SyncResponse {
         cursor: synced.cursor,
