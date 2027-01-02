@@ -9,7 +9,7 @@ use crate::ical::{
     Component, Property, When, escape, format_utc, millis, parse, print, unescape, vtimezone, zone,
 };
 use crate::mapping::fields::{
-    categories, completed, due, is_parent, priority, priority_value, recurrence, same_second,
+    categories, completed, due, encode_priority, is_parent, priority, recurrence, same_second,
 };
 use crate::mapping::{Mapping, alarm, label_key, master};
 
@@ -102,7 +102,8 @@ impl Edit<'_> {
         self.rule(task);
         self.set(
             |property| property.is("PRIORITY"),
-            priority_value(task.priority).map(|value| Property::new("PRIORITY", value)),
+            encode_priority(task.priority)
+                .map(|value| Property::new("PRIORITY", value.to_string())),
             |found| priority(Some(found[0])) == task.priority,
         );
         self.labels(task, mapping);
