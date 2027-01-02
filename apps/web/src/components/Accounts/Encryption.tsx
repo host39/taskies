@@ -7,10 +7,8 @@ import {
   type VaultSlotKind,
 } from "@taskies/wasm/crypto";
 import { RecoveryKey } from "@web/components/Accounts/RecoveryKey";
-import { TaskiesSignIn } from "@web/components/Accounts/TaskiesSignIn";
-import { useProof } from "@web/components/Accounts/useProof";
-import { useReauth } from "@web/components/Accounts/useReauth";
-import { ApproveVault, ReceiveVault } from "@web/components/Accounts/VaultTransfer";
+import { useStepped, useVaultAuthorization } from "@web/components/Accounts/useVaultAuthorization";
+import { DeviceTransfer } from "@web/components/Accounts/VaultTransfer";
 import { ConfirmDialog } from "@web/components/Dialog/ConfirmDialog";
 import { Dialog } from "@web/components/Dialog/Dialog";
 import { PrefButton, PrefGroup, PrefItem, PrefSwitch } from "@web/components/Settings/Pref";
@@ -19,7 +17,7 @@ import { useSharing } from "@web/components/Sharing/useSharing";
 import { useUi } from "@web/components/Shell/ui";
 import { StatusNotice } from "@web/components/Status/StatusNotice";
 import { isWindows } from "@web/native";
-import { confirmed, latest, passwordKey, setupStatus, stepped, wipe } from "@web/sync/auth";
+import { latest, passwordKey, setupStatus } from "@web/sync/auth";
 import {
   type PreparedKey,
   type PreparedRecoveryKey,
@@ -27,19 +25,10 @@ import {
   STALE_PASSWORD,
 } from "@web/sync/engine";
 import { useSync, useSyncState } from "@web/sync/hooks";
-import { autoUnlock } from "@web/sync/signin";
 import { type RestoreReview, readState } from "@web/sync/taskies";
 import type { Progress } from "@web/sync/types";
 import { keyPath, keySupport, knownSupport, rpId } from "@web/sync/webauthn";
-import {
-  type FormEvent,
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useId,
-  useRef,
-  useState,
-} from "react";
+import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import {
   LuFingerprint,
   LuKeyRound,
@@ -47,7 +36,6 @@ import {
   LuLock,
   LuLogIn,
   LuPlus,
-  LuQrCode,
   LuRefreshCw,
   LuShieldCheck,
   LuTrash2,
@@ -62,53 +50,6 @@ type Mode = "close" | "open" | "passphrase" | "setup" | "unlock" | "replace" | "
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-/** Asks for the second step that the server wants for an action, and the `dialog` to render. */
-function useStepped(account: Account) {
-  const sync = useSync();
-  const token = sync?.secret(account.id) ?? "";
-  const { ask, dialog } = useProof(account.url, token);
-  const step = <T,>(action: () => Promise<T>) => {
-    const session = sync?.secret(account.id) ?? "";
-    return stepped(account.url, session, (again) => ask(again, session), action);
-  };
-  return { step, dialog };
-}
-
-function useVaultAuthorization(account: Account, explanation: string) {
-  const sync = useSync();
-  const { step, dialog } = useStepped(account);
-  const reauth = useReauth(account.url, sync?.secret(account.id) ?? "", false, {
-    explanation,
-    signInAgain: (onDone, onCancel) => (
-      <TaskiesSignIn
-        again
-        url={account.url}
-        intent={{ kind: "again", account: account.id }}
-        onCancel={onCancel}
-        onToken={async (token, keys) => {
-          if (!sync) return;
-          try {
-            await sync.setSecret(account.id, token, account.url);
-            if (keys) await autoUnlock(sync, account.id, keys);
-            onDone();
-          } finally {
-            if (keys) wipe(keys);
-          }
-        }}
-      />
-    ),
-  });
-  return {
-    authorize: <T,>(action: () => Promise<T>) => confirmed(reauth.confirm, () => step(action)),
-    dialog: (
-      <>
-        {dialog}
-        {reauth.dialog}
-      </>
-    ),
-  };
 }
 
 /** What each kind of key vault slot is called. */
@@ -361,69 +302,6 @@ export function Encryption({ account }: { account: Account }) {
       />
       <UnlockDialog open={mode === "unlock"} account={account} onClose={close} />
     </PrefGroup>
-  );
-}
-
-function DeviceTransfer({
-  account,
-  header,
-  locked,
-  unlocked,
-}: {
-  account: Account;
-  header: VaultHeader | undefined;
-  locked: boolean;
-  unlocked: boolean;
-}) {
-  const sync = useSync();
-  const [mode, setMode] = useState<"receive" | "approve" | null>(null);
-  const close = useCallback(() => setMode(null), []);
-  const transfer = useStepped(account);
-  const reauth = useReauth(account.url, sync?.secret(account.id) ?? "");
-  if (!sync) return null;
-  const canReceive = locked && header && !header.slots.some((slot) => slot.kind === "server");
-  return (
-    <>
-      {canReceive && (
-        <PrefButton
-          icon={<LuQrCode aria-hidden size={24} />}
-          title="Open From Another Device"
-          summary="Use another device that can already open this account."
-          onClick={() => setMode("receive")}
-        />
-      )}
-      {unlocked && (
-        <PrefButton
-          icon={<LuQrCode aria-hidden size={24} />}
-          title="Approve Another Device"
-          summary="Open this account on another device you control."
-          onClick={() => setMode("approve")}
-        />
-      )}
-      {mode === "receive" && (
-        <>
-          <ReceiveVault
-            begin={() => transfer.step(() => sync.beginVaultTransfer(account.id))}
-            onClose={close}
-          />
-          {transfer.dialog}
-        </>
-      )}
-      {mode === "approve" && (
-        <>
-          <ApproveVault
-            approve={(code) =>
-              confirmed(reauth.confirm, () =>
-                transfer.step(() => sync.approveVaultTransfer(account.id, code))
-              )
-            }
-            onClose={close}
-          />
-          {transfer.dialog}
-          {reauth.dialog}
-        </>
-      )}
-    </>
   );
 }
 

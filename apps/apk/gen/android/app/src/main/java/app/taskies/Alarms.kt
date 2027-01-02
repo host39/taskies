@@ -178,6 +178,16 @@ class Alarm(
   }
 }
 
+internal data class AlarmUpdate(
+  val alarms: List<Alarm>,
+  val taskIds: Set<String>,
+  val occurrences: String? = null,
+  val quietHours: JSONObject? = null,
+  val recentAlarms: List<Alarm> = emptyList(),
+  val intervals: String? = null,
+  val snoozeTime: String? = null,
+)
+
 object Alarms {
   /** The channel of `once` reminders, shared with the notification plugin. */
   const val REMINDERS = "reminders"
@@ -244,16 +254,8 @@ object Alarms {
   }
 
   /** Replaces floating times without moving a native snooze or taking any pending action. */
-  fun update(
-    context: Context,
-    alarms: List<Alarm>,
-    taskIds: Set<String>,
-    occurrences: String? = null,
-    quietHours: JSONObject? = null,
-    recentAlarms: List<Alarm> = emptyList(),
-    intervals: String? = null,
-    snoozeTime: String? = null,
-  ) = synchronized(lock) {
+  internal fun update(context: Context, update: AlarmUpdate) = synchronized(lock) {
+    val (alarms, taskIds, occurrences, quietHours, recentAlarms, intervals, snoozeTime) = update
     val current = occurrences?.let { JSONObject(it) }
     fun matches(alarm: Alarm): Boolean =
       current == null || current.knownOccurrence(alarm.taskId) == alarm.occurrence

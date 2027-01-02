@@ -242,7 +242,7 @@ test("keeps a link, syncs another pair independently, and unlinks only that pair
         `${milestones}/#/tasks/${remote}`
       );
     }
-    await resumed.sync.links.syncMilestonesTitle(id, undefined, false, second.id);
+    await resumed.sync.links.syncMilestonesTitle(id, { localId: second.id });
     await resumed.workspace.updateTask(second.id, { title: "Cycle indoors" });
     rejectFirst = true;
     await resumed.sync.runAll(true);
@@ -251,7 +251,7 @@ test("keeps a link, syncs another pair independently, and unlinks only that pair
     expect(resumed.sync.links.milestonesStatus(id)?.status).toBe("error");
     expect(writes[1]).toMatchObject({ id: secondId, titleFor: { server: taskies, id: second.id } });
 
-    await resumed.sync.links.refreshMilestones(id, true, second.id);
+    await resumed.sync.links.refreshMilestones(id, { remove: true, localId: second.id });
     expect(resumed.sync.links.milestonesViews(id).map((pair) => pair.localId)).toEqual([first.id]);
     expect(resumed.workspace.task(second.id)).toMatchObject({
       title: "Cycle indoors",

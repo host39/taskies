@@ -636,7 +636,7 @@ test("a lost Milestones response recovers the exact reciprocal link once after r
   );
   expect(resumed.workspace.snapshot().tasks).toHaveLength(1);
 
-  await resumed.sync.links.refreshMilestones(id, true);
+  await resumed.sync.links.refreshMilestones(id, { remove: true });
   expect(pushes).toBe(2);
   expect(remote).toEqual(original);
   expect(resumed.workspace.task(task.id)?.links).toEqual(task.links);

@@ -75,7 +75,7 @@ class SnoozeStorageTest {
     Alarms.replace(context, listOf(ring.markFired()))
     assertEquals(SnoozeResult.SCHEDULED, Alarms.snooze(context, ring, SnoozeOption.CUSTOM, local))
     acknowledgeAlarmActions(context)
-    Alarms.update(context, emptyList(), setOf(ring.taskId))
+    Alarms.update(context, AlarmUpdate(alarms = emptyList(), taskIds = setOf(ring.taskId)))
     Alarms.restore(context, afterBoot = true)
 
     val retry = rows().single().inZone(TimeZone.getTimeZone("GMT-04:00"))
@@ -90,7 +90,7 @@ class SnoozeStorageTest {
     val retry = ring.snoozeAt(original, original - 3_600_000)
     Alarms.replace(context, listOf(retry))
     assertFalse(rows().single().fired)
-    Alarms.update(context, emptyList(), setOf(ring.taskId))
+    Alarms.update(context, AlarmUpdate(alarms = emptyList(), taskIds = setOf(ring.taskId)))
 
     val fired = rows().single()
     assertTrue(fired.fired)
@@ -123,14 +123,18 @@ class SnoozeStorageTest {
 
     val next = Alarm(-702, ring.taskId, ring.title, ring.body, now + 30 * 60_000L, ring.mode,
       occurrence = "2026-12-11")
-    Alarms.update(context, listOf(next), setOf(ring.taskId))
+    Alarms.update(context, AlarmUpdate(alarms = listOf(next), taskIds = setOf(ring.taskId)))
     assertEquals(deadline, rows().single().at)
     assertTrue(rows().single().snoozed)
 
     val occurrence = JSONObject().put(next.taskId, next.occurrence).toString()
     val staleWireRetry = Alarm(-703, ring.taskId, ring.title, ring.body, deadline, ring.mode,
       snoozed = true)
-    Alarms.update(context, listOf(next, staleWireRetry), setOf(ring.taskId), occurrence)
+    Alarms.update(context, AlarmUpdate(
+      alarms = listOf(next, staleWireRetry),
+      taskIds = setOf(ring.taskId),
+      occurrences = occurrence,
+    ))
 
     assertEquals(next.occurrence, rows().single().occurrence)
     assertEquals(next.at, rows().single().at)
@@ -145,7 +149,7 @@ class SnoozeStorageTest {
     val retry = rows().single()
     assertTrue(actions.delete())
     val next = Alarm(-702, ring.taskId, ring.title, ring.body, now + 30 * 60_000L, ring.mode)
-    Alarms.update(context, listOf(next), setOf(ring.taskId), "{}")
+    Alarms.update(context, AlarmUpdate(alarms = listOf(next), taskIds = setOf(ring.taskId), occurrences = "{}"))
 
     assertEquals(next.at, rows().single().at)
     assertFalse(rows().single().snoozed)

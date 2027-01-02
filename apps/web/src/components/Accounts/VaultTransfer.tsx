@@ -1,8 +1,15 @@
+import type { Account } from "@taskies/wasm";
+import type { VaultHeader } from "@taskies/wasm/crypto";
 import { Field } from "@web/components/Accounts/Field";
 import { QrCode } from "@web/components/Accounts/QrCode";
+import { useReauth } from "@web/components/Accounts/useReauth";
+import { useStepped } from "@web/components/Accounts/useVaultAuthorization";
 import { Dialog } from "@web/components/Dialog/Dialog";
+import { PrefButton } from "@web/components/Settings/Pref";
 import { StatusNotice } from "@web/components/Status/StatusNotice";
+import { confirmed } from "@web/sync/auth";
 import type { PendingVaultTransfer } from "@web/sync/engine";
+import { useSync } from "@web/sync/hooks";
 import { SyncError } from "@web/sync/types";
 import {
   type FormEvent,
@@ -13,6 +20,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { LuQrCode } from "react-icons/lu";
 
 function Frame({
   title,
@@ -366,5 +374,68 @@ export function ApproveVault({
         </form>
       )}
     </Frame>
+  );
+}
+
+export function DeviceTransfer({
+  account,
+  header,
+  locked,
+  unlocked,
+}: {
+  account: Account;
+  header: VaultHeader | undefined;
+  locked: boolean;
+  unlocked: boolean;
+}) {
+  const sync = useSync();
+  const [mode, setMode] = useState<"receive" | "approve" | null>(null);
+  const close = useCallback(() => setMode(null), []);
+  const transfer = useStepped(account);
+  const reauth = useReauth(account.url, sync?.secret(account.id) ?? "");
+  if (!sync) return null;
+  const canReceive = locked && header && !header.slots.some((slot) => slot.kind === "server");
+  return (
+    <>
+      {canReceive && (
+        <PrefButton
+          icon={<LuQrCode aria-hidden size={24} />}
+          title="Open From Another Device"
+          summary="Use another device that can already open this account."
+          onClick={() => setMode("receive")}
+        />
+      )}
+      {unlocked && (
+        <PrefButton
+          icon={<LuQrCode aria-hidden size={24} />}
+          title="Approve Another Device"
+          summary="Open this account on another device you control."
+          onClick={() => setMode("approve")}
+        />
+      )}
+      {mode === "receive" && (
+        <>
+          <ReceiveVault
+            begin={() => transfer.step(() => sync.beginVaultTransfer(account.id))}
+            onClose={close}
+          />
+          {transfer.dialog}
+        </>
+      )}
+      {mode === "approve" && (
+        <>
+          <ApproveVault
+            approve={(code) =>
+              confirmed(reauth.confirm, () =>
+                transfer.step(() => sync.approveVaultTransfer(account.id, code))
+              )
+            }
+            onClose={close}
+          />
+          {transfer.dialog}
+          {reauth.dialog}
+        </>
+      )}
+    </>
   );
 }

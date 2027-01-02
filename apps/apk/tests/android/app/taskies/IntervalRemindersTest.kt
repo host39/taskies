@@ -58,8 +58,11 @@ class IntervalRemindersTest {
       Alarm(-500 - offset, "ordinary-$offset", "Ordinary", "Due",
         System.currentTimeMillis() + 3_600_000L + offset * 1000, "once")
     }
-    Alarms.update(context, ordinary, ordinary.map { it.taskId }.toSet() + TASK,
-      intervals = JSONArray().put(rule()).toString())
+    Alarms.update(context, AlarmUpdate(
+      alarms = ordinary,
+      taskIds = ordinary.map { it.taskId }.toSet() + TASK,
+      intervals = JSONArray().put(rule()).toString(),
+    ))
     assertEquals(50, Alarm.list(saved.readText()).count { !it.fired })
     assertEquals(1, intervalRows().length())
     assertNotNull(wake())
@@ -81,8 +84,12 @@ class IntervalRemindersTest {
   fun quietHoursKeepTheNominalCursorUntilDelivery() {
     val quiet = JSONObject().put("start", now.minusMinutes(1).toLocalTime().toString())
       .put("end", now.plusMinutes(5).toLocalTime().toString())
-    Alarms.update(context, emptyList(), setOf(TASK), quietHours = quiet,
-      intervals = JSONArray().put(rule()).toString())
+    Alarms.update(context, AlarmUpdate(
+      alarms = emptyList(),
+      taskIds = setOf(TASK),
+      quietHours = quiet,
+      intervals = JSONArray().put(rule()).toString(),
+    ))
     ageCursor()
     val before = saved.readText()
 
@@ -94,7 +101,11 @@ class IntervalRemindersTest {
 
   @Test
   fun nativeSnoozeHoldsTheCadenceAndCompleteSurvivesQueueDrain() {
-    Alarms.update(context, emptyList(), setOf(TASK), intervals = JSONArray().put(rule()).toString())
+    Alarms.update(context, AlarmUpdate(
+      alarms = emptyList(),
+      taskIds = setOf(TASK),
+      intervals = JSONArray().put(rule()).toString(),
+    ))
     ageCursor()
     Alarms.ringIntervals(context)
     val ring = Alarm.list(saved.readText()).single()
@@ -109,22 +120,36 @@ class IntervalRemindersTest {
 
     Alarms.act(context, ring, "complete")
     assertEquals("complete", acknowledgeAlarmActions(context).getJSONObject(0).getString("action"))
-    Alarms.update(context, emptyList(), setOf(TASK), intervals = JSONArray().put(rule()).toString())
+    Alarms.update(context, AlarmUpdate(
+      alarms = emptyList(),
+      taskIds = setOf(TASK),
+      intervals = JSONArray().put(rule()).toString(),
+    ))
     assertTrue(intervalRows().getJSONObject(0).getBoolean("completed"))
     assertEquals(retry.at, Alarm.list(saved.readText()).single().at)
     assertNull(wake())
 
     // A successful Complete removes the scope, including the paused native retry.
-    Alarms.update(context, emptyList(), emptySet(), occurrences = "{}")
+    Alarms.update(context, AlarmUpdate(alarms = emptyList(), taskIds = emptySet(), occurrences = "{}"))
     assertTrue(Alarm.list(saved.readText()).isEmpty())
-    Alarms.update(context, emptyList(), setOf(TASK), occurrences = "{}", intervals = JSONArray().put(rule()).toString())
+    Alarms.update(context, AlarmUpdate(
+      alarms = emptyList(),
+      taskIds = setOf(TASK),
+      occurrences = "{}",
+      intervals = JSONArray().put(rule()).toString(),
+    ))
     assertNotNull(wake())
   }
 
   @Test
   fun rejectedCompleteRearmsTheSameCadenceAfterQueueDrain() {
     val payload = JSONArray().put(rule()).toString()
-    fun refresh() = Alarms.update(context, emptyList(), setOf(TASK), occurrences = "{}", intervals = payload)
+    fun refresh() = Alarms.update(context, AlarmUpdate(
+        alarms = emptyList(),
+        taskIds = setOf(TASK),
+        occurrences = "{}",
+        intervals = payload,
+      ))
     refresh()
     ageCursor()
     Alarms.ringIntervals(context)
@@ -152,13 +177,13 @@ class IntervalRemindersTest {
   @Test
   fun queueDrainKeepsCompleteIfTheProcessStoppedBeforeSaving() {
     val payload = JSONArray().put(rule()).toString()
-    Alarms.update(context, emptyList(), setOf(TASK), intervals = payload)
+    Alarms.update(context, AlarmUpdate(alarms = emptyList(), taskIds = setOf(TASK), intervals = payload))
     File(directory, "alarm-actions.json").writeText(JSONArray().put(
       JSONObject().put("taskId", TASK).put("action", "complete").put("at", System.currentTimeMillis()),
     ).toString())
 
     assertEquals("complete", acknowledgeAlarmActions(context).getJSONObject(0).getString("action"))
-    Alarms.update(context, emptyList(), setOf(TASK), intervals = payload)
+    Alarms.update(context, AlarmUpdate(alarms = emptyList(), taskIds = setOf(TASK), intervals = payload))
 
     assertTrue(intervalRows().getJSONObject(0).getBoolean("completed"))
     assertNull(wake())
@@ -169,8 +194,12 @@ class IntervalRemindersTest {
     val previous = "2026-01-01"
     val current = "2026-01-02"
     fun update(occurrence: String) {
-      Alarms.update(context, emptyList(), setOf(TASK), occurrences = JSONObject().put(TASK, occurrence).toString(),
-        intervals = JSONArray().put(rule().put("occurrence", occurrence)).toString())
+      Alarms.update(context, AlarmUpdate(
+        alarms = emptyList(),
+        taskIds = setOf(TASK),
+        occurrences = JSONObject().put(TASK, occurrence).toString(),
+        intervals = JSONArray().put(rule().put("occurrence", occurrence)).toString(),
+      ))
     }
     update(previous)
     ageCursor()
@@ -185,7 +214,11 @@ class IntervalRemindersTest {
 
   @Test
   fun ordinaryReminderWinsACoincidentIntervalTick() {
-    Alarms.update(context, emptyList(), setOf(TASK), intervals = JSONArray().put(rule()).toString())
+    Alarms.update(context, AlarmUpdate(
+      alarms = emptyList(),
+      taskIds = setOf(TASK),
+      intervals = JSONArray().put(rule()).toString(),
+    ))
     ageCursor()
     val fixed = Alarm(-561, TASK, "Fixed reminder", "Scheduled reminder", ReminderQuietHours().epoch(latest), "once")
     val state = JSONObject(saved.readText())

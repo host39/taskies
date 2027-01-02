@@ -1,5 +1,6 @@
 import { type AccountKind, createAccount, type NewAccount } from "@taskies/wasm";
 import type { Collection } from "@taskies/wasm/caldav";
+import { AddCalDavLists } from "@web/components/Accounts/AddCalDavLists";
 import { describe } from "@web/components/Accounts/Field";
 import { TaskiesSignIn } from "@web/components/Accounts/TaskiesSignIn";
 import { message, useUi } from "@web/components/Shell/ui";
@@ -226,56 +227,20 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
 
   if (step === "calendars") {
     return (
-      <form onSubmit={addCaldav} className="space-y-3">
-        <fieldset>
-          <legend className="text-base font-semibold">Task lists to sync</legend>
-          <p className="mt-1 text-sm text-muted">
-            Each list becomes a project in this account. Projects you add to the account later get a
-            new list on the server.
-          </p>
-          {!calendars.length && (
-            <p className="mt-2 text-sm text-faint">No task lists were found for this user.</p>
-          )}
-          <ul className="mt-2">
-            {calendars.map((calendar) => (
-              <li key={calendar.href}>
-                <label className="flex min-h-12 cursor-pointer items-center gap-3 text-base">
-                  <span className="min-w-0 flex-1">
-                    {calendar.name}
-                    {calendar.readOnly && <span className="text-sm text-faint"> (read only)</span>}
-                  </span>
-                  <input
-                    type="checkbox"
-                    role="switch"
-                    className="pref-switch"
-                    checked={picked.has(calendar.href)}
-                    aria-checked={picked.has(calendar.href)}
-                    onChange={(event) => {
-                      const next = new Set(picked);
-                      if (event.target.checked) next.add(calendar.href);
-                      else next.delete(calendar.href);
-                      setPicked(next);
-                    }}
-                  />
-                </label>
-              </li>
-            ))}
-          </ul>
-        </fieldset>
-        {error && (
-          <p role="alert" className="text-sm text-overdue">
-            {error.message}
-          </p>
-        )}
-        <div className="pref-actions">
-          <button type="button" className="secondary-button" onClick={() => onDone()}>
-            Cancel
-          </button>
-          <button type="submit" className="primary-button" disabled={busy || !picked.size}>
-            {busy ? "Adding Account…" : "Add Account"}
-          </button>
-        </div>
-      </form>
+      <AddCalDavLists
+        calendars={calendars}
+        picked={picked}
+        busy={busy}
+        error={error?.message}
+        onSubmit={addCaldav}
+        onCancel={() => onDone()}
+        toggle={(id, selected) => {
+          const next = new Set(picked);
+          if (selected) next.add(id);
+          else next.delete(id);
+          setPicked(next);
+        }}
+      />
     );
   }
 

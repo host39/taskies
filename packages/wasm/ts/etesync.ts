@@ -103,16 +103,16 @@ export function createList(
 }
 
 /** The body of `collection/<uid>/item/transaction/` renaming or recolouring a list. */
-export function updateList(
-  accountKey: string,
-  key: string,
-  sealedItem: string,
-  name: string,
-  color: string | undefined,
-  mtime: number,
-  recolor: boolean
-): Upload {
-  return wasm.updateList(accountKey, key, sealedItem, name, color, mtime, recolor) as Upload;
+export function updateList(patch: {
+  accountKey: string;
+  listKey: string;
+  sealedItem: string;
+  name: string;
+  color: string | undefined;
+  mtime: number;
+  recolor: boolean;
+}): Upload {
+  return wasm.updateList(patch) as Upload;
 }
 
 export function readItems(accountKey: string, listKey: string, body: Uint8Array): EtesyncItems {

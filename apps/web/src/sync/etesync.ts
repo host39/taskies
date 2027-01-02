@@ -749,15 +749,15 @@ export class EtesyncAdapter implements Adapter {
     const recolor = project.color !== localColor;
     if ((!rename && !recolor) || list.readOnly || !list.sealedItem) return list;
     const color = project.color ? colorHex(project.color) : undefined;
-    const upload = updateList(
-      context.secret.accountKey,
-      list.key,
-      list.sealedItem,
-      project.name,
+    const upload = updateList({
+      accountKey: context.secret.accountKey,
+      listKey: list.key,
+      sealedItem: list.sealedItem,
+      name: project.name,
       color,
-      context.now,
-      recolor
-    );
+      mtime: context.now,
+      recolor,
+    });
     const response = await context.client.send(
       "POST",
       `collection/${list.uid}/item/transaction/`,

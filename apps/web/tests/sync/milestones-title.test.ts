@@ -197,7 +197,7 @@ test("recovers a mirrored title on restart and requires a choice after both apps
   await expect(resumed.sync.links.syncMilestonesTitle(id)).rejects.toThrow("Choose which app");
   expect(resumed.sync.links.milestonesView(id)?.titleChoice).toBe(true);
   expect(server.writes()).toBe(1);
-  await resumed.sync.links.syncMilestonesTitle(id, "milestones");
+  await resumed.sync.links.syncMilestonesTitle(id, { source: "milestones" });
   expect(resumed.workspace.task(task.id)?.title).toBe("Swim");
   expect(resumed.workspace.task(task.id)?.notes).toBe("Taskies notes");
   expect(server.remote.notes).toBe("Milestones notes");
@@ -213,7 +213,7 @@ test("scheduled sync mirrors one-sided titles only after the person agrees to ti
   await sync.runAll(true);
   expect(server.remote.title).toBe("Exercise");
   expect(server.writes()).toBe(0);
-  await sync.links.syncMilestonesTitle(id, "taskies");
+  await sync.links.syncMilestonesTitle(id, { source: "taskies" });
   expect(server.remote.title).toBe("Cycle");
   server.editLocal("Stationary Bike");
   await sync.runAll(true);
@@ -316,7 +316,7 @@ test("a refusal is visible until a successful retry and a choice stays visible u
   await next.sync.runAll(true);
   expect(next.sync.links.milestonesStatus(id)?.status).toBe("error");
   expect(next.sync.links.milestonesStatus(id)?.message).toContain("Choose which app");
-  await next.sync.links.syncMilestonesTitle(id, "taskies");
+  await next.sync.links.syncMilestonesTitle(id, { source: "taskies" });
   expect(server.remote.title).toBe("Bike");
   expect(next.sync.links.milestonesStatus(id)?.status).toBe("synced");
   next.sync.stop();

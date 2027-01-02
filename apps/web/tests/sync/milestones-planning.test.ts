@@ -230,7 +230,7 @@ test("mirrors independent planning fields on the next sync and preserves unsuppo
     expect(sync.links.milestonesView(setup.id)?.planning?.schedule.choice).toBe(true);
     expect(sync.links.milestonesStatus(setup.id)?.message).toContain("Choose which app");
     expect(setup.writes()).toEqual({ peerWrites: 2, accountWrites: 1 });
-    await sync.links.syncMilestonesPlanning(setup.id, "schedule", "milestones");
+    await sync.links.syncMilestonesPlanning(setup.id, "schedule", { source: "milestones" });
     expect(sync.links.milestonesStatus(setup.id)?.status).toBe("synced");
     expect(workspace.task(setup.task)?.due).toEqual(day("2026-12-28"));
 

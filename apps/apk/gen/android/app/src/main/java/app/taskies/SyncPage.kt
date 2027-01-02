@@ -108,13 +108,15 @@ class SyncPage @MainThread constructor(private val context: Context, private val
       val payload = JSONObject(args)
       val tasks = payload.getJSONArray("taskIds")
       val quietHours = payload.optString("quietHours").takeIf { it.isNotEmpty() }?.let(::JSONObject)
-      Alarms.update(context, Alarm.list(payload.getString("alarms")),
-        (0 until tasks.length()).map(tasks::getString).toSet(),
-        payload.optString("occurrences").takeIf { it.isNotEmpty() },
-        quietHours,
-        payload.optString("recentAlarms").takeIf { it.isNotEmpty() }?.let { Alarm.list(it) }.orEmpty(),
-        payload.optString("intervals").takeIf { it.isNotEmpty() },
-        payload.optString("snoozeTime").takeIf { it.isNotEmpty() })
+      Alarms.update(context, AlarmUpdate(
+        alarms = Alarm.list(payload.getString("alarms")),
+        taskIds = (0 until tasks.length()).map(tasks::getString).toSet(),
+        occurrences = payload.optString("occurrences").takeIf { it.isNotEmpty() },
+        quietHours = quietHours,
+        recentAlarms = payload.optString("recentAlarms").takeIf { it.isNotEmpty() }?.let { Alarm.list(it) }.orEmpty(),
+        intervals = payload.optString("intervals").takeIf { it.isNotEmpty() },
+        snoozeTime = payload.optString("snoozeTime").takeIf { it.isNotEmpty() },
+      ))
       DailySummaries.update(context, payload.optString("summary").takeIf { it.isNotEmpty() }, quietHours)
       null
     }
