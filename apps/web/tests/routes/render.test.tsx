@@ -3,6 +3,7 @@
 import { beforeAll, describe, expect, test } from "@rstest/core";
 import { createAccount } from "@taskies/wasm";
 import { loadTestDomain } from "@test/domain";
+import { renderPage } from "@test/render";
 import { AttachmentSection } from "@web/components/Attachments/AttachmentSection";
 import { type Ui, UiContext } from "@web/components/Shell/ui";
 import { TaskEditor } from "@web/components/TaskEditor/TaskEditor";
@@ -76,8 +77,8 @@ beforeAll(async () => {
   await workspace.startTimer(done.id);
 });
 
-function render(path: string, current = workspace, sync: Sync | null = null): string {
-  return renderToString(
+function render(path: string, current = workspace, sync: Sync | null = null): Promise<string> {
+  return renderPage(
     <MemoryRouter initialEntries={[path]}>
       <WorkspaceContext.Provider value={current}>
         <SyncContext.Provider value={sync}>
@@ -89,12 +90,12 @@ function render(path: string, current = workspace, sync: Sync | null = null): st
 }
 
 describe("pages", () => {
-  test("the sign-in pages render outside the shell and do nothing on their own", () => {
-    const callback = render("/auth/callback");
+  test("the sign-in pages render outside the shell and do nothing on their own", async () => {
+    const callback = await render("/auth/callback");
     expect(callback).toContain("Finishing sign-in");
     expect(callback).toContain('content="no-referrer"');
     expect(callback).not.toContain("Inbox");
-    const link = render("/auth/email");
+    const link = await render("/auth/email");
     expect(link).toContain("Reading the link");
     expect(link).not.toContain("Continue signing in");
   });
@@ -128,23 +129,15 @@ describe("pages", () => {
     );
     const recovered = await Workspace.open(store);
     const sync = await Sync.open(recovered, store, {});
-    const page = (route: string) =>
-      renderToString(
-        <MemoryRouter initialEntries={[route]}>
-          <WorkspaceContext.Provider value={recovered}>
-            <SyncContext.Provider value={sync}>
-              <AppRouter notices={{ memory: false, persistence: "persisted" }} />
-            </SyncContext.Provider>
-          </WorkspaceContext.Provider>
-        </MemoryRouter>
-      );
-    expect(page("/today")).toContain("Keep this task");
-    expect(page("/inbox")).toContain("original data is still on this device");
-    expect(page("/settings/accounts?account=a1")).toContain("Remove Work");
+    expect(await render("/today", recovered, sync)).toContain("Keep this task");
+    expect(await render("/inbox", recovered, sync)).toContain(
+      "original data is still on this device"
+    );
+    expect(await render("/settings/accounts?account=a1", recovered, sync)).toContain("Remove Work");
   });
 
-  test("Inbox lists its tasks with labelled checkboxes", () => {
-    const html = render("/inbox");
+  test("Inbox lists its tasks with labelled checkboxes", async () => {
+    const html = await render("/inbox");
     expect(html).toContain("Taskies | Inbox");
     expect(html).toContain('aria-label="Complete Buy milk"');
     expect(html).not.toContain("Ship widgets");
@@ -175,30 +168,30 @@ describe("pages", () => {
       "/no-date",
       "/search?q=calendar",
     ]) {
-      const html = render(route, current, sync);
+      const html = await render(route, current, sync);
       expect(html).toContain('aria-label="Source"');
       expect(html).toContain('value="local">Local');
       expect(html).toContain('value="account:alex">Work · alex · caldav.example');
       expect(html).toContain('value="account:sam">Work · sam · caldav.example');
       expect(html).toContain('value="account:me">Personal');
     }
-    const inbox = render("/inbox", current, sync);
+    const inbox = await render("/inbox", current, sync);
     expect(inbox).toContain("Local Inbox Task");
     expect(inbox).not.toContain('aria-label="Source"');
-    const search = render("/search?q=local", current, sync);
+    const search = await render("/search?q=local", current, sync);
     expect(search).not.toContain('aria-label="Show"');
     expect(search).not.toContain('aria-label="Project"');
-    expect(render("/today")).not.toContain('aria-label="Source"');
+    expect(await render("/today")).not.toContain('aria-label="Source"');
   });
 
-  test("Today shows tasks due today with their project", () => {
-    const html = render("/today");
+  test("Today shows tasks due today with their project", async () => {
+    const html = await render("/today");
     expect(html).toContain("Taskies | Today");
     expect(html).toContain("Buy milk");
   });
 
-  test("Upcoming shows the week as cards with recurring task controls", () => {
-    const html = render("/upcoming");
+  test("Upcoming shows the week as cards with recurring task controls", async () => {
+    const html = await render("/upcoming");
     expect(html).toContain("Taskies | Upcoming");
     expect(html).toContain('aria-pressed="true"');
     expect(html).toContain("Buy milk");
@@ -208,8 +201,8 @@ describe("pages", () => {
     expect(html).toContain("Add Task on");
   });
 
-  test("Time reports the week by task with a CSV download and the running timer", () => {
-    const html = render("/time");
+  test("Time reports the week by task with a CSV download and the running timer", async () => {
+    const html = await render("/time");
     expect(html).toContain("Taskies | Time");
     expect(html).toContain("Download CSV");
     expect(html).toContain("Ship widgets");
@@ -219,21 +212,21 @@ describe("pages", () => {
     expect(html).toContain('aria-pressed="true">Task');
   });
 
-  test("a running timer shows in the top bar on every page", () => {
-    const html = render("/today");
+  test("a running timer shows in the top bar on every page", async () => {
+    const html = await render("/today");
     expect(html).toContain('aria-label="Running timer"');
     expect(html).toContain('aria-label="Pause timer"');
   });
 
-  test("task rows show time spent against the estimate", () => {
-    const html = render(`/projects/${projectId}`);
+  test("task rows show time spent against the estimate", async () => {
+    const html = await render(`/projects/${projectId}`);
     expect(html).toContain("Time spent: ");
     expect(html).toContain("1m");
     expect(html).toContain("2h");
   });
 
-  test("General holds the look, reminders and time tracking", () => {
-    const html = render("/settings/general");
+  test("General holds the look, reminders and time tracking", async () => {
+    const html = await render("/settings/general");
     expect(html).toContain(">Appearance</h2>");
     expect(html).toContain("Density");
     expect(html).toContain(">Reminders</h2>");
@@ -243,14 +236,14 @@ describe("pages", () => {
     expect(html).toContain("Starting a timer stops the running one");
   });
 
-  test("a project page lists its tasks", () => {
-    const html = render(`/projects/${projectId}`);
+  test("a project page lists its tasks", async () => {
+    const html = await render(`/projects/${projectId}`);
     expect(html).toContain("Taskies | Widgets");
     expect(html).toContain("Ship widgets");
   });
 
-  test("a project page groups tasks under sections and nests subtasks", () => {
-    const html = render(`/projects/${projectId}`);
+  test("a project page groups tasks under sections and nests subtasks", async () => {
+    const html = await render(`/projects/${projectId}`);
     expect(html).toContain("Later");
     expect(html).toContain("Someday");
     expect(html).toContain("Add Section");
@@ -262,32 +255,32 @@ describe("pages", () => {
     expect(html.indexOf("Plan launch")).toBeLessThan(html.indexOf("Book venue"));
   });
 
-  test("the sidebar nests sub-projects", () => {
-    const html = render("/inbox");
+  test("the sidebar nests sub-projects", async () => {
+    const html = await render("/inbox");
     expect(html).toContain("Gadgets");
     expect(html).toContain('aria-label="Hide sub-projects of Widgets"');
   });
 
-  test("a label page lists its tasks across projects, flat, with the parent", () => {
-    const html = render(`/labels/${labelId}`);
+  test("a label page lists its tasks across projects, flat, with the parent", async () => {
+    const html = await render(`/labels/${labelId}`);
     expect(html).toContain("Taskies | errands");
     expect(html).toContain("Plan launch");
     expect(html).not.toContain("Book venue");
-    expect(render("/labels/missing")).toContain("This label does not exist");
+    expect(await render("/labels/missing")).toContain("This label does not exist");
   });
 
-  test("the sidebar marks the active page", () => {
-    expect(render("/today")).toMatch(
+  test("the sidebar marks the active page", async () => {
+    expect(await render("/today")).toMatch(
       /aria-current="page"[^>]*href="\/today"|href="\/today"[^>]*aria-current="page"/
     );
   });
 
-  test("unknown addresses show the not-found page", () => {
-    expect(render("/nope")).toContain("Page not found");
+  test("unknown addresses show the not-found page", async () => {
+    expect(await render("/nope")).toContain("Page not found");
   });
 
-  test("Filters and Labels lists both, with the built-in views", () => {
-    const html = render("/filters");
+  test("Filters and Labels lists both, with the built-in views", async () => {
+    const html = await render("/filters");
     expect(html).toContain("Taskies | Filters and Labels");
     expect(html).toContain(`href="/filters/${filterId}"`);
     expect(html).toContain(`href="/labels/${labelId}"`);
@@ -296,63 +289,63 @@ describe("pages", () => {
     }
   });
 
-  test("a filter page shows one list per query, headed by its query", () => {
-    const html = render(`/filters/${filterId}`);
+  test("a filter page shows one list per query, headed by its query", async () => {
+    const html = await render(`/filters/${filterId}`);
     expect(html).toContain("Taskies | Urgent");
     expect(html).toContain("p1, #Widgets");
     expect(html).toContain("Plan launch");
     expect(html).toContain("Ship widgets");
     expect(html).toContain(">#Widgets</h2>");
-    expect(render("/filters/missing")).toContain("This filter does not exist");
+    expect(await render("/filters/missing")).toContain("This filter does not exist");
   });
 
-  test("search shows matches and offers to save them as a filter", () => {
-    const html = render("/search?q=milk");
+  test("search shows matches and offers to save them as a filter", async () => {
+    const html = await render("/search?q=milk");
     expect(html).toContain("Taskies | Search");
     expect(html).toContain("Buy milk");
     expect(html).not.toContain("Ship widgets");
     expect(html).toContain("Save as Filter");
-    expect(render("/search")).toContain("Search your tasks");
+    expect(await render("/search")).toContain("Search your tasks");
   });
 
-  test("the built-in Completed, All tasks and No due date pages run their queries", () => {
-    const completed = render("/completed");
+  test("the built-in Completed, All tasks and No due date pages run their queries", async () => {
+    const completed = await render("/completed");
     expect(completed).toContain("Taskies | Completed");
     expect(completed).toContain("Filed taxes");
     expect(completed).not.toContain("Buy milk");
-    expect(render("/all")).toContain("Ship widgets");
-    const undated = render("/no-date");
+    expect(await render("/all")).toContain("Ship widgets");
+    const undated = await render("/no-date");
     expect(undated).toContain("Ship widgets");
     expect(undated).not.toContain("Buy milk");
   });
 
-  test("a recurring task describes its schedule on the completion control", () => {
-    const html = render("/today");
+  test("a recurring task describes its schedule on the completion control", async () => {
+    const html = await render("/today");
     expect(html).toContain("Water plants");
     expect(html).toMatch(/aria-description="[^"]*Every week on Mon, Thu"/);
   });
 
-  test("tasks starting later stay out of the Inbox", () => {
-    expect(render("/inbox")).not.toContain("Plan holidays");
-    expect(render("/all")).toContain("Plan holidays");
+  test("tasks starting later stay out of the Inbox", async () => {
+    expect(await render("/inbox")).not.toContain("Plan holidays");
+    expect(await render("/all")).toContain("Plan holidays");
   });
 
-  test("a sorted project shows groups without a banner, and no drag", () => {
-    const html = render(`/projects/${sortedId}`);
+  test("a sorted project shows groups without a banner, and no drag", async () => {
+    const html = await render(`/projects/${sortedId}`);
     expect(html).not.toContain("drag is off");
     expect(html).not.toContain("Back to manual order");
     expect(html).toContain("Priority 2");
     expect(html).not.toContain('aria-label="Move Sorted task"');
   });
 
-  test("list pages have a view options menu", () => {
+  test("list pages have a view options menu", async () => {
     for (const page of ["/inbox", "/today", `/projects/${projectId}`]) {
-      expect(render(page)).toContain('aria-label="View Options, Sort: ');
+      expect(await render(page)).toContain('aria-label="View Options, Sort: ');
     }
   });
 
-  test("Settings lists its sections beside the first one", () => {
-    const html = render("/settings");
+  test("Settings lists its sections beside the first one", async () => {
+    const html = await render("/settings");
     expect(html).toContain("Taskies | General");
     for (const section of ["general", "home", "accounts", "backup", "defaults", "apps", "about"]) {
       expect(html).toContain(`href="/settings/${section}"`);
@@ -361,12 +354,12 @@ describe("pages", () => {
       expect(html).not.toContain(`href="/settings/${gone}"`);
     }
     expect(html).toContain("Allow Parallel Timers");
-    expect(render("/settings/home")).toContain("Home Sections");
-    expect(render("/settings/apps")).toContain("Linking needs a Taskies account.");
+    expect(await render("/settings/home")).toContain("Home Sections");
+    expect(await render("/settings/apps")).toContain("Linking needs a Taskies account.");
   });
 
-  test("a settings section has its own title and marks its row", () => {
-    const html = render("/settings/general");
+  test("a settings section has its own title and marks its row", async () => {
+    const html = await render("/settings/general");
     expect(html).toContain("Taskies | General");
     expect(html).toMatch(/aria-current="page"[^>]*href="\/settings\/general"/);
     for (const theme of ["System", "Light", "Dark"]) {
@@ -375,21 +368,21 @@ describe("pages", () => {
     }
   });
 
-  test("About shows the version and the source code", () => {
-    const html = render("/settings/about");
+  test("About shows the version and the source code", async () => {
+    const html = await render("/settings/about");
     expect(html).toContain("Taskies | About");
     expect(html).toContain("Version ");
     expect(html).toContain('href="https://github.com/host39/taskies"');
   });
 
-  test("an unknown settings section goes back to the list", () => {
-    const html = render("/settings/nothing");
+  test("an unknown settings section goes back to the list", async () => {
+    const html = await render("/settings/nothing");
     expect(html).not.toContain("Taskies | Settings");
     expect(html).not.toContain('aria-label="Back"');
   });
 
-  test("Settings offers backup download and import", () => {
-    const html = render("/settings/backup");
+  test("Settings offers backup download and import", async () => {
+    const html = await render("/settings/backup");
     expect(html).toContain("Taskies | Backup and Restore");
     expect(html).toContain("Download Backup");
     expect(html).toContain("Import Backup");
@@ -398,8 +391,8 @@ describe("pages", () => {
 });
 
 describe("task defaults", () => {
-  test("Settings lists every task default with a reset button", () => {
-    const html = render("/settings/defaults");
+  test("Settings lists every task default with a reset button", async () => {
+    const html = await render("/settings/defaults");
     expect(html).toContain("Taskies | Task Defaults");
     expect(html).toContain("Task Defaults");
     expect(html).toContain("Reset to App Defaults");
@@ -451,8 +444,8 @@ describe("task defaults", () => {
 });
 
 describe("attachments", () => {
-  test("task rows show a paperclip and the panel lists the files", () => {
-    expect(render(`/projects/${projectId}`)).toContain("Attachments: </span>1");
+  test("task rows show a paperclip and the panel lists the files", async () => {
+    expect(await render(`/projects/${projectId}`)).toContain("Attachments: </span>1");
     const ship = workspace.getState().tasks.find((task) => task.title === "Ship widgets");
     if (!ship) throw new Error("missing task");
     const ui: Ui = {
@@ -521,8 +514,8 @@ describe("boards", () => {
     });
   });
 
-  test("a project board has a column per section, with counts and quick-add", () => {
-    const html = render(`/projects/${boardId}`);
+  test("a project board has a column per section, with counts and quick-add", async () => {
+    const html = await render(`/projects/${boardId}`);
     expect(html).toContain('class="board"');
     expect(html).toContain("No Section");
     expect(html).toContain("Doing");
@@ -539,22 +532,22 @@ describe("boards", () => {
     expect(html.indexOf("Loose card")).toBeLessThan(html.indexOf("Card in doing"));
   });
 
-  test("every board column renders for a phone to swipe between, each marked for the switcher", () => {
-    const html = render(`/projects/${boardId}`);
+  test("every board column renders for a phone to swipe between, each marked for the switcher", async () => {
+    const html = await render(`/projects/${boardId}`);
     expect(html).not.toContain("hidden md:flex");
     expect(html).toContain('data-column-key="');
     expect(html.match(/data-column-key="/g)?.length).toBeGreaterThanOrEqual(3);
   });
 
-  test("a saved filter opens as a board by due date, with collapsed columns", () => {
-    const html = render(`/filters/${dueBoardId}`);
+  test("a saved filter opens as a board by due date, with collapsed columns", async () => {
+    const html = await render(`/filters/${dueBoardId}`);
     expect(html).toContain("Overdue");
     expect(html).toContain("This Week");
     expect(html).toContain('aria-label="Expand Later"');
     expect(html).toContain("Card in doing");
   });
 
-  test("other lists stay lists", () => {
-    expect(render(`/projects/${projectId}`)).not.toContain('class="board"');
+  test("other lists stay lists", async () => {
+    expect(await render(`/projects/${projectId}`)).not.toContain('class="board"');
   });
 });
