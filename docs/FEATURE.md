@@ -221,7 +221,7 @@ Deleting a parent task, section or project uses its current dependent scope. Pro
 
 Status: **Required**.
 
-If one tab deletes a task or project, stale task or subtask edits in another tab must not recreate the deleted records or save an orphan. When a write fails because the parent disappeared, keep the user's draft recoverable or show the failed save. Refreshing reads the durable result of the completed operations. This covers the case where the deletion was committed before the other tab tried to save the child.
+If one tab deletes a task or project, stale task or subtask edits in another tab must not recreate the deleted records or save an orphan. Subtask creation checks the parent in the same transaction that saves the child. If the parent changed or disappeared, Taskies reports that the record changed and keeps the subtask draft in the open form. If the subtask was saved first, the deletion review includes it before anything is removed.
 
 ### F-010 Attach Files
 
@@ -1112,5 +1112,4 @@ Keep scripts, styles, assets and workers confined to app sources, disallow frami
 | Copilot private browser handoff | F-216 needs the upstream private handoff and installed sign-in acceptance. The closed Taskies follow-up is a dependency deferral, so it does not prove OIDC or WebAuthn sign-in is available. |
 | Installed Windows and macOS release targets | F-226 and F-227 are deferred. The release-gate decision and final platform compatibility remain with the owner. |
 | Android release and credential persistence | F-225 requires release-owner signing configuration. F-228 requires a published upstream credential-store fix before fresh profiles can use it. |
-| Stale tab creates a child after its parent is deleted | Known gap in local concurrency: a stale workspace can save a subtask referencing a parent that another tab already removed. The intended atomic rule checks the current parent at save time, refuses a dangling child and leaves the draft available. If the child saves first, the deletion review must include it. |
 | External providers and devices | Support refers to the contracts and platforms listed, not every vendor deployment. Live integrations require their own configured environments, and emulator coverage does not establish physical-device or store-release acceptance. |
