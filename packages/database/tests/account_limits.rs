@@ -207,6 +207,64 @@ async fn a_busy_account_has_a_bounded_wait_and_another_can_work(pool: PgPool) ->
     Ok(())
 }
 
+#[sqlx::test(migrations = false)]
+#[ignore = "requires disposable PostgreSQL"]
+async fn pulls_share_locks_but_wait_for_joined_list_writes(pool: PgPool) -> Result<()> {
+    let [member, owner] = support::accounts(&pool).await;
+    sqlx::query(
+        "INSERT INTO list_members (owner_id, user_id, list_id, role, invited_as, accepted_at)
+         VALUES ($1, $2, 'joined', 'viewer', 'member', now())",
+    )
+    .bind(owner)
+    .bind(member)
+    .execute(&pool)
+    .await?;
+    let records = Arc::new(SqlxRecordRepository::new(pool.clone()));
+    let sync = SyncService::new(records.clone());
+
+    let held = records.begin_pull(member).await?;
+    let read = std::time::Duration::from_secs(1);
+    let (left, right) = tokio::time::timeout(read, async {
+        tokio::join!(
+            sync.sync(member, 0, Vec::new()),
+            sync.sync(member, 0, Vec::new())
+        )
+    })
+    .await?;
+    assert!(left?.pull.is_empty());
+    assert!(right?.pull.is_empty());
+    held.commit().await?;
+
+    let mut writer = records.begin(owner).await?;
+    let seq = writer.write(&[task("late", "joined")]).await?[0];
+    let mut pull = Box::pin(sync.sync(member, 0, Vec::new()));
+    let waiting = async {
+        loop {
+            let blocked = sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory'
+                 AND mode = 'ShareLock' AND NOT granted AND database =
+                 (SELECT oid FROM pg_database WHERE datname = current_database()))",
+            )
+            .fetch_one(&pool)
+            .await?;
+            if blocked {
+                return Ok::<(), sqlx::Error>(());
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    };
+    tokio::select! {
+        _ = pull.as_mut() => panic!("a pull must wait behind its joined list's writer"),
+        blocked = tokio::time::timeout(read, waiting) => blocked??,
+    }
+    writer.commit().await?;
+    let pulled = pull.await?;
+    assert_eq!(pulled.cursor, seq);
+    assert_eq!(pulled.pull.len(), 1);
+    assert_eq!(pulled.pull[0].id, "late");
+    Ok(())
+}
+
 async fn reconciled(pool: &PgPool, owner: Uuid) -> Result<i64> {
     let (stored, measured): (i64, i64) = sqlx::query_as(
         "SELECT coalesce((SELECT bytes FROM record_usage WHERE user_id = $1), 0),

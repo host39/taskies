@@ -267,6 +267,22 @@ impl SyncService {
 
         let (valid, rejected) = sort(push);
         let vault = self.vault(user).await?;
+        if valid.is_empty() {
+            let mut transaction = self.records.begin_pull(user).await?;
+            let shares = transaction.shares().await?;
+            let rows = transaction.pull_shared(cursor, &[], PULL_LIMIT + 1).await?;
+            drop(transaction);
+            let (pull, more) = pull_page(rows)?;
+            let cursor = pull.last().map_or(cursor, |record| record.seq);
+            return Ok(Synced {
+                pull,
+                cursor,
+                rejected,
+                more,
+                shares: Some(shares),
+                ..Synced::default()
+            });
+        }
         let deletions: Vec<_> = valid
             .iter()
             .filter(|(kind, change, _)| {
