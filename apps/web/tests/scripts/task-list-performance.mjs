@@ -1,14 +1,22 @@
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { createRsbuild } from "@rsbuild/core";
 import { check, withPage } from "../support/browser.mjs";
 
-const origin = new URL(process.argv[2]);
-assert.equal(origin.hostname, "127.0.0.1");
-const count = Number(process.argv[3] ?? 1000);
+const [url, size, only, mode] = process.argv.slice(2);
+const count = Number(size ?? (url ? 1000 : 320));
 assert(Number.isSafeInteger(count) && count >= 20);
-const only = process.argv[4];
 assert(only === undefined || only === "List" || only === "Board");
-const verifyDrag = process.argv[5] === "drag";
+const verifyDrag = !url || mode === "drag";
+
+async function previewBuild() {
+  const preview = await createRsbuild({
+    cwd: fileURLToPath(new URL("../../", import.meta.url)),
+    rsbuildConfig: { server: { host: "127.0.0.1", port: 0, printUrls: false } },
+  });
+  return preview.preview();
+}
 
 async function evaluate(send, expression) {
   const { result, exceptionDetails } = await send("Runtime.evaluate", {
@@ -197,63 +205,73 @@ async function verifyMoves(page, send, row, count) {
   assert(await movedAfter(second));
 }
 
-await withPage(
-  async ({ page, send }) => {
-    await send("Emulation.setDeviceMetricsOverride", {
-      width: 1400,
-      height: 900,
-      deviceScaleFactor: 1,
-      mobile: false,
-    });
-    await send("Emulation.setEmulatedMedia", {
-      features: [{ name: "prefers-reduced-motion", value: "reduce" }],
-    });
-    await send("Performance.enable", { timeDomain: "threadTicks" });
-    const inbox = new URL("/inbox", origin);
-    const navigate = () => send("Page.navigate", { url: inbox.href });
-    await navigate();
-    await check("the Inbox controls", () =>
-      page('!!document.querySelector("main button.segment")')
-    );
-    for (const [view, selector] of [
-      ["List", ".task-row"],
-      ["Board", ".board-card"],
-    ]) {
-      if (only && view !== only) continue;
-      assert(await evaluate(send, `(${seed})(${count})`));
-      const previousDocument = await page("performance.timeOrigin");
-      await send("Page.reload");
-      const button = `button[aria-label="${view}"]`;
-      await check(`${view} switch`, () =>
-        page(
-          `performance.timeOrigin !== ${previousDocument} && !!document.querySelector(${JSON.stringify(button)})`
-        )
+const preview = url ? undefined : await previewBuild();
+try {
+  const origin = new URL(url ?? `http://127.0.0.1:${preview.port}/`);
+  assert.equal(origin.hostname, "127.0.0.1");
+
+  await withPage(
+    async ({ page, send }) => {
+      await send("Emulation.setDeviceMetricsOverride", {
+        width: 1400,
+        height: 900,
+        deviceScaleFactor: 1,
+        mobile: false,
+      });
+      await send("Emulation.setEmulatedMedia", {
+        features: [{ name: "prefers-reduced-motion", value: "reduce" }],
+      });
+      await send("Performance.enable", { timeDomain: "threadTicks" });
+      const inbox = new URL("/inbox", origin);
+      const navigate = () => send("Page.navigate", { url: inbox.href });
+      await navigate();
+      await check("the Inbox controls", () =>
+        page('!!document.querySelector("main button.segment")')
       );
-      await page(`document.querySelector(${JSON.stringify(button)}).click()`);
-      await check(`${count} ${view.toLowerCase()} tasks`, () =>
-        page(`document.querySelectorAll(${JSON.stringify(selector)}).length === ${count}`)
-      );
-      const samples = [];
-      for (let sample = 0; sample < 8; sample++) {
-        await delay(50);
-        const before = await metrics(send);
-        const checkbox = `${selector} input[aria-label="Complete Fixture Task ${sample}"]`;
-        const duration = await evaluate(send, `(${tick})(${JSON.stringify(checkbox)})`);
-        const after = await metrics(send);
-        samples.push({
-          elapsedMs: +duration.toFixed(1),
-          mainThreadMs: +((after.TaskDuration - before.TaskDuration) * 1000).toFixed(1),
-        });
+      for (const [view, selector] of [
+        ["List", ".task-row"],
+        ["Board", ".board-card"],
+      ]) {
+        if (only && view !== only) continue;
+        assert(await evaluate(send, `(${seed})(${count})`));
+        const previousDocument = await page("performance.timeOrigin");
+        await send("Page.reload");
+        const button = `button[aria-label="${view}"]`;
+        await check(`${view} switch`, () =>
+          page(
+            `performance.timeOrigin !== ${previousDocument} && !!document.querySelector(${JSON.stringify(button)})`
+          )
+        );
+        await page(`document.querySelector(${JSON.stringify(button)}).click()`);
+        await check(`${count} ${view.toLowerCase()} tasks`, () =>
+          page(`document.querySelectorAll(${JSON.stringify(selector)}).length === ${count}`)
+        );
+        if (url) {
+          const samples = [];
+          for (let sample = 0; sample < 8; sample++) {
+            await delay(50);
+            const before = await metrics(send);
+            const checkbox = `${selector} input[aria-label="Complete Fixture Task ${sample}"]`;
+            const duration = await evaluate(send, `(${tick})(${JSON.stringify(checkbox)})`);
+            const after = await metrics(send);
+            samples.push({
+              elapsedMs: +duration.toFixed(1),
+              mainThreadMs: +((after.TaskDuration - before.TaskDuration) * 1000).toFixed(1),
+            });
+          }
+          process.stdout.write(`${JSON.stringify({ view, rows: count, samples })}\n`);
+        }
+        if (verifyDrag) {
+          await verifyMoves(page, send, selector, count);
+          process.stdout.write(`${view} keyboard and pointer moves survived reload.\n`);
+        }
       }
-      process.stdout.write(`${JSON.stringify({ view, rows: count, samples })}\n`);
-      if (verifyDrag) {
-        await verifyMoves(page, send, selector, count);
-        process.stdout.write(`${view} keyboard and pointer moves survived reload.\n`);
-      }
-    }
-  },
-  180_000,
-  [
-    "--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4",
-  ]
-);
+    },
+    180_000,
+    [
+      "--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4",
+    ]
+  );
+} finally {
+  await preview?.server.close();
+}

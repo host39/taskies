@@ -259,7 +259,7 @@ export const Board = memo(function Board({
         onDragEnd={end}
         onDragCancel={() => setActive(null)}
       >
-        <ActiveTaskDrag.Provider value={active !== null}>
+        <ActiveTaskDrag.Provider value={active ? `card:${active.column}:${active.id}` : null}>
           <div ref={strip} className="board-columns" onScroll={follow}>
             {columns.map((column, index) => (
               <BoardColumn
