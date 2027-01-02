@@ -437,13 +437,22 @@ async fn cleans_files_no_backup_lists() {
         .put(&stray, Bytes::from_static(b"x"))
         .await
         .expect("stray");
-    assert_eq!(setup.service.clean(NOON + 1, HOUR).await.expect("clean"), 0);
+    assert_eq!(
+        setup
+            .service
+            .clean(NOON + 1, HOUR)
+            .await
+            .expect("clean")
+            .deleted,
+        0
+    );
     assert_eq!(
         setup
             .service
             .clean(NOON + 2 * HOUR, HOUR)
             .await
-            .expect("clean"),
+            .expect("clean")
+            .deleted,
         1
     );
     assert!(

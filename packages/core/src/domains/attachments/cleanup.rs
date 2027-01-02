@@ -5,6 +5,25 @@ use uuid::Uuid;
 use crate::domains::attachments::{BlobKey, BlobStore, Stored};
 use crate::shared::errors::{DomainError, DomainResult};
 
+#[derive(Debug, Default)]
+pub struct CleanupReport {
+    pub deleted: u64,
+    pub failures: Vec<(Uuid, DomainError)>,
+    pub blocked: Option<DomainError>,
+}
+
+impl CleanupReport {
+    pub(crate) fn collect<T>(&mut self, user: Uuid, result: DomainResult<T>) -> Option<T> {
+        match result {
+            Ok(value) => Some(value),
+            Err(error) => {
+                self.failures.push((user, error));
+                None
+            }
+        }
+    }
+}
+
 pub(crate) struct CleanupPlan {
     pub(crate) files: Vec<BlobKey>,
     total: usize,
@@ -88,3 +107,7 @@ pub(crate) fn check_budget<'a>(plans: impl Iterator<Item = &'a CleanupPlan>) -> 
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "../../../tests/attachments/cleanup_isolation.rs"]
+mod tests;

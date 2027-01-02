@@ -17,7 +17,7 @@ use taskies_domain::attachment::MAX_SIZE;
 use uuid::Uuid;
 
 use crate::domains::attachments::blobs::{Blob, BlobKey, BlobStore, StagedBlob, hex};
-use crate::domains::attachments::cleanup::{CleanupPlan, FileStatus, check_budget};
+use crate::domains::attachments::cleanup::{CleanupPlan, CleanupReport, FileStatus, check_budget};
 use crate::domains::sync::{Kind, RecordRepository, encrypted};
 use crate::shared::errors::{DomainError, DomainResult};
 
@@ -279,8 +279,9 @@ impl AttachmentService {
         }
     }
 
-    pub async fn clean(&self, now: i64, grace: i64) -> DomainResult<u64> {
+    pub async fn clean(&self, now: i64, grace: i64) -> DomainResult<CleanupReport> {
         let before = now.saturating_sub(grace).saturating_add(1);
+        let mut report = CleanupReport::default();
         let mut planned = Vec::new();
         for user in self
             .blobs
@@ -289,38 +290,55 @@ impl AttachmentService {
             .into_iter()
             .filter(|user| !user.is_nil())
         {
-            let seq = self.records.status(user).await?.seq;
-            let indexed: HashMap<_, _> = self
-                .records
-                .attachment_cleanup_index(user)
-                .await?
-                .into_iter()
-                .map(|(id, deleted)| (BlobKey::new(user, &id), deleted))
-                .collect();
-            let plan = CleanupPlan::load(self.blobs.as_ref(), user, before, |file| {
-                match indexed.get(&file.key) {
-                    None => FileStatus::Orphan,
-                    Some(Some(deleted)) if *deleted < before && file.modified <= *deleted => {
-                        FileStatus::Deleted
-                    }
-                    Some(_) => FileStatus::Protected,
-                }
-            })
-            .await?;
-            planned.push((user, seq, plan));
-        }
-        check_budget(planned.iter().map(|(_, _, plan)| plan))?;
-
-        let mut deleted = 0;
-        for (user, seq, plan) in planned {
-            deleted += self.blobs.clean_temporary(user).await?;
-            match self.delete_planned(user, seq, plan).await {
-                Ok(count) => deleted += count,
-                Err(error) if error.code() == "ACCOUNT_BUSY" => continue,
-                Err(error) => return Err(error),
+            if let Some((seq, plan)) = report.collect(user, self.plan_cleanup(user, before).await) {
+                planned.push((user, seq, plan));
             }
         }
-        Ok(deleted)
+        if let Err(error) = check_budget(planned.iter().map(|(_, _, plan)| plan)) {
+            report.blocked = Some(error);
+            return Ok(report);
+        }
+
+        for (user, seq, plan) in planned {
+            let Some(temporary) = report.collect(user, self.blobs.clean_temporary(user).await)
+            else {
+                continue;
+            };
+            report.deleted += temporary;
+            let result = self.delete_planned(user, seq, plan).await;
+            if result
+                .as_ref()
+                .is_err_and(|error| error.code() == "ACCOUNT_BUSY")
+            {
+                continue;
+            }
+            if let Some(deleted) = report.collect(user, result) {
+                report.deleted += deleted;
+            }
+        }
+        Ok(report)
+    }
+
+    async fn plan_cleanup(&self, user: Uuid, before: i64) -> DomainResult<(i64, CleanupPlan)> {
+        let seq = self.records.status(user).await?.seq;
+        let indexed: HashMap<_, _> = self
+            .records
+            .attachment_cleanup_index(user)
+            .await?
+            .into_iter()
+            .map(|(id, deleted)| (BlobKey::new(user, &id), deleted))
+            .collect();
+        let plan = CleanupPlan::load(self.blobs.as_ref(), user, before, |file| {
+            match indexed.get(&file.key) {
+                None => FileStatus::Orphan,
+                Some(Some(deleted)) if *deleted < before && file.modified <= *deleted => {
+                    FileStatus::Deleted
+                }
+                Some(_) => FileStatus::Protected,
+            }
+        })
+        .await?;
+        Ok((seq, plan))
     }
 
     /// Remove only this account's unreferenced files written strictly before a vault reset.

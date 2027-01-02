@@ -16,7 +16,7 @@ use taskies_backup::import::{ARCHIVE_LIMIT, open_snapshot};
 use taskies_crypto::VaultStatus;
 use uuid::Uuid;
 
-use crate::domains::attachments::cleanup::{CleanupPlan, check_budget};
+use crate::domains::attachments::cleanup::{CleanupPlan, CleanupReport, check_budget};
 use crate::domains::attachments::service::check_quota;
 use crate::domains::attachments::{BlobKey, BlobStore, BlobStream};
 use crate::domains::backups::entities::{
@@ -539,8 +539,9 @@ impl BackupService {
         Ok((transaction, written, deleted))
     }
 
-    pub async fn clean(&self, now: i64, grace: i64) -> DomainResult<u64> {
+    pub async fn clean(&self, now: i64, grace: i64) -> DomainResult<CleanupReport> {
         let before = now.saturating_sub(grace);
+        let mut report = CleanupReport::default();
         let mut planned = Vec::new();
         for user in self
             .files
@@ -549,36 +550,60 @@ impl BackupService {
             .into_iter()
             .filter(|user| !user.is_nil())
         {
-            let known = self.indexed_files(user).await?;
-            let plan = CleanupPlan::unindexed(self.files.as_ref(), user, before, &known).await?;
-            planned.push((user, plan));
+            if let Some(plan) = report.collect(user, self.plan_cleanup(user, before).await) {
+                planned.push((user, plan));
+            }
         }
-        check_budget(planned.iter().map(|(_, plan)| plan))?;
+        if let Err(error) = check_budget(planned.iter().map(|(_, plan)| plan)) {
+            report.blocked = Some(error);
+            return Ok(report);
+        }
 
-        let mut deleted = 0;
-        for (user, mut plan) in planned {
-            deleted += self.files.clean_temporary(user).await?;
-            if plan.files.is_empty() {
+        for (user, plan) in planned {
+            let Some(temporary) = report.collect(user, self.files.clean_temporary(user).await)
+            else {
+                continue;
+            };
+            report.deleted += temporary;
+            let result = self.delete_planned(user, before, plan).await;
+            if result
+                .as_ref()
+                .is_err_and(|error| error.code() == RATE_LIMITED)
+            {
                 continue;
             }
-            let _job = match self.jobs.start(user, before) {
-                Ok(job) => job,
-                Err(error) if error.code() == RATE_LIMITED => continue,
-                Err(error) => return Err(error),
-            };
-            let known = self.indexed_files(user).await?;
-            plan.files.retain(|file| !known.contains(file));
-            deleted += plan.delete(self.files.as_ref()).await?;
+            if let Some(deleted) = report.collect(user, result) {
+                report.deleted += deleted;
+            }
         }
-        Ok(deleted)
+        Ok(report)
+    }
+
+    async fn plan_cleanup(&self, user: Uuid, before: i64) -> DomainResult<CleanupPlan> {
+        let known = self.indexed_files(user).await?;
+        CleanupPlan::unindexed(self.files.as_ref(), user, before, &known).await
+    }
+
+    async fn delete_planned(
+        &self,
+        user: Uuid,
+        before: i64,
+        mut plan: CleanupPlan,
+    ) -> DomainResult<u64> {
+        if plan.files.is_empty() {
+            return Ok(0);
+        }
+        let _job = self.jobs.start(user, before)?;
+        let known = self.indexed_files(user).await?;
+        plan.files.retain(|file| !known.contains(file));
+        plan.delete(self.files.as_ref()).await
     }
 
     /// A reset removes the backup index by cascade. Keep indexed snapshots and anything
     /// written at or after the reset, even when resuming an interrupted cleanup.
     pub async fn clean_before(&self, user: Uuid, before: i64) -> DomainResult<u64> {
         let _job = self.jobs.start(user, before)?;
-        let known = self.indexed_files(user).await?;
-        CleanupPlan::unindexed(self.files.as_ref(), user, before, &known)
+        self.plan_cleanup(user, before)
             .await?
             .delete(self.files.as_ref())
             .await

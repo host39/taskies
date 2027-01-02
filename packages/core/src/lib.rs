@@ -12,6 +12,7 @@ pub mod shared;
 pub mod testing;
 
 // Domains
+pub use crate::domains::attachments::cleanup::CleanupReport;
 pub use crate::domains::attachments::{
     AttachmentService, Blob, BlobKey, BlobStore, BlobStream, CHECKSUM_MISMATCH, FileInfo,
     QUOTA_EXCEEDED, StagedBlob, Stored, TOO_LARGE, Upload, Uploaded, max_upload,

@@ -9,7 +9,10 @@ use std::time::Duration;
 use axum::Router;
 use rsauth::smtp::{SmtpConfig, SmtpMailer};
 use rsauth::{AuthConfig, RsAuth, STARTED_OVER_PAGE};
-use taskies_core::{AttachmentService, BackupService, BlobStore, BoxError, Clock, Ports};
+use taskies_core::{
+    AttachmentService, BackupService, BlobStore, BoxError, CleanupReport, Clock, DomainResult,
+    Ports,
+};
 use taskies_database::operations::migrate;
 use taskies_database::{
     DbPool, Env, SqlxBackupRepository, SqlxRecordRepository, SqlxShareRepository,
@@ -64,6 +67,30 @@ async fn cleanup_matches(db: &DbPool, storage: &dyn BlobStore, store: &str) -> b
         return false;
     }
     true
+}
+
+fn log_cleanup(store: &str, result: DomainResult<CleanupReport>) {
+    let report = match result {
+        Ok(report) => report,
+        Err(error) => {
+            tracing::error!(store, error = %error, "api.storage.cleanup-refused");
+            return;
+        }
+    };
+    let failed = report.failures.len();
+    for (user, error) in report.failures {
+        tracing::error!(store, user_id = %user, error = %error, "api.storage.cleanup-account-failed");
+    }
+    if let Some(error) = report.blocked {
+        tracing::error!(store, failed, error = %error, "api.storage.cleanup-refused");
+    } else if report.deleted > 0 || failed > 0 {
+        tracing::info!(
+            store,
+            deleted = report.deleted,
+            failed,
+            "api.storage.cleaned"
+        );
+    }
 }
 
 fn cleanup_interval() -> tokio::time::Interval {
@@ -299,11 +326,7 @@ impl ApiContext {
                 if !cleanup_matches(&db, storage.as_ref(), "attachments").await {
                     continue;
                 }
-                match service.clean(SystemClock.now(), grace).await {
-                    Ok(0) => {}
-                    Ok(deleted) => tracing::info!(deleted, "api.attachments.cleaned"),
-                    Err(error) => tracing::error!(error = %error, "api.attachments.clean-failed"),
-                }
+                log_cleanup("attachments", service.clean(SystemClock.now(), grace).await);
             }
         });
     }
@@ -351,11 +374,10 @@ impl ApiContext {
                 if !cleanup_matches(&db, storage.as_ref(), "backups").await {
                     continue;
                 }
-                match service.clean(SystemClock.now(), BACKUP_GRACE).await {
-                    Ok(0) => {}
-                    Ok(deleted) => tracing::info!(deleted, "api.backups.cleaned"),
-                    Err(error) => tracing::error!(error = %error, "api.backups.clean-failed"),
-                }
+                log_cleanup(
+                    "backups",
+                    service.clean(SystemClock.now(), BACKUP_GRACE).await,
+                );
             }
         });
     }
