@@ -13,6 +13,7 @@ mod write;
 mod tests;
 
 pub use crate::mapping::alarm::display_reminders;
+pub use crate::mapping::fields::{decode_priority, encode_priority};
 pub use crate::mapping::read::{Remote, read};
 pub use crate::mapping::write::write;
 

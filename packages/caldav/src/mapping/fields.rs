@@ -14,23 +14,31 @@ pub(crate) fn due(property: &Property, zone: Option<&TimeZone>) -> Option<Due> {
 }
 
 /// `1` to `4` are p1, `5` is p2, `6` to `9` are p3, `0` and anything else p4.
-pub(crate) fn priority(property: Option<&Property>) -> u8 {
-    match property.and_then(|property| property.value.trim().parse::<i64>().ok()) {
-        Some(1..=4) => 1,
-        Some(5) => 2,
-        Some(6..=9) => 3,
+pub fn decode_priority(value: i64) -> u8 {
+    match value {
+        1..=4 => 1,
+        5 => 2,
+        6..=9 => 3,
         _ => 4,
     }
 }
 
 /// The `PRIORITY` value for a Taskies priority; none for p4.
-pub(crate) fn priority_value(priority: u8) -> Option<&'static str> {
+pub fn encode_priority(priority: u8) -> Option<u8> {
     match priority {
-        1 => Some("1"),
-        2 => Some("5"),
-        3 => Some("9"),
+        1 => Some(1),
+        2 => Some(5),
+        3 => Some(9),
         _ => None,
     }
+}
+
+pub(crate) fn priority(property: Option<&Property>) -> u8 {
+    decode_priority(
+        property
+            .and_then(|property| property.value.trim().parse::<i64>().ok())
+            .unwrap_or_default(),
+    )
 }
 
 /// The supported recurrence of an `RRULE`, or the error when Taskies cannot follow it.

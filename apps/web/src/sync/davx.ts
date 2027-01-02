@@ -1,4 +1,5 @@
 import { calendarTitle, type Due, type Task } from "@taskies/wasm";
+import { loadCaldav, readPriority, writePriority } from "@taskies/wasm/caldav";
 import { isAndroid, isNative } from "@web/native";
 import {
   type Adapter,
@@ -143,7 +144,7 @@ function fields(row: ProviderTask): Fields {
   return {
     title: calendarTitle(row.title),
     notes: row.notes ?? "",
-    priority: row.priority === 0 ? 4 : row.priority <= 3 ? 1 : row.priority <= 6 ? 2 : 3,
+    priority: readPriority(row.priority),
     start: date(
       row.start,
       row.startAllDay ?? row.allDay,
@@ -255,7 +256,7 @@ function patch(
   if (!before || calendarTitle(before.title) !== value.title) result.title = value.title;
   if (!before || before.notes !== value.notes) result.notes = value.notes;
   if (!before || before.priority !== value.priority)
-    result.priority = [0, 1, 5, 9, 0][value.priority];
+    result.priority = writePriority(value.priority) ?? 0;
   if (!before || before.completed !== value.completed) result.completed = value.completed;
   // A start-only rule has no local recurrence field. Other edits must keep it at the provider.
   const previousRecurrence = before?.due ? before.recurrence : null;
@@ -433,6 +434,7 @@ export class DavxAdapter implements Adapter {
         "The DAVx⁵ project was moved or removed. Restore it or disconnect the account in Settings."
       );
     }
+    await loadCaldav();
     const scope = { provider: state.provider, account: state.account, list: state.list };
     const { lists } = await this.call<{ lists: ProviderList[] }>("lists", {
       provider: state.provider,

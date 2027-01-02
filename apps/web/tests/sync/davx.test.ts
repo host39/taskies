@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, test } from "@rstest/core";
 import { createProject } from "@taskies/wasm";
-import { loadTestDomain } from "@test/domain";
+import { readTask, writeTask } from "@taskies/wasm/caldav";
+import { loadTestCaldav, loadTestDomain } from "@test/domain";
 import { MemoryStore } from "@web/store/memory";
 import { DavxAdapter, davxState, type ProviderTask } from "@web/sync/davx";
 import { Sync } from "@web/sync/engine";
@@ -75,7 +76,10 @@ async function connected(provider: Provider) {
   return { workspace, store, project, engine, account, sync: () => engine.run(account.id) };
 }
 
-beforeAll(loadTestDomain);
+beforeAll(async () => {
+  await loadTestDomain();
+  await loadTestCaldav();
+});
 
 describe("DAVx⁵ provider sync", () => {
   test("imports native tasks, writes notes, advances recurrence and syncs deletion", async () => {
@@ -228,6 +232,51 @@ describe("DAVx⁵ provider sync", () => {
     await sync();
     expect((await store.loadDevice()).outbox).toEqual([]);
     expect(provider.rows.size).toBe(4);
+  });
+
+  test("reads and writes the same priority values as CalDAV", async () => {
+    const provider = new Provider();
+    const priorities = Array.from({ length: 10 }, (_, priority) => priority);
+    for (const priority of priorities) {
+      const id = String(priority);
+      provider.rows.set(id, {
+        id,
+        revision: "1",
+        title: `Priority ${priority}`,
+        allDay: true,
+        priority,
+      });
+    }
+    const { workspace, project, sync } = await connected(provider);
+    const mapping = { projectId: project.id, labels: [], now: 1 };
+    for (const priority of priorities) {
+      const ics = [
+        "BEGIN:VCALENDAR",
+        "BEGIN:VTODO",
+        `UID:task-${priority}`,
+        `SUMMARY:Priority ${priority}`,
+        `PRIORITY:${priority}`,
+        "END:VTODO",
+        "END:VCALENDAR",
+      ].join("\r\n");
+      const received = workspace
+        .snapshot()
+        .tasks.find((task) => task.title === `Priority ${priority}`);
+      expect(received?.priority).toBe(readTask(ics, mapping).task.priority);
+    }
+
+    const outbound = new Map<string, number>();
+    for (const priority of [1, 2, 3, 4]) {
+      const title = `Send priority ${priority}`;
+      const task = await workspace.addTask({ title, projectId: project.id, priority });
+      const ics = writeTask(null, task, mapping);
+      outbound.set(title, Number(/^PRIORITY:(\d+)/m.exec(ics)?.[1] ?? 0));
+    }
+    await sync();
+    for (const [title, priority] of outbound) {
+      const task = [...provider.rows.values()].find((row) => row.title === title);
+      expect(task?.priority).toBe(priority);
+    }
   });
 
   test("keeps floating jtx start dates separate from the due date time zone", async () => {

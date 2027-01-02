@@ -1,6 +1,6 @@
 // Typed entry point to CalDAV sync compiled to WebAssembly (`docs/sync.md`, "CalDAV"). It is a
 // module of its own, separate from the domain in `index.ts`: the iCalendar and XML code and the
-// time zone database are only needed for CalDAV accounts. Call `loadCaldav()` before any other
+// time zone database are only needed for calendar integrations. Call `loadCaldav()` before any other
 // function; every function after that is synchronous and pure, and the caller does the HTTP.
 
 import type { Collection } from "#generated/Collection";
@@ -56,6 +56,14 @@ function defined<T extends object>(input: T): T {
 }
 
 // Mapping between tasks and VTODOs.
+
+export function readPriority(value: number): number {
+  return wasm.readPriority(value);
+}
+
+export function writePriority(priority: number): number | undefined {
+  return wasm.writePriority(priority);
+}
 
 /** DISPLAY alarms on one known resource, separate from private reminders. */
 export function displayReminders(ics: string, taskId: string): Reminder[] {

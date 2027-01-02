@@ -1,7 +1,7 @@
 //! WebAssembly bindings to `taskies-caldav` (`docs/sync.md`, "CalDAV").
 //!
 //! A module of its own: the iCalendar and XML code and the time zone database are only needed
-//! by CalDAV accounts, so the web app loads this one on demand. The typed wrapper is
+//! by calendar integrations, so the web app loads this one on demand. The typed wrapper is
 //! `ts/caldav.ts` (`@taskies/wasm/caldav`). Every function is pure: the web app does the
 //! HTTP with `fetch`.
 
@@ -29,6 +29,16 @@ fn write<T: Serialize>(value: &T) -> Result<JsValue, JsError> {
     value
         .serialize(&serializer)
         .map_err(|error| JsError::new(&error.to_string()))
+}
+
+#[wasm_bindgen(js_name = readPriority)]
+pub fn read_priority(value: i32) -> u8 {
+    taskies_caldav::mapping::decode_priority(value.into())
+}
+
+#[wasm_bindgen(js_name = writePriority)]
+pub fn write_priority(priority: u8) -> Option<u8> {
+    taskies_caldav::mapping::encode_priority(priority)
 }
 
 /// Supported server reminders for a known task, separate from the task's private reminders.
