@@ -1,6 +1,6 @@
 // The AI helper's screens: availability, chat items, settings, and chat.
 
-import { beforeAll, describe, expect, test } from "@rstest/core";
+import { beforeAll, describe, expect, rstest, test } from "@rstest/core";
 import { loadTestDomain } from "@test/domain";
 import { AssistantContext } from "@web/assistant/hooks";
 import { Providers } from "@web/assistant/providers";
@@ -40,6 +40,7 @@ beforeAll(async () => {
           },
         ],
       },
+      secrets: { put: [{ id: "studio", secret: "session" }] },
     }
   );
   sync = await Sync.open(workspace, store, {});
@@ -153,6 +154,41 @@ describe("screens", () => {
     finish(Response.json({ kind: "compatible", name: "Studio AI", model: "studio" }));
     await refreshing;
     expect(render("/assistant", providers, true)).toContain("Message Studio AI");
+  });
+
+  test("shows the helper when discovery succeeds after coming back online", async () => {
+    const network = new EventTarget();
+    rstest.stubGlobal("addEventListener", network.addEventListener.bind(network));
+    rstest.stubGlobal("removeEventListener", network.removeEventListener.bind(network));
+    let attempts = 0;
+    const providers = new Providers(async () => {
+      if (++attempts === 1) throw new TypeError("Offline");
+      return Response.json({ kind: "compatible", name: "Studio AI", model: "studio" });
+    });
+    const idle = () =>
+      new Promise<void>((resolve) => {
+        const unsubscribe = providers.subscribe(() => {
+          if (providers.isLoading()) return;
+          unsubscribe();
+          resolve();
+        });
+      });
+    const first = idle();
+    const unwatch = providers.watch(sync);
+    try {
+      expect(attempts).toBe(1);
+      await first;
+      expect(render("/search", providers)).not.toContain("Ask AI");
+
+      const retried = idle();
+      network.dispatchEvent(new Event("online"));
+      expect(attempts).toBe(2);
+      await retried;
+      expect(render("/search", providers)).toContain("Ask AI");
+    } finally {
+      unwatch();
+      rstest.unstubAllGlobals();
+    }
   });
 
   test("the chat displays the server's provider without a provider switcher", async () => {
