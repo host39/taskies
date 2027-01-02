@@ -42,7 +42,6 @@ export function TaskDetail({ taskId, onClose, onAsk }: TaskDetailProps) {
   const docked = useMedia(DOCKED, true);
   const task = tasks.find((item) => item.id === taskId);
   const close = () => {
-    // A field being typed in saves on blur.
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     onClose();
   };
@@ -102,9 +101,9 @@ function Editor({ task, onClose, onAsk }: Omit<TaskDetailProps, "taskId"> & { ta
       )}
       <div className="flex items-start gap-2.5">
         <TaskToggle task={task} className="mt-1" />
-        <TitleRow task={task} edits={edits} />
+        <TitleRow task={task} />
       </div>
-      <NotesField task={task} edits={edits} />
+      <NotesField task={task} />
       <div className="task-fields">
         <Fields task={task} edits={edits} />
         <TimeSection task={task} />

@@ -4,6 +4,8 @@
 import type { Task } from "@taskies/wasm";
 import type { MenuItem } from "@web/components/Menu/Menu";
 import { useUi } from "@web/components/Shell/ui";
+import { DraftNotice } from "@web/components/TaskDetail/DraftNotice";
+import { useTaskDraft } from "@web/components/TaskDetail/draft";
 import { type Edits, useSubtasks } from "@web/components/TaskDetail/edits";
 import type { useCompletion } from "@web/components/TaskRow/completion";
 import { completeAllItems } from "@web/components/TaskRow/completion";
@@ -71,45 +73,49 @@ export function Place({ task }: { task: Task }) {
   );
 }
 
-/** The task's name, edited in place and saved on blur or Enter. */
-export function TitleRow({ task, edits }: { task: Task; edits: Edits }) {
-  const readOnly = useRole(task.projectId) === "viewer";
+export function TitleRow({ task }: { task: Task }) {
+  const draft = useTaskDraft(task, "title");
   const done = task.completedAt !== null;
   return (
-    <textarea
-      aria-label="Task name"
-      placeholder="Task name"
-      rows={1}
-      className={`field-sizing-content min-w-0 flex-1 resize-none bg-transparent text-xl leading-7 font-semibold wrap-anywhere focus-visible:outline-none ${done ? "text-muted line-through" : "text-fg"}`}
-      readOnly={readOnly}
-      value={edits.title}
-      maxLength={500}
-      onChange={(event) => edits.setTitle(event.target.value.replace(/\n/g, " "))}
-      onBlur={edits.saveTitle}
-      onKeyDown={(event) => {
-        if (event.key === "Enter") {
-          event.preventDefault();
-          event.currentTarget.blur();
-        }
-      }}
-    />
+    <div className="min-w-0 flex-1">
+      <textarea
+        aria-label="Task name"
+        placeholder="Task name"
+        rows={1}
+        className={`block field-sizing-content w-full resize-none bg-transparent text-xl leading-7 font-semibold wrap-anywhere focus-visible:outline-none ${done ? "text-muted line-through" : "text-fg"}`}
+        readOnly={draft.readOnly}
+        value={draft.value}
+        maxLength={500}
+        onChange={(event) => draft.set(event.target.value.replace(/\n/g, " "))}
+        onBlur={draft.save}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            event.currentTarget.blur();
+          }
+        }}
+      />
+      <DraftNotice draft={draft} />
+    </div>
   );
 }
 
-/** The description, growing with its text. */
-export function NotesField({ task, edits }: { task: Task; edits: Edits }) {
-  const readOnly = useRole(task.projectId) === "viewer";
+export function NotesField({ task }: { task: Task }) {
+  const draft = useTaskDraft(task, "notes");
   return (
-    <textarea
-      aria-label="Description"
-      placeholder="Description"
-      rows={1}
-      className="block field-sizing-content w-full resize-none bg-transparent text-sm leading-6 text-fg wrap-anywhere placeholder:text-muted focus-visible:outline-none max-md:text-base"
-      readOnly={readOnly}
-      value={edits.notes}
-      onChange={(event) => edits.setNotes(event.target.value)}
-      onBlur={edits.saveNotes}
-    />
+    <>
+      <textarea
+        aria-label="Description"
+        placeholder="Description"
+        rows={1}
+        className="block field-sizing-content w-full resize-none bg-transparent text-sm leading-6 text-fg wrap-anywhere placeholder:text-muted focus-visible:outline-none max-md:text-base"
+        readOnly={draft.readOnly}
+        value={draft.value}
+        onChange={(event) => draft.set(event.target.value)}
+        onBlur={draft.save}
+      />
+      <DraftNotice draft={draft} />
+    </>
   );
 }
 
