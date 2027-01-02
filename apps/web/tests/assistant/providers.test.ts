@@ -60,3 +60,32 @@ test("skips unavailable servers and ignores discovery after sign-out", async () 
   await discovering;
   expect(providers.selected()).toBeUndefined();
 });
+
+test("retries failed discovery for the same account and keeps a definite answer", async () => {
+  let attempts = 0;
+  const providers = new Providers(async () =>
+    ++attempts === 1 ? new Response(null, { status: 503 }) : new Response(null, { status: 204 })
+  );
+  await providers.refresh([account]);
+  await providers.refresh([account]);
+  await providers.refresh([account]);
+  expect(attempts).toBe(2);
+  expect(providers.selected()).toBeUndefined();
+});
+
+test("keeps a working helper open while retrying another server", async () => {
+  const providers = new Providers(async (input) =>
+    input === `${account.url}api/v1/assistant`
+      ? new Response(null, { status: 503 })
+      : Response.json({ kind: "anthropic", name: "Work AI", model: "test" })
+  );
+  const work = { id: "work", url: "https://work.example", token: "session" };
+  await providers.refresh([account, work]);
+  const selected = providers.selected();
+  expect(selected?.id).toBe("work");
+  const retrying = providers.refresh([account, work]);
+  expect(providers.isLoading()).toBe(false);
+  expect(providers.selected()).toBe(selected);
+  await retrying;
+  expect(providers.selected()).toBe(selected);
+});

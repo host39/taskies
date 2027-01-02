@@ -22,40 +22,46 @@ export class Providers {
   private loading = false;
   private connections: Connection[] = [];
   private discovery?: AbortController;
+  private retryDiscovery = false;
 
   constructor(private readonly fetcher: typeof fetch = (input, init) => fetch(input, init)) {}
 
-  watch(sync: Sync): void {
-    const update = () => {
+  watch(sync: Sync): () => void {
+    const update = (reconnected = false) => {
       const { accounts, status } = sync.getState();
       const connections = accounts.flatMap(({ id, kind, url }) => {
         const token = kind === "taskies" && status[id]?.status !== "signedOut" && sync.secret(id);
         return token ? [{ id, url, token }] : [];
       });
-      void this.refresh(connections);
+      void this.refresh(connections, reconnected);
     };
-    sync.subscribe(update);
+    const unsubscribe = sync.subscribe(update);
+    const online = () => update(true);
+    globalThis.addEventListener?.("online", online);
     update();
+    return () => {
+      unsubscribe();
+      globalThis.removeEventListener?.("online", online);
+    };
   }
 
-  async refresh(connections: Connection[]): Promise<void> {
-    if (
+  async refresh(connections: Connection[], reconnected = false): Promise<void> {
+    const same =
       connections.length === this.connections.length &&
       connections.every(({ id, url, token }, index) => {
         const last = this.connections[index];
         return last.id === id && last.url === url && last.token === token;
-      })
-    )
-      return;
+      });
+    if (same && !(this.discovery ? reconnected : this.retryDiscovery)) return;
 
-    this.connections = connections;
+    if (!same) this.connections = connections;
     this.discovery?.abort();
     const controller = new AbortController();
     this.discovery = controller;
-    this.select(undefined, connections.length > 0);
-    // The first signed-in Taskies account with an assistant configured supplies the provider.
+    const previous = same ? this.active : undefined;
+    this.select(previous, !previous && connections.length > 0);
     const offered = await Promise.all(
-      connections.map(async (connection) => {
+      this.connections.map(async (connection) => {
         try {
           const response = await accountRequest(
             this.fetcher,
@@ -66,19 +72,29 @@ export class Providers {
             },
             5000
           );
-          if (!response.ok || response.status === 204) return;
+          if (response.status === 204) return undefined;
+          if (!response.ok) return null;
           const parsed = metadata.safeParse(await response.json());
           if (parsed.success) return { connection, config: { id: connection.id, ...parsed.data } };
+          return null;
         } catch {
-          // Offline, or not a Taskies server.
+          return null;
         }
       })
     );
-    if (!controller.signal.aborted)
-      this.select(
-        offered.find((item) => item !== undefined),
-        false
-      );
+    if (controller.signal.aborted) return;
+    this.discovery = undefined;
+    this.retryDiscovery = offered.includes(null);
+    const found = offered.find((item) => item != null);
+    const unchanged =
+      previous &&
+      (found
+        ? found.connection === previous.connection &&
+          found.config.kind === previous.config.kind &&
+          found.config.name === previous.config.name &&
+          found.config.model === previous.config.model
+        : offered[this.connections.indexOf(previous.connection)] === null);
+    this.select(unchanged ? previous : found, false);
   }
 
   subscribe = (listener: () => void): (() => void) => {
