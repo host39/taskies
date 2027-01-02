@@ -151,6 +151,85 @@ describe("DAVx⁵ provider sync", () => {
     }
   );
 
+  test("keeps a start-only repeat rule through title edits and clears an explicit removal", async () => {
+    const provider = new Provider();
+    provider.rows.set("4", {
+      id: "4",
+      revision: "1",
+      title: "Check supplies",
+      allDay: true,
+      priority: 0,
+      start: Date.UTC(2030, 1, 12),
+      recurrence: "FREQ=DAILY",
+    });
+    const { workspace, sync } = await connected(provider);
+    const task = workspace.snapshot().tasks[0];
+    if (!task) throw new Error("Missing start-only provider task");
+    await workspace.updateTask(task.id, { title: "Restock supplies" });
+    await sync();
+    expect(provider.rows.get("4")).toMatchObject({
+      title: "Restock supplies",
+      recurrence: "FREQ=DAILY",
+      start: Date.UTC(2030, 1, 12),
+    });
+
+    await workspace.updateTask(task.id, { due: { date: "2030-02-13", time: null } });
+    await sync();
+    expect(workspace.task(task.id)?.recurrence?.rule).toBe("FREQ=DAILY");
+    await workspace.updateTask(task.id, { due: null });
+    await sync();
+    expect(provider.rows.get("4")?.recurrence).toBe("FREQ=DAILY");
+    await workspace.updateTask(task.id, { due: { date: "2030-02-13", time: null } });
+    await sync();
+    await workspace.setRecurrence(task.id, null);
+    await sync();
+    expect(provider.rows.get("4")?.recurrence).toBeNull();
+  });
+
+  test("a mixed-date refusal keeps the task queued while other changes sync", async () => {
+    const provider = new Provider();
+    provider.rows.set("4", {
+      id: "4",
+      revision: "1",
+      title: "Remote before edit",
+      allDay: true,
+      priority: 0,
+    });
+    const { workspace, project, store, engine, account, sync } = await connected(provider);
+    await workspace.addTask({ projectId: project.id, title: "First valid write" });
+    const start = { date: "2030-02-12", time: null };
+    const due = { date: "2030-02-13", time: "09:30:00" };
+    const mixed = await workspace.addTask({
+      projectId: project.id,
+      title: "Mixed dates",
+      start,
+      due,
+    });
+    await workspace.addTask({ projectId: project.id, title: "Last valid write" });
+    provider.edit("4", { title: "Remote after edit" });
+    await sync();
+
+    expect([...provider.rows.values()].map(({ title }) => title).sort()).toEqual([
+      "First valid write",
+      "Last valid write",
+      "Remote after edit",
+    ]);
+    expect(workspace.snapshot().tasks.some(({ title }) => title === "Remote after edit")).toBe(
+      true
+    );
+    expect(workspace.task(mixed.id)).toMatchObject({ start, due });
+    expect((await store.loadDevice()).outbox.map(({ record }) => record)).toEqual([mixed.id]);
+    expect(engine.getState().status[account.id]).toMatchObject({
+      status: "synced",
+      message: expect.stringContaining("OpenTasks requires both task dates"),
+    });
+
+    await workspace.updateTask(mixed.id, { due: { ...due, time: null } });
+    await sync();
+    expect((await store.loadDevice()).outbox).toEqual([]);
+    expect(provider.rows.size).toBe(4);
+  });
+
   test("keeps floating jtx start dates separate from the due date time zone", async () => {
     const provider = new Provider("jtx");
     provider.rows.set("4", {

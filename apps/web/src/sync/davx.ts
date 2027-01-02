@@ -187,8 +187,10 @@ function epoch(value: Due | null, timezone?: string | null): number | null {
     if (difference === 0) return instant;
     instant += difference;
   }
-  throw error("This time does not exist in the DAVx⁵ task’s time zone.");
+  throw new TaskDateRefusal("This time does not exist in the DAVx⁵ task’s time zone.");
 }
+
+class TaskDateRefusal extends Error {}
 
 function dateFields(
   value: Fields,
@@ -229,7 +231,9 @@ function dateFields(
     };
   }
   if (value.start && value.due && Boolean(value.start.time) !== Boolean(value.due.time)) {
-    throw error("OpenTasks requires both task dates to be all-day or both to have a time.");
+    throw new TaskDateRefusal(
+      "OpenTasks requires both task dates to be all-day or both to have a time."
+    );
   }
   const allDay = !(value.start?.time || value.due?.time);
   const timezone = allDay ? "UTC" : (remote?.timezone ?? zone);
@@ -253,7 +257,11 @@ function patch(
   if (!before || before.priority !== value.priority)
     result.priority = [0, 1, 5, 9, 0][value.priority];
   if (!before || before.completed !== value.completed) result.completed = value.completed;
-  if (!before || before.recurrence !== value.recurrence) result.recurrence = value.recurrence;
+  // A start-only rule has no local recurrence field. Other edits must keep it at the provider.
+  const previousRecurrence = before?.due ? before.recurrence : null;
+  if (!before || (value.due && previousRecurrence !== value.recurrence)) {
+    result.recurrence = value.recurrence;
+  }
   return result;
 }
 
@@ -343,13 +351,19 @@ function mapping(row: ProviderTask, local: string): Mapping {
   return { local, remote: row.id, revision: row.revision, uid: row.uid, baseline: fields(row) };
 }
 
+type PushResult = {
+  byRemote: Map<string, Mapping>;
+  conflicts: Set<string>;
+  refusedDates: Map<string, string>;
+  done: string[];
+  wrote: boolean;
+};
+
 function pull(
   input: RunInput,
   state: Settings,
   rows: ProviderTask[],
-  byRemote: Map<string, Mapping>,
-  conflicts: Set<string>,
-  done: string[]
+  { byRemote, conflicts, refusedDates, done }: PushResult
 ): RunOutput {
   const local = new Map(input.snapshot.tasks.map((task) => [task.id, task]));
   const seen = new Set<string>();
@@ -388,16 +402,21 @@ function pull(
       deletes.push(item.local);
     }
   }
+  const warnings = [...new Set(refusedDates.values())].map(
+    (message) => `${message} The change stays queued.`
+  );
+  const remaining = conflicts.size - refusedDates.size;
+  if (remaining > 0) {
+    warnings.push(
+      `${remaining} DAVx⁵ changes need attention. The local versions are still on this device.`
+    );
+  }
   return {
     state: { ...state, records },
     meta: [],
     done,
     remote: put.length || deletes.length ? { tasks: { put, delete: deletes } } : {},
-    warnings: conflicts.size
-      ? [
-          `${conflicts.size} DAVx⁵ changes need attention. The local versions are still on this device.`,
-        ]
-      : [],
+    warnings,
   };
 }
 
@@ -428,14 +447,7 @@ export class DavxAdapter implements Adapter {
     };
     const rows = await getTasks();
     const result = await this.push(input, state, scope, list, rows);
-    return pull(
-      input,
-      state,
-      result.wrote ? await getTasks() : rows,
-      result.byRemote,
-      result.conflicts,
-      result.done
-    );
+    return pull(input, state, result.wrote ? await getTasks() : rows, result);
   }
 
   private async push(
@@ -444,12 +456,13 @@ export class DavxAdapter implements Adapter {
     scope: Scope,
     list: ProviderList,
     rows: ProviderTask[]
-  ) {
+  ): Promise<PushResult> {
     const byId = new Map(rows.map((row) => [row.id, row]));
     const byUid = new Map(rows.map((row) => [row.uid, row]));
     const byLocal = new Map(state.records.map((item) => [item.local, item]));
     const byRemote = new Map(state.records.map((item) => [item.remote, item]));
     const conflicts = new Set<string>();
+    const refusedDates = new Map<string, string>();
     const done: string[] = [];
     let wrote = false;
     for (const outgoing of input.changes) {
@@ -461,36 +474,43 @@ export class DavxAdapter implements Adapter {
       const id = entry.record;
       const known = byLocal.get(id);
       const remote = known ? byId.get(known.remote) : byUid.get(`taskies-${id}`);
-      const decision = prepareWrite(outgoing, state, scope, known, remote);
+      let decision: Decision;
+      try {
+        decision = prepareWrite(outgoing, state, scope, known, remote);
+      } catch (reason) {
+        if (!(reason instanceof TaskDateRefusal)) throw reason;
+        conflicts.add(id);
+        refusedDates.set(id, reason.message);
+        continue;
+      }
       if (decision === "done") {
         if (!known && remote) byRemote.set(remote.id, mapping(remote, id));
         done.push(entry.id);
-      } else if (decision === "conflict") {
-        conflicts.add(id);
-      } else {
-        if (!list.writable)
-          throw error("The DAVx⁵ list is read-only. Pending edits remain on this device.");
-        const result = await this.call<{ id?: string; conflict: boolean }>(
-          "write",
-          decision.change
-        );
-        if (result.conflict) {
-          conflicts.add(id);
-          continue;
-        }
-        if (decision.value) {
-          if (!result.id) throw error("Android did not confirm the DAVx⁵ task write.");
-          byRemote.set(result.id, {
-            local: id,
-            remote: result.id,
-            revision: "",
-            baseline: decision.value,
-          });
-        }
-        wrote = true;
-        done.push(entry.id);
+        continue;
       }
+      if (decision === "conflict") {
+        conflicts.add(id);
+        continue;
+      }
+      if (!list.writable)
+        throw error("The DAVx⁵ list is read-only. Pending edits remain on this device.");
+      const result = await this.call<{ id?: string; conflict: boolean }>("write", decision.change);
+      if (result.conflict) {
+        conflicts.add(id);
+        continue;
+      }
+      if (decision.value) {
+        if (!result.id) throw error("Android did not confirm the DAVx⁵ task write.");
+        byRemote.set(result.id, {
+          local: id,
+          remote: result.id,
+          revision: "",
+          baseline: decision.value,
+        });
+      }
+      wrote = true;
+      done.push(entry.id);
     }
-    return { byRemote, conflicts, done, wrote };
+    return { byRemote, conflicts, refusedDates, done, wrote };
   }
 }
