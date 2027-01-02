@@ -17,6 +17,7 @@ import {
   type Snapshot,
   StaleRecordWrite,
   type Store,
+  type SyncDeviceSnapshot,
   type SyncSnapshot,
 } from "@web/store/types";
 
@@ -63,6 +64,10 @@ export class MemoryStore implements Store {
 
   async readSync(): Promise<SyncSnapshot> {
     return { snapshot: this.snapshot(), device: this.device(), revision: this.revision };
+  }
+
+  async readSyncDevice(): Promise<SyncDeviceSnapshot> {
+    return { device: this.device(), revision: this.revision };
   }
 
   async readQueue(): Promise<QueueSnapshot> {

@@ -1,7 +1,7 @@
 use serde_json::{Value, json, value::to_raw_value};
 use taskies_native::{
     Store,
-    store::{BlobBatch, Change, Rows},
+    store::{BlobBatch, Change, ReadScope, Rows},
 };
 
 fn put(value: Value) -> Rows {
@@ -19,6 +19,24 @@ fn edit(title: &str) -> Change {
             put(json!({"id": "pending", "version": -1})),
         ),
     ])
+}
+
+#[test]
+fn the_sync_device_scope_keeps_the_revision_without_loading_tasks() {
+    let store = Store::memory().expect("store");
+    let revision = store
+        .write_sync(edit("Pending edit"), None, None, None)
+        .expect("write fixture")
+        .expect("saved revision");
+    let scope: ReadScope = serde_json::from_value(json!("sync")).expect("wire scope");
+    let rows = serde_json::to_value(store.device_snapshot(scope).expect("sync read"))
+        .expect("device JSON");
+    assert!(rows.get("tasks").is_none());
+    assert_eq!(rows["outbox"][0]["version"], revision);
+    assert_eq!(
+        rows["meta"],
+        json!([{ "id": "device-store-revision", "seq": revision }])
+    );
 }
 
 #[test]

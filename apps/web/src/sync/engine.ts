@@ -54,6 +54,7 @@ import {
   type Device,
   type DeviceChange,
   deviceSnapshot,
+  isEmpty,
   isRemoteInbox,
   KINDS,
   type Kind,
@@ -66,6 +67,7 @@ import {
   type Settings,
   type Snapshot,
   type Store,
+  type SyncDeviceSnapshot,
   type SyncMeta,
   syncKey,
 } from "@web/store/types";
@@ -350,17 +352,20 @@ function confirmedUploads(
   return meta;
 }
 
-type SavedRun = {
-  account: Account;
-  secret?: string;
+type ReviewedRecords = {
   snapshot: Snapshot;
   revision: number;
+  hidden: Map<Kind, Set<string>>;
+  hiddenRows: ReturnType<typeof reviewStored>["raw"];
+};
+
+type SavedRun = ReviewedRecords & {
+  account: Account;
+  secret?: string;
   checkpoint: number;
   pending: Map<string, OutboxEntry>;
   metadata: Map<string, number>;
   attachmentRecords: Map<string, Envelope>;
-  hidden: Map<Kind, Set<string>>;
-  hiddenRows: ReturnType<typeof reviewStored>["raw"];
 };
 
 function calendarAccount(kind: AccountKind): boolean {
@@ -447,6 +452,7 @@ export class Sync {
   private readonly moves = new Map<string, ProjectMove>();
   private finishing?: { move: ProjectMove; done: Promise<void> };
   private remoteWrites = Promise.resolve();
+  private reviewedRecords?: ReviewedRecords;
   private credentialsLocked?: string;
   /** The data key of each account this device can read, after unlock. */
   private readonly held = new Map<string, DataKey>();
@@ -904,13 +910,39 @@ export class Sync {
     return done;
   }
 
+  private async readRun(): Promise<SyncDeviceSnapshot & ReviewedRecords> {
+    const cached = this.reviewedRecords;
+    if (cached) {
+      const current = await this.store.readSyncDevice();
+      if (current.revision === cached.revision) return { ...current, ...cached };
+    }
+    const current = await this.store.readSync();
+    const { hidden, raw } = reviewStored(current.snapshot);
+    const records = {
+      snapshot: current.snapshot,
+      revision: current.revision,
+      hidden,
+      hiddenRows: raw,
+    };
+    this.reviewedRecords = records;
+    return { ...current, ...records };
+  }
+
+  private advanceRecords(
+    { snapshot, revision: previous, hidden, hiddenRows }: ReviewedRecords,
+    revision: number
+  ): void {
+    if (this.reviewedRecords?.revision === previous) {
+      this.reviewedRecords = { snapshot, revision, hidden, hiddenRows };
+    }
+  }
+
   private async persistedRun(id: string): Promise<SavedRun | undefined> {
-    const { snapshot, device, revision, credentialsLocked } = await this.store.readSync();
+    const { device, credentialsLocked, ...records } = await this.readRun();
     const account = device.accounts.find((row) => row.id === id);
     if (!account) return;
     if (credentialsLocked && account.kind !== "davx")
       throw new SyncError(credentialsLocked, "locked");
-    const { hidden, raw } = reviewStored(snapshot);
     const checkpoint = checkpointId(id);
     const meta = device.meta.filter(
       ({ id: key }) => key.startsWith(`${id}|`) && key !== checkpoint
@@ -918,8 +950,7 @@ export class Sync {
     return {
       account,
       secret: device.secrets.find((row) => row.id === id)?.secret,
-      snapshot,
-      revision,
+      ...records,
       checkpoint: device.meta.find((row) => row.id === checkpoint)?.seq ?? 0,
       pending: new Map(
         device.outbox.filter((row) => row.account === id).map((row) => [row.id, row])
@@ -928,8 +959,6 @@ export class Sync {
       attachmentRecords: new Map(
         meta.flatMap((row) => (row.attachmentRecord ? [[row.id, row.attachmentRecord]] : []))
       ),
-      hidden,
-      hiddenRows: raw,
     };
   }
 
@@ -1137,6 +1166,7 @@ export class Sync {
       saved.revision
     );
     if (revision === null) return false;
+    this.advanceRecords(saved, revision);
     for (const entry of put) saved.pending.set(entry.id, entry);
     this.seeOutbox(saved, revision);
     for (const row of meta) this.rememberMeta(row);
@@ -1239,6 +1269,7 @@ export class Sync {
       saved.revision
     );
     if (revision === null) return;
+    if (isEmpty(remote)) this.advanceRecords(saved, revision);
     if (output.secret) this.secrets.set(account.id, output.secret);
     for (const id of done) pending.delete(id);
     for (const entry of again) pending.set(entry.id, entry);
@@ -1422,6 +1453,7 @@ export class Sync {
 
   /** The records of the outbox entries as they are now, `null` where gone from the account. */
   private outgoing(account: string, entries: OutboxEntry[], snapshot: Snapshot): Outgoing[] {
+    if (!entries.length) return [];
     const tables = new Map<Kind, Map<string, Row>>();
     const find = (kind: Kind, id: string) => {
       let table = tables.get(kind);
@@ -1456,6 +1488,7 @@ export class Sync {
     const change: Change = {};
     let skipped = false;
     let invalidCalendarTasks = false;
+    if (isEmpty(remote)) return { change, skipped, invalidCalendarTasks };
     const local = localSettings(snapshot);
     // A winning task edit may refer to a project this device just deleted. Only this
     // account's own captured deletions may establish that ownership for revive().
@@ -1552,6 +1585,8 @@ export class Sync {
       changed: (id: string) => boolean;
     }
   ): { change: Change; entries: OutboxEntry[] } {
+    if (!changes.length && !revived.length && isEmpty(remote))
+      return { change: remote, entries: [] };
     const account = saved.account.id;
     const before = saved.snapshot;
     const after = apply(before, remote);

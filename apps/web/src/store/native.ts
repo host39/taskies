@@ -19,6 +19,7 @@ import {
   type Secret,
   type Snapshot,
   type Store,
+  type SyncDeviceSnapshot,
   type SyncSnapshot,
   withoutStoreRevision,
 } from "@web/store/types";
@@ -48,6 +49,17 @@ function deviceFrom(records: NativeDevice): Device {
   return device;
 }
 
+function syncDeviceFrom(records: NativeDevice): SyncDeviceSnapshot {
+  const device = deviceFrom(records);
+  return {
+    device,
+    revision: withoutStoreRevision(device),
+    credentialsLocked: records.credentialsLocked
+      ? new CredentialsLocked(device, records.credentialsMessage).message
+      : undefined,
+  };
+}
+
 export class NativeStore implements Store {
   constructor(private readonly invoke: Invoke) {}
 
@@ -73,15 +85,11 @@ export class NativeStore implements Store {
     const records = await this.invoke<Records & NativeDevice>("store_load_device", {
       scope: "workspace",
     });
-    const device = deviceFrom(records);
-    return {
-      snapshot: snapshotFrom(records),
-      device,
-      revision: withoutStoreRevision(device),
-      credentialsLocked: records.credentialsLocked
-        ? new CredentialsLocked(device, records.credentialsMessage).message
-        : undefined,
-    };
+    return { snapshot: snapshotFrom(records), ...syncDeviceFrom(records) };
+  }
+
+  async readSyncDevice(): Promise<SyncDeviceSnapshot> {
+    return syncDeviceFrom(await this.invoke<NativeDevice>("store_load_device", { scope: "sync" }));
   }
 
   async readQueue(): Promise<QueueSnapshot> {
