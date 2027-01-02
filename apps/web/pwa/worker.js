@@ -3,7 +3,7 @@
 // server's own paths are left alone, so no answer that belongs to an account is stored here and
 // signing out has nothing to clear.
 
-const { version, entries, files, publicFiles, serverPaths } = "__BUILD__";
+const { version, entries, files, publicFiles, serverPaths, taskRoutes, taskPage } = "__BUILD__";
 const PREFIX = "app-files-";
 const CACHE = `${PREFIX}${version}`;
 const PAGE = "/";
@@ -78,12 +78,28 @@ function isServerPath(pathname) {
   return serverPaths.some((path) => pathname === path || pathname.startsWith(`${path}/`));
 }
 
+function isTaskRoute(pathname) {
+  const segments = pathname.toLowerCase().replace(/\/+$/, "").split("/");
+  return taskRoutes.some((route) => {
+    const pattern = route.split("/");
+    return (
+      pattern.length === segments.length &&
+      pattern.every((part, index) =>
+        part.startsWith(":") ? segments[index].length > 0 : part === segments[index]
+      )
+    );
+  });
+}
+
 async function openNotification(data) {
-  const destination = new URL(PAGE, self.location.origin);
+  const destination = new URL(taskPage, self.location.origin);
   if (data?.kind === "taskies-reminder") {
-    if (typeof data.taskId !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(data.taskId)) {
+    if (
+      typeof data.taskId !== "string" ||
+      data.taskId.length === 0 ||
+      /[\p{Cc}\p{Cs}]/u.test(data.taskId)
+    )
       return;
-    }
     destination.searchParams.set("task", data.taskId);
   } else if (data?.kind !== "taskies-summary") {
     return;
@@ -92,13 +108,7 @@ async function openNotification(data) {
   const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
   const page = windows.find((client) => {
     const { origin, pathname } = new URL(client.url);
-    return (
-      origin === destination.origin &&
-      client.frameType !== "nested" &&
-      !publicFiles.includes(pathname) &&
-      !pathname.startsWith("/static/") &&
-      !isServerPath(pathname)
-    );
+    return origin === destination.origin && client.frameType !== "nested" && isTaskRoute(pathname);
   });
   if (page) {
     const focused = await page.focus().catch(() => undefined);

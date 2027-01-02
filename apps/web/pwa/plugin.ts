@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { RsbuildPlugin } from "@rsbuild/core";
+import routes from "../src/routes/path";
 
 /** Files above this size are saved for offline use when the app first asks for them. */
 const PRECACHE_LIMIT = 4 * 1024 * 1024;
@@ -42,18 +43,31 @@ export function pluginPwa({ serverPaths, publicFiles = [] }: Options): RsbuildPl
             .map(([name]) => `/${name}`)
             .sort();
           const worker = readFileSync(path.join(import.meta.dirname, "worker.js"), "utf8");
+          const taskRoutes = Object.values(routes).filter(
+            (route) => route.startsWith("/") && route !== routes.home && !route.startsWith("/auth/")
+          );
           const version = digest(
             JSON.stringify([
               digest(worker),
               digest(page),
               files,
               serverPaths,
+              taskRoutes,
+              routes.today,
               publicFiles.map((name) =>
                 digest(readFileSync(path.join(api.context.rootPath, "public", name)))
               ),
             ])
           );
-          const build = { version, entries, files, publicFiles, serverPaths };
+          const build = {
+            version,
+            entries,
+            files,
+            publicFiles,
+            serverPaths,
+            taskRoutes,
+            taskPage: routes.today,
+          };
           compilation.emitAsset(
             "service-worker.js",
             new sources.RawSource(worker.replace('"__BUILD__"', () => JSON.stringify(build)))
