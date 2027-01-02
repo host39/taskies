@@ -797,7 +797,7 @@ File transfers send the whole file. App archive creation and reading hold the en
 
 Status: **Supported**.
 
-Export a portable ZIP with manifest, JSON data, and available files. A full export includes supported data, settings and extensible collections under the scheme. Accounts, credentials, source connections, pending sync work and remote image URL contents are not included. A selected-project export includes specified projects, descendants, sections, tasks, time entries, attachment records and available file bytes, used labels, and relevant last view settings. Saved filters and unknown collections stay out of a selected export. An import into a different device keeps existing project account links and creates new projects locally.
+Export a portable ZIP with manifest, JSON data, and available files. A full export includes supported data, settings and extensible collections under the scheme. Accounts, credentials, source connections, pending sync work and remote image URL contents are not included. A selected-project export includes specified projects, descendants, sections, tasks, time entries, attachment records and available file bytes, used labels, and relevant last view settings. Saved filters and unknown collections stay out of a selected export. An import into a different device keeps existing project account links and creates new projects locally. The home and default account choices stay on the device. Both merge and replace preserve those choices, including when the backup has no settings row.
 
 ### F-154 — Portable Archive Format and Validation
 

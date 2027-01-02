@@ -232,6 +232,11 @@ pub fn plan(backup: &Data, current: &Data, options: &ImportOptions) -> Plan {
         adopt_inbox(&mut backup, current);
     }
     let (mut next, mut tallies) = Data::combine(&backup, current, options.mode);
+    if next.keep_device_settings(current)
+        && let Some(tally) = tallies.get_mut("settings")
+    {
+        tally.removed = tally.removed.saturating_sub(1);
+    }
     if !next.projects.iter().any(|project| project.inbox) {
         let inbox = current
             .projects

@@ -65,9 +65,6 @@ export type Settings = {
   defaultAccount?: string;
 };
 
-/** Settings fields that name accounts of this device: they never leave it. */
-export const DEVICE_SETTINGS = ["homeAccount", "defaultAccount"] as const;
-
 /** Everything the UI holds in memory, one list per kind. */
 export type Snapshot = {
   projects: Project[];

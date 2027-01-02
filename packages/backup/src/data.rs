@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use taskies_domain::sync::DEVICE_SETTINGS;
 use taskies_domain::{
     Attachment, Label, Project, SavedFilter, Section, Task, TimeEntry, Timestamp, ViewOptions,
 };
@@ -184,6 +185,20 @@ pub(crate) fn strip_device_fields(records: &mut Value) {
                 project.remove("account");
             }
         }
+        if let Some(settings) = collections
+            .get_mut("settings")
+            .and_then(Value::as_array_mut)
+        {
+            strip_device_settings(settings);
+        }
+    }
+}
+
+fn strip_device_settings(rows: &mut [Value]) {
+    for row in rows.iter_mut().filter_map(Value::as_object_mut) {
+        for field in DEVICE_SETTINGS {
+            row.remove(field);
+        }
     }
 }
 
@@ -196,6 +211,9 @@ impl Data {
             .retain(|name, _| !DEVICE_ONLY.contains(&name.as_str()));
         for project in &mut data.projects {
             project.account = None;
+        }
+        if let Some(settings) = data.other.get_mut("settings") {
+            strip_device_settings(settings);
         }
         data
     }
@@ -216,6 +234,33 @@ impl Data {
                 .flatten()
                 .cloned();
         }
+    }
+
+    pub(crate) fn keep_device_settings(&mut self, current: &Self) -> bool {
+        let Some(device) = current
+            .other
+            .get("settings")
+            .and_then(|rows| rows.iter().find(|row| row["id"] == "settings"))
+        else {
+            return false;
+        };
+        let fields: Vec<_> = DEVICE_SETTINGS
+            .iter()
+            .filter_map(|&field| device.get(field).map(|value| (field, value)))
+            .collect();
+        if fields.is_empty() {
+            return false;
+        }
+        let rows = self.other.entry("settings".into()).or_default();
+        let position = rows.iter().position(|row| row["id"] == "settings");
+        let index = position.unwrap_or_else(|| {
+            rows.push(serde_json::json!({"id": "settings", "order": 0, "defaults": {}}));
+            rows.len() - 1
+        });
+        for (field, value) in fields {
+            rows[index][field] = value.clone();
+        }
+        position.is_none()
     }
 }
 

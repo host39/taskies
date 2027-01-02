@@ -60,6 +60,11 @@ pub fn sync_record_data_limit() -> usize {
     sync::RECORD_DATA_LIMIT
 }
 
+#[wasm_bindgen(js_name = deviceSettingsFields)]
+pub fn device_settings_fields() -> Result<JsValue, JsError> {
+    write(&sync::DEVICE_SETTINGS)
+}
+
 #[wasm_bindgen(js_name = planHabit)]
 pub fn plan_habit(schedules: JsValue, completed: JsValue, today: &str) -> Result<JsValue, JsError> {
     let schedules: Vec<HabitSchedule> = read(schedules)?;

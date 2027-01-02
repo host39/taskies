@@ -209,6 +209,10 @@ export function syncRecordDataLimit(): number {
   return wasm.syncRecordDataLimit();
 }
 
+export function deviceSettingsFields(): readonly string[] {
+  return wasm.deviceSettingsFields() as readonly string[];
+}
+
 export function createTask(input: NewTask, id: string, now: number): Task {
   return wasm.createTask(defined(input), id, now);
 }
