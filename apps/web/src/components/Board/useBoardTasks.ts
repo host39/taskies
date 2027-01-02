@@ -1,6 +1,5 @@
 import type { Filter, Task, ViewOptions } from "@taskies/wasm";
 import { useLists } from "@web/components/View/useLists";
-import { useWorkspaceState } from "@web/workspace/hooks";
 import { useMemo } from "react";
 
 /**
@@ -10,13 +9,13 @@ import { useMemo } from "react";
 export function useBoardTasks(
   filters: Filter[] | null,
   options: ViewOptions,
-  tasks?: Task[]
+  tasks: Task[]
 ): Task[] {
-  const { tasks: all } = useWorkspaceState();
   const ungrouped = useMemo<ViewOptions>(() => ({ ...options, group: "none" }), [options]);
   const lists = useLists(filters, ungrouped, tasks);
   return useMemo(() => {
-    const byId = new Map(all.map((task) => [task.id, task]));
+    if (lists.length === 0) return [];
+    const byId = new Map(tasks.map((task) => [task.id, task]));
     const seen = new Set<string>();
     const found: Task[] = [];
     for (const id of lists.flat().flatMap((group) => group.ids)) {
@@ -27,5 +26,5 @@ export function useBoardTasks(
       }
     }
     return found;
-  }, [lists, all]);
+  }, [lists, tasks]);
 }

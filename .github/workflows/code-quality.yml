@@ -238,6 +238,11 @@ jobs:
           CHROME_BIN: google-chrome
         run: node apps/web/tests/scripts/task-completion.mjs
 
+      - name: Verify date views reuse one selection while a timer is running
+        env:
+          CHROME_BIN: google-chrome
+        run: node apps/web/tests/scripts/date-view-browser.mjs
+
       - name: Verify repeating calendar tasks can be rescheduled in Chrome
         env:
           CHROME_BIN: google-chrome

@@ -7,6 +7,7 @@ import { localDate } from "@web/views/dates";
 import { todaySections } from "@web/views/select";
 import { spentLabel, wideClock } from "@web/views/time";
 import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
+import { useMemo } from "react";
 import { LuPlay, LuSquare } from "react-icons/lu";
 
 /** Tasks the switch menu offers. */
@@ -29,14 +30,23 @@ export function TimerCard() {
   const workspace = useWorkspace();
   const { tasks, projects, timeEntries } = useWorkspaceState();
   const { run, today, openTask } = useUi();
-  const running = timeEntries.filter((entry) => entry.endedAt === null).at(-1);
+  const running = useMemo(
+    () => timeEntries.filter((entry) => entry.endedAt === null).at(-1),
+    [timeEntries]
+  );
+  const runningTaskId = running?.taskId;
   const paused = running !== undefined && running.pausedAt !== null;
   const now = useNow(running !== undefined && !paused);
-  const task = tasks.find((item) => item.id === running?.taskId);
+  const task = useMemo(
+    () => tasks.find((item) => item.id === runningTaskId),
+    [tasks, runningTaskId]
+  );
   const project = projects.find((item) => item.id === task?.projectId);
   const before = running ? earlier(timeEntries, running, today, now) : 0;
-  const { overdue, today: due } = todaySections(tasks, today);
-  const choices = [...due, ...overdue].filter((item) => item.id !== task?.id).slice(0, CHOICES);
+  const choices = useMemo(() => {
+    const { overdue, today: due } = todaySections(tasks, today);
+    return [...due, ...overdue].filter((item) => item.id !== runningTaskId).slice(0, CHOICES);
+  }, [tasks, today, runningTaskId]);
 
   return (
     <section aria-label="Timer" className="side-card">

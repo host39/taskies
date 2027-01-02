@@ -48,10 +48,20 @@ export function TaskViews({
   empty,
   children,
 }: TaskViewsProps) {
-  const state = useWorkspaceState();
+  const { tasks: all, projects } = useWorkspaceState();
   const { options } = settings;
-  const base = tasks ?? state.tasks;
-  const listed = useMemo(() => inScope(base, scope, state.projects), [base, scope, state.projects]);
+  const { accountId, projectId: scopeProjectId, labelId, priority } = scope;
+  const base = tasks ?? all;
+  const scopeProjects = accountId !== undefined || scopeProjectId ? projects : null;
+  const listed = useMemo(
+    () =>
+      inScope(
+        base,
+        { accountId, projectId: scopeProjectId, labelId, priority },
+        scopeProjects ?? []
+      ),
+    [base, accountId, scopeProjectId, labelId, priority, scopeProjects]
+  );
   const matches = useBoardTasks(layout === "list" ? null : filters, options, listed);
   const mixed = projectId === undefined;
 

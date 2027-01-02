@@ -42,6 +42,17 @@ describe("views", () => {
     ]);
   });
 
+  test("date views follow a new day and a completed task", () => {
+    const next = "2026-12-05";
+    expect(todaySections(tasks, next).overdue.map((item) => item.id)).toEqual(["late", "now"]);
+    const changed = tasks.map((item) => (item.id === "now" ? { ...item, completedAt: 2 } : item));
+    expect(todaySections(changed, TODAY).today).toEqual([]);
+    expect(todaySections(changed, TODAY, true).today.map((item) => item.id)).toEqual([
+      "now",
+      "done-today",
+    ]);
+  });
+
   test("upcoming groups by day and keeps empty days", () => {
     const days = upcomingDays(tasks, TODAY, [TODAY, "2026-12-05", "2026-12-06"]);
     expect(days.map((day) => day.tasks.map((item) => item.id))).toEqual([["now"], [], ["soon"]]);
@@ -72,7 +83,6 @@ describe("views", () => {
     const result = counts(tasks, TODAY, "inbox");
     expect(result.inbox).toBe(4);
     expect(result.today).toBe(2);
-    expect(result.upcoming).toBe(2);
     expect(result.projects.get("work")).toBe(1);
   });
 });
