@@ -506,9 +506,9 @@ jobs:
           }
 
           run_device_suite background \
-            -Pandroid.testInstrumentationRunnerArguments.notClass=app.taskies.CaptureBackupTest,app.taskies.CompactTimerTest,app.taskies.AttachmentPreviewTest,app.taskies.AttachmentHandoffTest,app.taskies.ExactAlarmPromptTest,app.taskies.ReminderBackgroundAccessTest,app.taskies.ReminderNotificationSettingsTest,app.taskies.OidcTest,app.taskies.PasswordRecoveryTest,app.taskies.RecoveryWindowTest
+            -Pandroid.testInstrumentationRunnerArguments.notClass=app.taskies.CaptureRestartTest,app.taskies.WidgetBackupTest,app.taskies.CompactTimerTest,app.taskies.AttachmentPreviewTest,app.taskies.AttachmentHandoffTest,app.taskies.ExactAlarmPromptTest,app.taskies.ReminderBackgroundAccessTest,app.taskies.ReminderNotificationSettingsTest,app.taskies.OidcTest,app.taskies.PasswordRecoveryTest,app.taskies.RecoveryWindowTest
           # Each foreground fixture starts with a fresh process, store and phone viewport.
-          for test_class in CaptureBackupTest CompactTimerTest AttachmentPreviewTest ReminderBackgroundAccessTest ReminderNotificationSettingsTest RecoveryWindowTest; do
+          for test_class in WidgetBackupTest CompactTimerTest AttachmentPreviewTest ReminderBackgroundAccessTest ReminderNotificationSettingsTest RecoveryWindowTest; do
             # Connected tests usually uninstall the APK. Clear its data only if it remains.
             if [[ "$(adb shell pm path app.taskies | tr -d '\r')" == package:* ]]; then
               adb shell pm clear app.taskies
@@ -520,7 +520,7 @@ jobs:
               "-Pandroid.testInstrumentationRunnerArguments.class=app.taskies.$test_class"
           done
 
-          # Run the first-alarm prompt in a clean install with its own permission setup.
+          # These tests restart the process or set permissions before the app starts.
           outputs="$PWD/app/build/outputs/apk"
           mapfile -t app_apks < <(find "$outputs/x86_64/debug" -maxdepth 1 -name '*.apk')
           mapfile -t test_apks < <(find "$outputs/androidTest/x86_64/debug" -maxdepth 1 -name '*.apk')
@@ -531,6 +531,7 @@ jobs:
               adb uninstall "$package"
             fi
           done
+          if ! bash "$GITHUB_WORKSPACE/apps/apk/tests/capture-restart.sh" "${app_apks[0]}" "${test_apks[0]}"; then status=1; fi
           if ! bash "$GITHUB_WORKSPACE/apps/apk/tests/exact-alarm-prompt.sh" "${app_apks[0]}" "${test_apks[0]}"; then status=1; fi
 
           if [[ "$TEST_ATTACHMENT_HANDOFF" == true ]]; then
