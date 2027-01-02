@@ -33,12 +33,14 @@ export function loadTools(source?: ToolsSource): Promise<unknown> {
 /**
  * Answers a JSON-RPC body (one message or a batch) from an MCP client against `records`.
  * `ids` are fresh ids for anything the tools create; pass more than one call can use.
+ * Scoped callers use `localInbox: false` when their records omit the device Inbox.
  */
 export function answerMcp(
   body: string,
   records: ToolRecord[],
   now: number,
-  ids: string[]
+  ids: string[],
+  options?: { localInbox?: boolean }
 ): McpAnswer {
-  return wasm.answer(body, records, now, ids) as McpAnswer;
+  return wasm.answer(body, records, now, ids, options?.localInbox) as McpAnswer;
 }

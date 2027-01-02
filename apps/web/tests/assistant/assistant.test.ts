@@ -19,6 +19,7 @@ import { Assistant, hiddenProjects, MAX_ROUNDS } from "@web/assistant/assistant"
 import { type Answer, HELPER_LABEL, type Proposal, Toolbox } from "@web/assistant/tools";
 import type { Provider, Reply, Request, Turn } from "@web/assistant/types";
 import { MemoryStore } from "@web/store/memory";
+import { defaultOptions } from "@web/views/options";
 import { Workspace } from "@web/workspace/workspace";
 
 beforeAll(async () => {
@@ -413,6 +414,58 @@ describe("provider access", () => {
     scope.hidden.add(home.id);
     expect(titles()).toEqual(["Groceries", "Inbox item"]);
   });
+
+  test("adds to a permitted project when the Inbox is outside the default scope", async () => {
+    const project = await workspace.addProject({ name: "Team", account: work.id });
+    const toolbox = new Toolbox(workspace, answerMcp, () => ({
+      ...local(),
+      allowed: new Set(),
+    }));
+
+    const added = await toolbox.run(
+      { id: "add", name: "add_task", input: { text: "Write outline", projectId: project.id } },
+      yes
+    );
+    expect(added.result.applied).toBe(true);
+    expect(workspace.snapshot().tasks).toMatchObject([
+      { title: "Write outline", projectId: project.id },
+    ]);
+
+    const missingDestination = await toolbox.run(
+      { id: "no-project", name: "add_task", input: { text: "Draft notes" } },
+      () => Promise.reject(new Error("A missing project must not ask for approval"))
+    );
+    expect(missingDestination.result.isError).toBe(true);
+    expect(missingDestination.result.text).toContain("Choose a synced project");
+    expect(workspace.snapshot().tasks).toHaveLength(1);
+  });
+
+  test.each([false, true])(
+    "deletes a permitted saved filter with stored options = %s",
+    async (stored) => {
+      const filter = await workspace.addFilter({ name: "This Week", query: "today" });
+      const viewId = `filter:${filter.id}`;
+      const settings = { ...defaultOptions(viewId), compact: true };
+      if (stored) await workspace.setViewOptions(viewId, settings);
+      await workspace.setViewOptions("today", settings);
+      const toolbox = new Toolbox(workspace, answerMcp, local);
+
+      const deleted = await toolbox.run(
+        { id: "delete", name: "delete_filter", input: { id: filter.id } },
+        async (proposal) => {
+          expect(proposal.records.map(({ id }) => id)).toEqual(
+            stored ? [filter.id, viewId] : [filter.id]
+          );
+          expect(workspace.savedFilter(filter.id)).toBeDefined();
+          return true;
+        }
+      );
+
+      expect(deleted.result.applied).toBe(true);
+      expect(workspace.savedFilter(filter.id)).toBeUndefined();
+      expect(workspace.snapshot().views.map(({ id }) => id)).toEqual(["today"]);
+    }
+  );
 
   test("refuses a change outside scope before showing a preview", async () => {
     const personal = await workspace.addProject({ name: "Personal", account: other.id });

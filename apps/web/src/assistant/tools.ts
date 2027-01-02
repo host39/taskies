@@ -2,28 +2,17 @@
 // Every change runs on a scoped copy first and needs confirmation before application.
 
 import type { Account, Project } from "@taskies/wasm";
-import type { ToolRecord } from "@taskies/wasm/tools";
+import type { answerMcp, McpAnswer, ToolRecord } from "@taskies/wasm/tools";
 import { type Scope, visible } from "@web/assistant/access";
 import { placeOf, preview, type RecordChange } from "@web/assistant/preview";
 import type { ToolCall, ToolResult, ToolSpec } from "@web/assistant/types";
 import { newId } from "@web/ids";
-import { type Change, KINDS, type Kind, type Snapshot } from "@web/store/types";
+import { type Change, INBOX, KINDS, type Kind, type Snapshot } from "@web/store/types";
 import { joinedProjects } from "@web/sync/shares";
 import { apply, MoveRefused, type Workspace } from "@web/workspace/workspace";
 
-/** What the tools answer: the JSON-RPC reply (`null` for a notification) and the writes. */
-export type ToolAnswer = {
-  reply: unknown;
-  puts: { kind: string; id: string; data: unknown; updatedAt: number }[];
-};
-
-/** `answerMcp` of `@taskies/wasm/tools`, injected so tests can run without the app. */
-export type Answer = (
-  body: string,
-  records: ToolRecord[],
-  now: number,
-  ids: string[]
-) => ToolAnswer;
+export type ToolAnswer = McpAnswer;
+export type Answer = typeof answerMcp;
 
 /** Every row of the workspace as the tools read them. */
 function toRecords(snapshot: Snapshot, joined?: ReadonlySet<string>): ToolRecord[] {
@@ -100,7 +89,10 @@ export class Toolbox {
     const scope = this.access();
     const before = this.workspace.snapshot();
     const records = this.records();
-    const { reply, puts } = this.answer(body, structuredClone(records), this.now(), ids);
+    const localInbox = records.some((record) => record.kind === "projects" && record.id === INBOX);
+    const { reply, puts } = this.answer(body, structuredClone(records), this.now(), ids, {
+      localInbox,
+    });
     const rpc = reply as Rpc & { error?: { message?: string } };
     const text =
       rpc.result?.content?.map((item) => item.text ?? "").join("\n") ??
@@ -197,7 +189,12 @@ function review(
   for (const put of puts) {
     const kind = put.kind as Kind;
     const exists = before[kind].some((row) => row.id === put.id);
-    if ((exists || !put.data) && !old[kind].some((row) => row.id === put.id)) return null;
+    if (
+      (exists || !put.data) &&
+      !old[kind].some((row) => row.id === put.id) &&
+      !isDeletedFilterView(put, old.filters, change.filters?.delete)
+    )
+      return null;
     if (put.data && !next[kind].some((row) => row.id === put.id)) return null;
     for (const snapshot of [old, next]) {
       const row = snapshot[kind].find((item) => item.id === put.id);
@@ -205,6 +202,20 @@ function review(
     }
   }
   return [...destinations];
+}
+
+function isDeletedFilterView(
+  view: ToolAnswer["puts"][number],
+  visibleFilters: Snapshot["filters"],
+  deletedFilters: string[] | undefined
+): boolean {
+  return (
+    view.kind === "views" &&
+    view.data === null &&
+    deletedFilters?.some(
+      (id) => view.id === `filter:${id}` && visibleFilters.some((filter) => filter.id === id)
+    ) === true
+  );
 }
 
 // Deleting these also rewrites their dependents. Never orphan invisible rows.
