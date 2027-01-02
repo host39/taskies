@@ -123,6 +123,8 @@ export type OutboxEntry = {
   version: number;
   /** When it was written: a deletion has no record left to carry its time (conflicts). */
   at: number;
+  /** Choosing a Home Account can initialize a missing record, never overwrite one. */
+  initializeHome?: boolean;
   /** The joined list before the first pending edit, even after moving or deleting the row. */
   sourceList?: string;
   /** CalDAV triggers touched since the last acknowledged write. Never inferred from a title edit. */

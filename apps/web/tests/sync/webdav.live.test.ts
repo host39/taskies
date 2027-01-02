@@ -8,6 +8,7 @@ import { CaldavAdapter, calendarProjects, discover, readState, startState } from
 import { Sync } from "@web/sync/engine";
 import type { Fetch } from "@web/sync/types";
 import { connectWebdav, WebdavAdapter } from "@web/sync/webdav";
+import { defaultOptions } from "@web/views/options";
 import { Workspace } from "@web/workspace/workspace";
 
 const base = process.env.WEBDAV_TEST_URL;
@@ -56,6 +57,55 @@ async function device(
 
 describe.skipIf(!base)("WebDAV with a real server", () => {
   beforeAll(loadTestDomain);
+
+  test("choosing Home preserves existing WebDAV preferences, including a concurrent creation", async () => {
+    await folder(async (url) => {
+      const view = (compact: boolean) => ({ ...defaultOptions("today"), compact });
+      const first = await device(url);
+      await first.workspace.setDefaults({ priority: 2 });
+      await first.workspace.setViewOptions("today", view(true));
+      await first.workspace.setHomeAccount(first.account.id);
+      await first.sync();
+
+      let watching = false;
+      let reads = 0;
+      const second = await device(
+        url,
+        new WebdavAdapter(async (path, init) => {
+          if (
+            watching &&
+            init?.method === "GET" &&
+            path.endsWith("taskies-sync-v1.json") &&
+            ++reads === 2
+          ) {
+            await first.workspace.setViewOptions("upcoming", view(false));
+            await first.sync();
+          }
+          return fetch(path, init);
+        })
+      );
+      try {
+        await second.workspace.setReminderTime("08:00:00");
+        await second.workspace.setViewOptions("today", view(false));
+        await second.workspace.setViewOptions("upcoming", view(true));
+        await second.workspace.setHomeAccount(second.account.id);
+        watching = true;
+        await second.sync();
+        expect(reads).toBe(2);
+        expect(second.engine.getState().status[second.account.id]?.status).toBe("synced");
+        expect(second.engine.pending(second.account.id)).toBe(0);
+        expect(second.workspace.settings()).toMatchObject({
+          homeAccount: second.account.id,
+          defaults: { priority: 2 },
+        });
+        expect(second.workspace.viewOptions("today")?.compact).toBe(true);
+        expect(second.workspace.viewOptions("upcoming")?.compact).toBe(false);
+      } finally {
+        first.engine.stop();
+        second.engine.stop();
+      }
+    });
+  });
 
   test.skipIf(!caldav.every(Boolean))("isolates a lost WebDAV reply", async () => {
     await loadTestCaldav();

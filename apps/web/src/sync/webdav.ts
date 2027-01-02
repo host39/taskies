@@ -249,9 +249,15 @@ function reconcile(input: RunInput, document: Document) {
   const records = new Map(document.records.map((row) => [key(row), row]));
   const output: RunOutput = { state: null, remote: {}, meta: [], done: [], warnings: [] };
   const conflicts = new Set<string>();
+  const existingHome = new Set<string>();
   let revision = document.revision;
   for (const { entry, data } of input.changes) {
     const current = records.get(entry.id);
+    if (entry.initializeHome && data && current) {
+      existingHome.add(entry.id);
+      output.done.push(entry.id);
+      continue;
+    }
     const base = input.meta.get(entry.id) ?? 0;
     if (JSON.stringify(ordered(current?.data ?? null)) !== JSON.stringify(ordered(data))) {
       if ((current?.seq ?? 0) !== base) {
@@ -277,7 +283,7 @@ function reconcile(input: RunInput, document: Document) {
     };
   }
   for (const [id, row] of records) {
-    if (row.seq !== input.meta.get(id)) {
+    if (existingHome.has(id) || row.seq !== input.meta.get(id)) {
       remoteRow(output.remote, row.kind, row.id, row.data);
       output.meta.push({ id, seq: row.seq });
     }

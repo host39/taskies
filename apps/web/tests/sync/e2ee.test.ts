@@ -41,6 +41,7 @@ import { confirmed } from "@web/sync/auth";
 import { Sync } from "@web/sync/engine";
 import type { KeyStore } from "@web/sync/keys";
 import { readState, TaskiesAdapter } from "@web/sync/taskies";
+import { defaultOptions } from "@web/views/options";
 import { Workspace } from "@web/workspace/workspace";
 import { IDBFactory } from "fake-indexeddb";
 
@@ -892,6 +893,87 @@ describe("device vault transfer", () => {
 });
 
 describe("key vault", () => {
+  test("a second device takes Home preferences and only initializes missing views", async () => {
+    const server = new Server();
+    const laptopKeys = testKeys();
+    const laptop = await device(server, laptopKeys);
+    const view = (compact: boolean) => ({ ...defaultOptions("today"), compact });
+    await laptop.workspace.setDefaults({ priority: 2 });
+    await laptop.workspace.setQuietHours({ start: "22:00:00", end: "07:00:00" });
+    await laptop.workspace.setViewOptions("today", view(true));
+    await laptop.sync.run(laptop.id);
+    const saved = server.record("settings", "settings");
+    const today = server.record("views", "today");
+    expect(isEnvelope(saved?.data)).toBe(true);
+    expect(isEnvelope(today?.data)).toBe(true);
+
+    const store = new MemoryStore();
+    let clock = 20_000;
+    const now = () => clock++;
+    const workspace = await Workspace.open(store, now, () => `phone-${clock++}`);
+    await workspace.setReminderTime("08:00:00");
+    await workspace.setViewOptions("today", view(false));
+    await workspace.setViewOptions("upcoming", view(true));
+    await workspace.setViewOptions("completed", view(true));
+    const disconnected = await Sync.open(workspace, store, {}, { now });
+    const account = await disconnected.addAccount(
+      { name: "Server", url: "https://tasks.example.com", order: 0, kind: "taskies" },
+      "token"
+    );
+    disconnected.stop();
+    const keys = testKeys();
+    await keys.save(account, JSON.stringify(laptopKeys.read()));
+
+    const sent: Push[] = [];
+    let raced = false;
+    const taskies = new TaskiesAdapter(async (url, init) => {
+      if (new URL(url).pathname === apiRoutes.sync && init?.body) {
+        const { push = [] } = JSON.parse(String(init.body)) as { push?: Push[] };
+        sent.push(...push);
+        if (!raced && push.some(({ id }) => id === "completed")) {
+          raced = true;
+          await laptop.workspace.setViewOptions("completed", view(false));
+          await laptop.sync.run(laptop.id);
+        }
+      }
+      return server.fetch(url, init);
+    });
+    const sync = await Sync.open(workspace, store, { taskies }, { now, keys });
+    try {
+      await sync.run(account.id);
+      expect(sync.getState().status[account.id]).toMatchObject({ status: "synced" });
+      await workspace.setHomeAccount(account.id);
+      await sync.run(account.id);
+      await laptop.sync.run(laptop.id);
+
+      const seeded = sent.map(({ kind, id, createIfMissing }) => ({ kind, id, createIfMissing }));
+      expect(seeded).toHaveLength(2);
+      expect(seeded).toEqual(
+        expect.arrayContaining([
+          { kind: "views", id: "upcoming", createIfMissing: true },
+          { kind: "views", id: "completed", createIfMissing: true },
+        ])
+      );
+      expect(raced).toBe(true);
+      expect(server.record("settings", "settings")).toEqual(saved);
+      expect(server.record("views", "today")).toEqual(today);
+      expect(workspace.settings()).toMatchObject({
+        homeAccount: account.id,
+        defaults: { priority: 2 },
+        quietHours: { start: "22:00:00", end: "07:00:00" },
+      });
+      for (const device of [workspace, laptop.workspace]) {
+        expect(device.viewOptions("today")?.compact).toBe(true);
+        expect(device.viewOptions("upcoming")?.compact).toBe(true);
+        expect(device.viewOptions("completed")?.compact).toBe(false);
+      }
+      expect(sync.pending(account.id)).toBe(0);
+    } finally {
+      sync.stop();
+      laptop.sync.stop();
+    }
+  }, 20_000);
+
   test("an older vault (a lower epoch) stops sync", async () => {
     const server = new Server();
     const laptop = await device(server);
