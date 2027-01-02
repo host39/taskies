@@ -1,5 +1,5 @@
 //! App backup files on disk (`docs/backup.md`, "App Backups"): the folder, and the files in it
-//! named like backups (`taskies-backup-<ms>.zip` or `.zip.age`). The web app's `NativeShelf`
+//! named like backups. The web app's `NativeShelf`
 //! (`apps/web/src/backups/native.ts`) reaches them through `crate::backups::commands`, and the
 //! Android background run (`crate::backups::run`) writes them directly.
 //!
@@ -26,12 +26,7 @@ pub struct Entry {
 impl Entry {
     /// When the backup was made, from its name.
     pub fn created_at(&self) -> i64 {
-        self.name
-            .trim_start_matches("taskies-backup-")
-            .split('.')
-            .next()
-            .and_then(|digits| digits.parse().ok())
-            .unwrap_or(0)
+        parse_name(&self.name).map_or(0, |(created, _)| created)
     }
 }
 
@@ -43,21 +38,41 @@ pub struct Folder {
     pub default: bool,
 }
 
-/// `taskies-backup-<digits>.zip`, optionally `.age`: no separators, no other files.
-pub fn is_backup(name: &str) -> bool {
-    let Some(rest) = name.strip_prefix("taskies-backup-") else {
-        return false;
-    };
-    let digits = rest
-        .strip_suffix(".zip.age")
-        .or_else(|| rest.strip_suffix(".zip"));
-    digits.is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+pub fn is_device_id(id: &str) -> bool {
+    id.len() == 32
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-/// `taskies-backup-<ms>.zip`, or `.zip.age` when encrypted (`shelfName` in the web app).
-pub fn name(created_at: i64, encrypted: bool) -> String {
+fn parse_name(name: &str) -> Option<(i64, Option<&str>)> {
+    let rest = name.strip_prefix("taskies-backup-")?;
+    let stem = rest
+        .strip_suffix(".zip.age")
+        .or_else(|| rest.strip_suffix(".zip"))?;
+    let mut parts = stem.split('-');
+    let time = parts.next()?;
+    if time.is_empty() || !time.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let created = time.parse().ok()?;
+    let device = parts.next();
+    if device.is_some_and(|id| !is_device_id(id))
+        || parts.next().is_some_and(|nonce| !is_device_id(nonce))
+        || parts.next().is_some()
+    {
+        return None;
+    }
+    Some((created, device))
+}
+
+pub fn is_backup(name: &str) -> bool {
+    parse_name(name).is_some()
+}
+
+pub fn name(created_at: i64, encrypted: bool, device_id: &str) -> String {
     format!(
-        "taskies-backup-{created_at}.zip{}",
+        "taskies-backup-{created_at}-{device_id}.zip{}",
         if encrypted { ".age" } else { "" }
     )
 }
@@ -149,7 +164,13 @@ pub fn write(folder: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
         let mut partial = builder.tempfile_in(folder)?;
         partial.write_all(bytes)?;
         partial.as_file().sync_all()?;
-        partial.persist(target).map_err(|error| error.error)?;
+        if parse_name(name).is_some_and(|(_, device)| device.is_some()) {
+            partial
+                .persist_noclobber(target)
+                .map_err(|error| error.error)?;
+        } else {
+            partial.persist(target).map_err(|error| error.error)?;
+        }
         Ok::<(), std::io::Error>(())
     })();
     result.map_err(|error| error.to_string())
@@ -167,10 +188,30 @@ pub fn remove(folder: &Path, name: &str) -> Result<(), String> {
     }
 }
 
-/// Deletes the oldest backups past `keep`; never the newest.
-pub fn prune(folder: &Path, keep: usize) -> Result<(), String> {
-    for entry in list(folder)?.iter().skip(keep.max(1)) {
-        remove(folder, &entry.name)?;
+pub fn owned(folder: &Path, device_id: &str) -> Result<Vec<Entry>, String> {
+    Ok(list(folder)?
+        .into_iter()
+        .filter(|file| {
+            file.size > 0 && parse_name(&file.name).and_then(|(_, id)| id) == Some(device_id)
+        })
+        .collect())
+}
+
+pub fn prune(folder: &Path, keep: usize, device_id: &str) -> Result<(), String> {
+    let backups = owned(folder, device_id)?;
+    let count = keep.max(1);
+    if backups.len() <= count {
+        return Ok(());
+    }
+    let smallest = backups[..count]
+        .iter()
+        .map(|backup| backup.size)
+        .min()
+        .unwrap_or(0);
+    for entry in &backups[count..] {
+        if entry.size <= smallest.saturating_mul(2) {
+            remove(folder, &entry.name)?;
+        }
     }
     Ok(())
 }
@@ -180,8 +221,14 @@ pub fn prune(folder: &Path, keep: usize) -> Result<(), String> {
 mod permissions;
 
 #[cfg(test)]
+#[path = "../../tests/backups/retention.rs"]
+mod retention;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    const DEVICE: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
     pub(crate) fn scratch(tag: &str) -> PathBuf {
         let folder = std::env::temp_dir().join(format!("taskies-{tag}-{}", std::process::id()));
@@ -193,7 +240,7 @@ mod tests {
     #[test]
     fn takes_only_backup_names() {
         assert!(is_backup("taskies-backup-1765432100000.zip"));
-        assert!(is_backup(&name(1, true)));
+        assert!(is_backup(&name(1, true, DEVICE)));
         for name in [
             "taskies-backup-.zip",
             "taskies-backup-12.zip.age.txt",
@@ -210,17 +257,24 @@ mod tests {
     #[test]
     fn writes_lists_prunes_and_refuses_other_files() {
         let folder = scratch("backup-files");
-        write(&folder, &name(5, false), b"zip").expect("write");
-        write(&folder, &name(20, true), b"age!").expect("write");
-        write(&folder, &name(9, false), b"z").expect("write");
+        write(&folder, &name(5, false, DEVICE), b"zip").expect("write");
+        write(&folder, &name(20, true, DEVICE), b"age!").expect("write");
+        write(&folder, &name(9, false, DEVICE), b"zip").expect("write");
         fs::write(folder.join("other.txt"), b"x").expect("other");
         let names: Vec<String> = list(&folder)
             .expect("list")
             .into_iter()
             .map(|e| e.name)
             .collect();
-        assert_eq!(names, vec![name(20, true), name(9, false), name(5, false)]);
-        prune(&folder, 2).expect("prune");
+        assert_eq!(
+            names,
+            vec![
+                name(20, true, DEVICE),
+                name(9, false, DEVICE),
+                name(5, false, DEVICE)
+            ]
+        );
+        prune(&folder, 2, DEVICE).expect("prune");
         assert_eq!(list(&folder).expect("list").len(), 2);
         assert!(folder.join("other.txt").exists());
         assert!(write(&folder, "../escape.zip", b"x").is_err());

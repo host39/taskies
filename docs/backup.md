@@ -173,13 +173,13 @@ Every app (web, desktop, Android) can write backup files on a schedule (issue #5
 | Setting | Values |
 | --- | --- |
 | Schedule | Off, daily, or weekly (a weekday), at a time of day in the device's time zone |
-| Backups to keep | 1 to 50; the oldest go first, never the newest |
+| Backups to keep | 1 to 50 of this device’s archives. Rotation keeps a larger older archive if any of the newest retained copies is less than half its size |
 | Include attachment files | On by default; files a Taskies account never downloaded to this device are left out |
 | Backup folder | Desktop apps and Chromium browsers: a folder the person picks, with "Use default" to go back. Elsewhere the app's own storage |
 | Encrypt New Backups | A generated password, kept in the device's secret store and shown when first created and on request. Changing the switch affects future backups. Existing archives and their saved password stay available |
 
-- The app looks for a due backup when it starts and every minute while it runs (the desktop app keeps running in the tray). A backup missed while the app was closed runs once at the next chance, not once per missed slot. A failure is kept for the settings page ("Last backup failed at ...") and logged as `web.backups.write.failed`.
-- Files are named `taskies-backup-<ms>.zip` or `.zip.age`; only such files are listed, read, or deleted, so a picked folder can hold other files. Each listed backup can be downloaded. Where they live (`Shelf` in `apps/web/src/backups/shelf.ts`):
+- The app looks for a due backup when it starts and every minute while it runs (the desktop app keeps running in the tray). A backup missed while the app was closed runs once at the next chance. Automatic backups pause when the app falls back to temporary storage, and a workspace with no user data cannot replace its own existing archives. A failure is kept for the settings page ("Last backup failed at ...") and logged as `web.backups.write.failed`.
+- New files are named `taskies-backup-<ms>-<device-id>.zip` or `.zip.age`; foreground writes add a unique suffix after the device ID. Automatic rotation uses only nonempty files with this device’s ID. Backups without a device identifier and backups from other devices remain available for download and restore. Each listed backup can be downloaded. Where they live (`Shelf` in `apps/web/src/backups/shelf.ts`):
   - Desktop apps (`DesktopShelf`, `packages/native/src/backups/files.rs`, picker in `apps/dca/src/backups.rs`): `backups/` in the app's data folder, or a folder picked in the system dialog. The app keeps the folder (file `backup-folder` in its data folder); the web view names only files. Writes go to a new temporary file that is flushed and renamed. On Unix, backup files are created with owner-only read and write permissions.
   - Android (`NativeShelf`): `backups/` in the app's data folder, which clearing the app's data deletes.
   - Chromium browsers (`BrowserShelf`, `apps/web/src/backups/browser.ts`): the origin private file system (OPFS), or a folder picked through the File System Access API. The browser keeps the folder's handle in IndexedDB (`taskies-backup-folder`) and may ask again for access after a restart; a scheduled backup cannot ask, so it fails with "Choose it again" until the person picks the folder again.

@@ -137,6 +137,30 @@ async function startReminders(workspace: Workspace, store: Store, sync: Sync) {
   return { reminders, schedule };
 }
 
+async function startAppBackups(
+  workspace: Workspace,
+  store: Store,
+  memory: boolean,
+  platform: Platform
+): Promise<AppBackups> {
+  const native = isNative() ? await import("@web/backups/native") : undefined;
+  const invoke = native && (await native.NativeShelf.invoker());
+  const shelf =
+    native && invoke
+      ? platform === "desktop"
+        ? new native.DesktopShelf(invoke)
+        : new native.NativeShelf(invoke)
+      : canPickFolder()
+        ? new BrowserShelf()
+        : deviceShelf();
+  const backups = new AppBackups(workspace, store, shelf);
+  // Android runs due backups while the app is closed (`BackupWorker.kt`).
+  if (native && invoke && isAndroid()) await backups.connect(native.scheduleLink(invoke));
+  if (!memory) backups.start();
+
+  return backups;
+}
+
 async function openApp(root: ReactDOM.Root): Promise<void> {
   // The task rules run in WebAssembly; load them once before the first render.
   await loadDomain();
@@ -180,22 +204,7 @@ async function openApp(root: ReactDOM.Root): Promise<void> {
   providers.watch(sync);
   const assistant: AssistantValue = { providers };
 
-  // Scheduled app backups (#54, #87): made while the app runs, kept in a folder the person picks
-  // on the desktop and in Chromium browsers, else in the web view's own storage.
-  const native = isNative() ? await import("@web/backups/native") : undefined;
-  const invoke = native && (await native.NativeShelf.invoker());
-  const shelf =
-    native && invoke
-      ? platform === "desktop"
-        ? new native.DesktopShelf(invoke)
-        : new native.NativeShelf(invoke)
-      : canPickFolder()
-        ? new BrowserShelf()
-        : deviceShelf();
-  const backups = new AppBackups(workspace, store, shelf);
-  // Android runs due backups while the app is closed (`BackupWorker.kt`).
-  if (native && invoke && isAndroid()) await backups.connect(native.scheduleLink(invoke));
-  backups.start();
+  const backups = await startAppBackups(workspace, store, memory, platform);
 
   root.render(
     <React.StrictMode>

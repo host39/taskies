@@ -2,8 +2,9 @@
 // backup file on a schedule while the app runs, kept on the device with a retention count, and
 // restored from a list. Works for every account kind, because it backs up this device's store.
 
-import { type Shelf, type StoredBackup, shelfName } from "@web/backups/shelf";
+import { isDeviceId, type Shelf, type StoredBackup, shelfName } from "@web/backups/shelf";
 import { attachmentFiles, loadBackupModule, nextFrame } from "@web/components/Backup/backup";
+import { newId } from "@web/ids";
 import { log } from "@web/logging";
 import type { Store } from "@web/store/types";
 import { APP_VERSION } from "@web/version";
@@ -30,7 +31,11 @@ export type AppBackupStatus = {
   nextAt?: number;
 };
 
-export type AppBackupState = { settings: AppBackupSettings; status: AppBackupStatus };
+export type AppBackupState = {
+  settings: AppBackupSettings;
+  status: AppBackupStatus;
+  deviceId?: string;
+};
 
 export class BackupPasswordRequired extends Error {}
 
@@ -38,6 +43,7 @@ export class BackupPasswordRequired extends Error {}
 export const MAX_KEEP = 50;
 
 const KEY = "taskies.appBackups";
+const DEVICE_KEY = "taskies.backup-device";
 /** The id of the backup password in the device's secret store. */
 export const SECRET = "backup:app";
 /** How often the app looks for a due backup while it runs. */
@@ -132,7 +138,7 @@ export class AppBackups {
     this.storage.setItem(KEY, JSON.stringify(state));
     this.publish(state);
     await this.link
-      ?.save(state)
+      ?.save({ ...state, deviceId: this.deviceId() })
       .catch((error: unknown) =>
         log("warn", "web.backups.schedule-save.failed", { error: String(error) })
       );
@@ -158,6 +164,7 @@ export class AppBackups {
     this.link = link;
     await this.locked(async () => {
       const saved = await link.load().catch(() => undefined);
+      if (isDeviceId(saved?.deviceId)) this.storage.setItem(DEVICE_KEY, saved.deviceId);
       const state = this.load();
       const { status } = state;
       const latest = (current?: AppBackupStatus) =>
@@ -183,7 +190,7 @@ export class AppBackups {
   configure(change: Partial<AppBackupSettings>): Promise<string | undefined> {
     return this.locked(async () => {
       const settings = { ...this.load().settings, ...change };
-      if (settings.keep < 1 || settings.keep > MAX_KEEP) {
+      if (!Number.isSafeInteger(settings.keep) || settings.keep < 1 || settings.keep > MAX_KEEP) {
         throw new Error(`Keep between 1 and ${MAX_KEEP} backups.`);
       }
       const shown = settings.encrypt ? await this.ensurePassword() : undefined;
@@ -212,6 +219,14 @@ export class AppBackups {
     if (await this.password()) return;
     const password = generatePassword();
     if (await this.store.createSecret({ id: SECRET, secret: password })) return password;
+  }
+
+  private deviceId(): string {
+    const saved = this.storage.getItem(DEVICE_KEY);
+    if (isDeviceId(saved)) return saved;
+    const id = newId().replaceAll("-", "");
+    this.storage.setItem(DEVICE_KEY, id);
+    return id;
   }
 
   /** Looks for a due backup now and every minute while the app runs. */
@@ -290,8 +305,21 @@ export class AppBackups {
         );
       }
       await nextFrame();
+      const snapshot = this.workspace.snapshot();
+      const deviceId = this.deviceId();
+      const hasData =
+        snapshot.tasks.length ||
+        snapshot.projects.some((project) => !project.inbox) ||
+        snapshot.labels.length ||
+        snapshot.filters.length;
+      if (
+        !hasData &&
+        (await this.shelf.list()).some((file) => file.deviceId === deviceId && file.size > 0)
+      ) {
+        throw new Error("There is no workspace data to back up. Existing backups were kept.");
+      }
       const bytes = backup.exportBackup(
-        this.workspace.snapshot(),
+        snapshot,
         {
           app: APP_VERSION,
           now,
@@ -301,14 +329,15 @@ export class AppBackups {
         },
         files
       );
-      const name = shelfName(now, password !== undefined);
+      if (!bytes.length) throw new Error("The backup was empty. Existing backups were kept.");
+      const name = shelfName(now, password !== undefined, deviceId, newId().replaceAll("-", ""));
       await this.shelf.write(name, bytes);
       const next = await this.saveOutcome(
         { lastAt: now, failedAt: undefined, error: undefined },
         now,
         slot
       );
-      await this.prune(next.settings.keep);
+      await this.prune(next.settings.keep, name);
       return { name, createdAt: now, size: bytes.length, encrypted: password !== undefined };
     } catch (error) {
       const text = error instanceof Error ? error.message : String(error);
@@ -319,9 +348,24 @@ export class AppBackups {
   }
 
   /** Deletes the oldest backups past the retention count; never the newest. */
-  private async prune(keep: number): Promise<void> {
-    const backups = await this.shelf.list();
-    for (const backup of backups.slice(Math.max(1, keep))) await this.shelf.remove(backup.name);
+  private async prune(requested: number, writtenName?: string): Promise<void> {
+    const keep = Number.isSafeInteger(requested)
+      ? Math.min(MAX_KEEP, Math.max(1, requested))
+      : DEFAULTS.keep;
+    const deviceId = this.deviceId();
+    const backups = (await this.shelf.list()).filter(
+      (backup) => backup.deviceId === deviceId && backup.size > 0
+    );
+    if (
+      backups.length <= keep ||
+      (writtenName && !backups.some(({ name }) => name === writtenName))
+    ) {
+      return;
+    }
+    const smallest = Math.min(...backups.slice(0, keep).map((backup) => backup.size));
+    for (const backup of backups.slice(keep)) {
+      if (backup.size <= smallest * 2) await this.shelf.remove(backup.name);
+    }
   }
 
   /**

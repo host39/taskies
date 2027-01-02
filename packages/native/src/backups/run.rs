@@ -29,6 +29,8 @@ pub struct State {
     pub settings: Settings,
     #[serde(default)]
     pub status: Status,
+    #[serde(rename = "deviceId", skip_serializing_if = "Option::is_none")]
+    pub device_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
@@ -103,7 +105,12 @@ pub fn due(data: &Path, store: &Store, app: &str, now: i64) -> Outcome {
     if state.settings.schedule == "off" || next_at > now {
         return Outcome::NotDue;
     }
-    let result = write(data, store, &state.settings, app, now);
+    let result = state
+        .device_id
+        .as_deref()
+        .filter(|id| files::is_device_id(id))
+        .ok_or_else(|| "Open Taskies to finish setting up scheduled backups.".to_owned())
+        .and_then(|device_id| write(data, store, &state.settings, app, now, device_id));
     state.status.next_at = advance(&state.settings.schedule, next_at, now);
     let outcome = match result {
         Ok(name) => {
@@ -131,6 +138,7 @@ fn write(
     settings: &Settings,
     app: &str,
     now: i64,
+    device_id: &str,
 ) -> Result<String, String> {
     let records = store.load(&KINDS).map_err(|error| error.to_string())?;
     let mut collections = Map::new();
@@ -160,12 +168,21 @@ fn write(
     let mut options = ExportOptions::new(app, now);
     options.attachments = settings.attachments;
     options.password = password;
+    let folder = files::open(data)?;
+    let has_data = !snapshot.tasks.is_empty()
+        || snapshot.projects.iter().any(|project| !project.inbox)
+        || !snapshot.labels.is_empty()
+        || !snapshot.filters.is_empty();
+    if !has_data && !files::owned(&folder, device_id)?.is_empty() {
+        return Err(
+            "There is no workspace data to back up. Existing backups were kept.".to_owned(),
+        );
+    }
     let encrypted = options.password.is_some();
     let bytes = export(&snapshot, &attachments, &options).map_err(|error| error.to_string())?;
-    let folder = files::open(data)?;
-    let name = files::name(now, encrypted);
+    let name = files::name(now, encrypted, device_id);
     files::write(&folder, &name, &bytes)?;
-    files::prune(&folder, settings.keep)?;
+    files::prune(&folder, settings.keep, device_id)?;
     Ok(name)
 }
 
