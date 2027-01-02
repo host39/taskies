@@ -152,7 +152,7 @@ impl ListKeys {
     }
 
     #[wasm_bindgen(js_name = verifyApprovedRecordCheckpoint)]
-    pub fn verify_approved_record_checkpoint(
+    pub fn verify_record_checkpoint(
         &self,
         scope: JsValue,
         checkpoint: JsValue,

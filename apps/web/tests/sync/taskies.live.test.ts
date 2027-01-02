@@ -25,7 +25,7 @@ import {
 } from "@web/sync/caldav";
 import { Sync } from "@web/sync/engine";
 import type { KeyStore } from "@web/sync/keys";
-import { groupOf, Sharing } from "@web/sync/shares";
+import { listGroupId, Sharing } from "@web/sync/shares";
 import { readState, TaskiesAdapter } from "@web/sync/taskies";
 import type { Fetch } from "@web/sync/types";
 import { INBOX, listData, Workspace } from "@web/workspace/workspace";
@@ -271,7 +271,7 @@ async function sharing(role: "editor" | "viewer", password?: string, additionalT
   const ciphertext = async () =>
     new Map(Array.from(await serverTasks(ownerToken), ([id, row]) => [id, row.data]));
   const before = additionalTasks ? await ciphertext() : undefined;
-  const group = await groupOf(owner.row, list.id);
+  const group = await listGroupId(owner.row, list.id);
   if (!group) throw new Error("The shared list has no group.");
   const people = new Sharing(SERVER, ownerToken);
   const own = new Sharing(SERVER, memberToken);
@@ -318,7 +318,7 @@ async function sealed(
     const { id: task } = await owner.workspace.addTask({ projectId: list, title: `${title} task` });
     await owner.synced();
     const { id } = await people.find(list, name);
-    const group = (await groupOf(owner.row, list)) as string;
+    const group = (await listGroupId(owner.row, list)) as string;
     const keys = await owner.sync.groups(owner.account);
     const person = await keys.person(id);
     if (!person) throw new Error("Missing sharing account");
@@ -513,7 +513,7 @@ async function serverTasks(token: string) {
     expect(copy).toMatchObject({ name: list.name, sourceId: list.id });
     expect(copy.id).not.toBe(list.id);
     expect(await recipient.role(copy.id)).toBeUndefined();
-    const copyGroup = await groupOf(fresh.row, copy.id);
+    const copyGroup = await listGroupId(fresh.row, copy.id);
     if (!copyGroup) throw new Error("The imported list has no group.");
     expect(copyGroup).not.toBe(group);
     const copiedTask = fresh.workspace
@@ -633,7 +633,7 @@ async function serverTasks(token: string) {
     const [early] = await own.invitations();
     expect(JSON.stringify(early)).not.toContain("Home");
     await expect(own.accept(early.id)).rejects.toThrow("Accept the key of this list first.");
-    const group = (await groupOf(owner.row, list.id)) as string;
+    const group = (await listGroupId(owner.row, list.id)) as string;
     const keys = await owner.sync.groups(owner.account);
     const person = await keys.person(joining.id);
     expect(person).toMatchObject({ code: theirs.code, familiarity: "new" });
@@ -778,7 +778,7 @@ async function serverTasks(token: string) {
     await second.synced();
     const fresh = await Device.open(ownerToken);
     await fresh.synced();
-    await expect(groupOf(fresh.row, list.id)).resolves.toBe(group);
+    await expect(listGroupId(fresh.row, list.id)).resolves.toBe(group);
     expect(fresh.records()).toEqual(second.records());
   }, 40_000);
 

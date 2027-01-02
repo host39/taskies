@@ -210,7 +210,7 @@ test.runIf(process.env.LINKS_TEST_DISPOSABLE === "1")(
       remoteProjectId: project.id,
     });
     expect((await links.previewMilestonesProject(id)).selectable).toHaveLength(4);
-    await links.setMilestonesProjectAdmission(id, task.id, true);
+    await links.setMilestonesAdmission(id, task.id, true);
     const urgent = await workspace.addLabel("Travel");
     await workspace.updateTask(task.id, { labels: [urgent.id] });
     const remoteLabel = await plan.add("/labels", {

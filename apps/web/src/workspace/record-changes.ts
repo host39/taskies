@@ -45,7 +45,7 @@ export function matchesList(state: Snapshot, expected: ListData): boolean {
   return (
     live?.project === expected.project &&
     live.sections.length === expected.sections.length &&
-    live.sections.every((row, i) => row === expected.sections[i]) &&
+    live.sections.every((row, index) => row === expected.sections[index]) &&
     live.tasks.length === expected.tasks.length &&
     live.tasks.every((row, i) => row === expected.tasks[i])
   );

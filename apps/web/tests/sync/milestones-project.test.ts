@@ -217,7 +217,7 @@ test("scopes a project to selected tasks and leaves records linked when the mapp
     expect(sync.links.milestonesView(id)?.admitted).toBe(true);
     expect(sync.links.milestonesProjectView(id)?.lastTaskSyncAt).toBe(1_000);
     const beforeRemoving = reads.length;
-    await sync.links.setMilestonesProjectAdmission(id, local.id, false);
+    await sync.links.setMilestonesAdmission(id, local.id, false);
     expect(reads).toHaveLength(beforeRemoving);
     expect(sync.links.milestonesView(id)?.admitted).toBe(false);
     time = 2_000;
@@ -228,7 +228,7 @@ test("scopes a project to selected tasks and leaves records linked when the mapp
     expect(writes).toHaveLength(2);
     expect(sync.links.milestonesProjectView(id)?.lastTaskSyncAt).toBe(1_000);
 
-    await sync.links.setMilestonesProjectAdmission(id, local.id, true);
+    await sync.links.setMilestonesAdmission(id, local.id, true);
     expect(sync.links.milestonesView(id)?.admitted).toBe(true);
     expect(writes).toHaveLength(2);
     await expect(sync.links.reviewMilestonesDeletion(id, local.id)).rejects.toThrow(

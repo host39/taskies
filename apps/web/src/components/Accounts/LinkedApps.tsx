@@ -12,7 +12,7 @@ import type { MilestonesPreview } from "@web/sync/milestones-preview";
 import type { TitleSource } from "@web/sync/milestones-title";
 import { projectAccounts } from "@web/sync/outbox";
 import type { PeerApp } from "@web/sync/peer";
-import { isJoined, roleOf } from "@web/sync/shares";
+import { isJoined, projectRole } from "@web/sync/shares";
 import { projectOptions } from "@web/views/projects";
 import { useWorkspaceState } from "@web/workspace/hooks";
 import { type FormEvent, useId, useState } from "react";
@@ -405,7 +405,8 @@ function MilestonesPreviewPicker({
   const remoteTasks = preview.selectable.filter((task) => !remotePairs.has(task.id));
   const targets = projectOptions(
     projects.filter(
-      (project) => accountByProject.get(project.id) === id && !isJoined(roleOf(accounts, project))
+      (project) =>
+        accountByProject.get(project.id) === id && !isJoined(projectRole(accounts, project))
     )
   );
   const options = milestonesLinkMethods({
@@ -1100,9 +1101,7 @@ function MilestonesAdmission({
       }
       disabled={disabled}
       onClick={() =>
-        void perform(() =>
-          links.setMilestonesProjectAdmission(id, pairing.localId, !pairing.admitted)
-        )
+        void perform(() => links.setMilestonesAdmission(id, pairing.localId, !pairing.admitted))
       }
     />
   );
@@ -1325,7 +1324,7 @@ function HabitPicker({
   const owners = projectAccounts(projects);
   const targets = projectOptions(
     projects.filter(
-      (project) => owners.get(project.id) === account && !isJoined(roleOf(accounts, project))
+      (project) => owners.get(project.id) === account && !isJoined(projectRole(accounts, project))
     )
   );
   if (!targets.length)

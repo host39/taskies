@@ -38,7 +38,10 @@ export function projectShare(accounts: Account[], project: Project | undefined) 
 }
 
 /** What the project's account may do in it; `undefined` while it is not shared. */
-export function roleOf(accounts: Account[], project: Project | undefined): ListRole | undefined {
+export function projectRole(
+  accounts: Account[],
+  project: Project | undefined
+): ListRole | undefined {
   return projectShare(accounts, project)?.role;
 }
 
@@ -53,7 +56,7 @@ export function joinedProjects(accounts: Account[]): string[] {
   );
 }
 
-export async function groupOf(account: Account, list: string): Promise<string | undefined> {
+export async function listGroupId(account: Account, list: string): Promise<string | undefined> {
   if (list === INBOX) return undefined;
   const { sharing, joined, shares } = readState(account.state);
   if (isJoined(shares?.[list]?.role)) return joined?.[list];
@@ -76,7 +79,7 @@ type Listed = { id: string; projectId?: string; parentId?: string | null };
 export function refusals(accounts: Account[], before: Snapshot, change: Change): Refusal[] {
   const roles = new Map<string, ListRole>();
   for (const project of before.projects) {
-    const role = roleOf(accounts, project);
+    const role = projectRole(accounts, project);
     if (role && isJoined(role)) roles.set(project.id, role);
   }
   if (!roles.size) return [];

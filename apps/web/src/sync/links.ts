@@ -77,7 +77,7 @@ type MilestonesCommit = {
   syncConfirmed?: boolean;
 };
 
-function confirmsMilestonesCompletion(pair: MilestonesPair, done: boolean) {
+function matchesCompletion(pair: MilestonesPair, done: boolean) {
   const { incoming, pending } = pair.completion ?? {};
   return incoming?.done === done || (pending !== undefined && (pending.localAt !== null) === done);
 }
@@ -743,7 +743,7 @@ export class Links {
     });
   }
 
-  setMilestonesProjectAdmission(id: string, localId: string, admitted: boolean) {
+  setMilestonesAdmission(id: string, localId: string, admitted: boolean) {
     return this.milestonesJob(id, undefined, async (signal) => {
       const pair = this.milestonesPair(id, localId);
       if (!pair || pair.pending) throw new PeerError("Finish linking both tasks first.");
@@ -822,7 +822,7 @@ export class Links {
         throw new PeerError("Choose a task or project from this Taskies account.");
       await this.verifyMilestones(id, binding, peer, signal);
       const draft = await this.startMilestonesPair(id, binding, selected, peer);
-      this.requireUnpairedMilestonesTask(id, draft);
+      this.rejectDuplicatePair(id, draft);
       signal.throwIfAborted();
       await this.saveMilestones(id, draft);
       this.sessions.delete(id);
@@ -830,7 +830,7 @@ export class Links {
     });
   }
 
-  private requireUnpairedMilestonesTask(id: string, draft: MilestonesPair) {
+  private rejectDuplicatePair(id: string, draft: MilestonesPair) {
     const pairs = this.milestonesPairs(id);
     if (
       pairs.some(
@@ -977,7 +977,7 @@ export class Links {
         throw new PeerError(
           "Review deletion sync while both linked leaf tasks are still available."
         );
-      this.requireNoPendingTaskEdit(id, localId);
+      this.rejectPendingEdit(id, localId);
       await this.commitMilestones(id, {
         ...pair,
         deletion: { taskies: taskies.seq, milestones: milestones.seq },
@@ -1016,7 +1016,7 @@ export class Links {
     return { peer, account, token, ownTarget, states: { taskies, milestones } };
   }
 
-  private requireNoPendingTaskEdit(id: string, localId: string) {
+  private rejectPendingEdit(id: string, localId: string) {
     if (this.sync.taskHasPendingChange(id, localId))
       throw new PeerError("Sync the pending Taskies edit before reviewing or applying a deletion.");
   }
@@ -1047,7 +1047,7 @@ export class Links {
     const direction = deletionDirection(reviewed, states);
     if (direction === "live") return false;
     if (direction === "taskies") {
-      this.requireNoPendingTaskEdit(id, pair.localId);
+      this.rejectPendingEdit(id, pair.localId);
       await account.deleteOwnPairedTask(token, ownTarget, reviewed.taskies);
       await waitForAccount(this.sync.run(id, true), signal);
     } else if (direction === "milestones") {
@@ -1706,7 +1706,7 @@ export class Links {
       await this.commitMilestones(
         id,
         { ...pair, sequence: row.seq, completion: { agreed: decision.done } },
-        { syncConfirmed: confirmsMilestonesCompletion(pair, decision.done) }
+        { syncConfirmed: matchesCompletion(pair, decision.done) }
       );
     });
   }

@@ -1,6 +1,6 @@
 import { listOf } from "@taskies/wasm";
 import { INBOX, isRemoteInbox, KINDS, type Kind, syncKey } from "@web/store/types";
-import { accountsFor } from "@web/sync/outbox";
+import { recordAccountIds } from "@web/sync/outbox";
 import type { Row, RunInput } from "@web/sync/types";
 
 type RecordRef = [Kind, string];
@@ -59,7 +59,7 @@ export function missingAfterRestore(
   const rows = KINDS.flatMap((kind): [Kind, Row][] =>
     (snapshot[kind] as Row[]).map((row) => [kind, row])
   );
-  const owners = accountsFor(rows, snapshot);
+  const owners = recordAccountIds(rows, snapshot);
   const candidates = new Map<string, RestoreCandidate>();
   const external = joinedRestoreRecords(input, joined);
   for (const [index, [kind, row]] of rows.entries()) {

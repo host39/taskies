@@ -1,6 +1,6 @@
 import { ProofDialog } from "@web/components/Accounts/TwoStep";
 import { mfaStatus, type Proof, stepUpOptions } from "@web/sync/auth";
-import { signInKey, signInKeysFor } from "@web/sync/webauthn";
+import { signInKey, supportsSignInKeys } from "@web/sync/webauthn";
 import { type ReactNode, useState } from "react";
 
 /** A factor prompt waiting for the person. */
@@ -36,7 +36,7 @@ export function useProof(
     const factors = status?.factors ?? [];
     const codes = status?.recoveryCodes ?? 0;
     const key =
-      factors.includes("webauthn") && signInKeysFor(url)
+      factors.includes("webauthn") && supportsSignInKeys(url)
         ? async () => ({ credential: await signInKey(await stepUpOptions(url, session)) })
         : undefined;
     return new Promise<Proof>((resolve, reject) =>

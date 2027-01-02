@@ -65,10 +65,10 @@ export interface Notifier {
 export const SNOOZE_MINUTES = 15;
 
 /** How often the timer checks. */
-const TICK = 30_000;
+const TICK_MS = 30_000;
 
 /** A ring mode that repeats rings a task again after this long. */
-const REPEAT = 60_000;
+const REPEAT_MS = 60_000;
 
 /** Rings of the five-times mode. */
 const FIVE = 5;
@@ -269,7 +269,7 @@ export class Reminders {
       this.check().catch((error: unknown) =>
         log("warn", "web.reminders.check.failed", { error: String(error) })
       );
-    }, TICK);
+    }, TICK_MS);
     this.check().catch((error: unknown) =>
       log("warn", "web.reminders.check.failed", { error: String(error) })
     );
@@ -530,10 +530,10 @@ export class Reminders {
       ringing.alarm.mode === "once" ? 1 : ringing.alarm.mode === "fiveTimes" ? FIVE : Infinity;
     // The last ring of five keeps its sound for one more minute.
     if (ringing.count >= limit) {
-      if (now - ringing.last >= REPEAT) this.drop(taskId);
+      if (now - ringing.last >= REPEAT_MS) this.drop(taskId);
       return;
     }
-    if (ringing.count > 0 && now - ringing.last < REPEAT) return;
+    if (ringing.count > 0 && now - ringing.last < REPEAT_MS) return;
     ringing.count += 1;
     ringing.last = now;
     const loud = ringing.alarm.mode !== "once";

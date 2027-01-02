@@ -1,6 +1,6 @@
 import { planDelete } from "@taskies/wasm";
 import type { Change, Snapshot } from "@web/store/types";
-import { accountsFor } from "@web/sync/outbox";
+import { recordAccountIds } from "@web/sync/outbox";
 
 export type DeletionTarget = { kind: "task" | "section" | "project"; id: string };
 
@@ -43,7 +43,7 @@ export function planDeletion(snapshot: Snapshot, target: DeletionTarget): Deleti
   return {
     target,
     name,
-    account: accountsFor([[targetRows, row]], snapshot)[0] ?? null,
+    account: recordAccountIds([[targetRows, row]], snapshot)[0] ?? null,
     change,
   };
 }

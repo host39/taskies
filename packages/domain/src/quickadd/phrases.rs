@@ -83,7 +83,7 @@ fn day_number(text: &str) -> Option<i8> {
         .iter()
         .find_map(|suffix| text.strip_suffix(suffix))
         .unwrap_or(text);
-    if digits.is_empty() || digits.len() > 2 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+    if digits.is_empty() || digits.len() > 2 || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }
     digits.parse().ok().filter(|day| (1..=31).contains(day))

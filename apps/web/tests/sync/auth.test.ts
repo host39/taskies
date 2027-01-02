@@ -30,7 +30,7 @@ import {
   type Proof,
   passwordKey,
   proven,
-  REKEY_WAIT,
+  REKEY_WAIT_MS,
   register,
   removeEmail,
   removeKey,
@@ -947,8 +947,8 @@ describe("rekey after a password sign-in", () => {
       const far = waiting("grant-6", new Date(Date.now() + 3_600_000).toISOString());
       const { fetcher } = server(started(), json(far, 202));
       const signed = await signIn(SERVER, { username: "jane", password: PASSWORD }, fetcher);
-      expect(delays).toEqual([REKEY_WAIT]);
-      expect(REKEY_WAIT).toBe(600_000);
+      expect(delays).toEqual([REKEY_WAIT_MS]);
+      expect(REKEY_WAIT_MS).toBe(600_000);
       signed.rekey?.drop();
       expect(FakeWorker.all[0]?.terminated).toBe(true);
 

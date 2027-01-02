@@ -203,7 +203,7 @@ function message(error: unknown): string {
 }
 
 function byOrder<T extends { order: number }>(items: T[]): T[] {
-  return [...items].sort((a, b) => a.order - b.order);
+  return [...items].sort((left, right) => left.order - right.order);
 }
 
 function nextOrder(items: { order: number }[]): number {
@@ -231,7 +231,9 @@ export class Workspace {
       filters: byOrder(snapshot.filters),
       views: snapshot.views,
       settings: snapshot.settings,
-      timeEntries: [...snapshot.timeEntries].sort((a, b) => a.startedAt - b.startedAt),
+      timeEntries: [...snapshot.timeEntries].sort(
+        (left, right) => left.startedAt - right.startedAt
+      ),
       attachments: [...snapshot.attachments].sort((a, b) => a.createdAt - b.createdAt),
       undo: null,
       error: recovery.warning,

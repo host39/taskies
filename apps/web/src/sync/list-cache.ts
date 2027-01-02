@@ -131,7 +131,7 @@ function capture(
     if (!current || metadata.get(syncKey(account, row.kind, row.id)) !== version(row)) {
       throw new Error(SYNC_FIRST);
     }
-    const decoded = decode(row, groups.keyFor(group, row.data.shared.kid), list);
+    const decoded = decode(row, groups.groupKey(group, row.data.shared.kid), list);
     if (!same(splitShared(row.kind, current).shared, decoded)) throw new Error(SYNC_FIRST);
   }
   if (existing && BigInt(scope.boundary) < BigInt(existing.boundary)) throw new Error(CHANGED);

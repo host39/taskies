@@ -45,7 +45,7 @@ const DAYS = 7;
 const LIMIT = 50;
 
 /** Waits this long after a change before scheduling again, so typing does not reschedule. */
-const SETTLE = 2_000;
+const SETTLE_MS = 2_000;
 
 /** One alarm as the Android `alarms` plugin takes it. */
 export type Scheduled = {
@@ -407,7 +407,7 @@ export class MobileSchedule {
     this.stops = [];
   }
 
-  private soon(delay = SETTLE): void {
+  private soon(delay = SETTLE_MS): void {
     clearTimeout(this.timer);
     this.timer = setTimeout(() => {
       this.schedule().catch((error: unknown) =>

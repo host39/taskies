@@ -9,7 +9,7 @@ export async function accountRequest(
   fetcher: Fetch,
   address: string,
   init: RequestInit,
-  timeout = 30_000
+  timeoutMs = 30_000
 ): Promise<Response> {
   const url = new URL(address);
   const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
@@ -20,7 +20,7 @@ export async function accountRequest(
     /[\\\p{Cc}]/u.test(address)
   )
     throw new TypeError("Use the final secure server address.");
-  const deadline = AbortSignal.timeout(timeout);
+  const deadline = AbortSignal.timeout(timeoutMs);
   const signal = init.signal ? AbortSignal.any([init.signal, deadline]) : deadline;
   signal.throwIfAborted();
   const options = { ...init, signal, redirect: "error", maxRedirections: 0 } as const;

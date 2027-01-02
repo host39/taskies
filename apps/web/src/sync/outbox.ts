@@ -29,7 +29,7 @@ function members(snapshot: Snapshot, withTasks: boolean): Members {
 }
 
 /** The account of each `[kind, row]`, `null` for a record that is local or missing. */
-export function accountsFor(
+export function recordAccountIds(
   rows: [Kind, Row | undefined][],
   snapshot: Snapshot
 ): (string | null)[] {
@@ -82,11 +82,11 @@ export function outboxEntries(
     }
     return rows.get(id);
   };
-  const old = accountsFor(
+  const old = recordAccountIds(
     touched.map(([kind, id]) => [kind, find(before, kind, id)]),
     before
   );
-  const now = accountsFor(
+  const now = recordAccountIds(
     touched.map(([kind, id]) => [kind, find(after, kind, id)]),
     after
   );

@@ -15,7 +15,7 @@ import {
   verifyCode,
   verifyKey,
 } from "@web/sync/auth";
-import { signInKey, signInKeysFor } from "@web/sync/webauthn";
+import { signInKey, supportsSignInKeys } from "@web/sync/webauthn";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 
 type SecondStepProps = {
@@ -100,7 +100,7 @@ export function SecondStep({
   return (
     <Verify
       step={step}
-      keys={signInKeysFor(url, keys)}
+      keys={supportsSignInKeys(url, keys)}
       onCode={(code) => attempt(() => verifyCode(url, step.challenge, code))}
       onKey={() =>
         attempt(async () => {

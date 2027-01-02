@@ -25,7 +25,9 @@ export class CalendarIds {
     const state = readState(account.state);
     this.state = state;
     const owned = new Set(
-      snapshot.projects.filter((p) => p.account === account.id).map((p) => p.id)
+      snapshot.projects
+        .filter((project) => project.account === account.id)
+        .map((project) => project.id)
     );
     this.tasks = new Map(
       snapshot.tasks.filter((t) => owned.has(t.projectId)).map((t) => [t.id, t])

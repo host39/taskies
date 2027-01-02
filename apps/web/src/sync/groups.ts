@@ -475,7 +475,7 @@ export class Groups {
     return key;
   }
 
-  keyFor(id: string, kid: string): DataKey {
+  groupKey(id: string, kid: string): DataKey {
     return this.lists.key(id, kid);
   }
 
@@ -558,7 +558,7 @@ export class Groups {
     const group = this.requireGroup(project.group);
     if (!group.people.some((person) => person.manager && person.account === owner)) throw problem;
     try {
-      const key = this.keyFor(project.group, project.shared.kid);
+      const key = this.groupKey(project.group, project.shared.kid);
       return (openPart(key, "shared", "projects", list, project.shared) as Project).name;
     } catch {
       throw problem;
