@@ -9,31 +9,31 @@ use tauri::{AppHandle, Runtime};
 /// One ringing task.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Reminder {
-    pub task_id: String,
-    pub title: String,
-    pub body: String,
+pub(crate) struct Reminder {
+    task_id: String,
+    title: String,
+    body: String,
     /// Stays on screen until handled (the five-times and nonstop ring modes).
-    pub sticky: bool,
+    sticky: bool,
     /// Binds actions to the occurrence that raised the reminder.
     #[cfg(target_os = "linux")]
-    pub occurrence: Option<String>,
+    occurrence: Option<String>,
 }
 
 /// What the person pressed, or a notification dismissal.
 #[cfg(target_os = "linux")]
 #[derive(Clone, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Action {
-    pub task_id: String,
-    pub action: &'static str,
-    pub occurrence: Option<String>,
+struct Action {
+    task_id: String,
+    action: &'static str,
+    occurrence: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub notification_id: Option<String>,
+    notification_id: Option<String>,
 }
 
 #[cfg(target_os = "linux")]
-pub const EVENT: &str = "reminder-action";
+const EVENT: &str = "reminder-action";
 
 #[cfg(target_os = "linux")]
 static NEXT_NOTIFICATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -51,7 +51,10 @@ fn action(key: &str) -> &'static str {
 }
 
 #[tauri::command]
-pub async fn notify<R: Runtime>(app: AppHandle<R>, reminder: Reminder) -> Result<(), String> {
+pub(crate) async fn notify<R: Runtime>(
+    app: AppHandle<R>,
+    reminder: Reminder,
+) -> Result<(), String> {
     show(app, reminder).map_err(|error| {
         tracing::warn!(error = %error, "native.notify.failed");
         "The notification could not be shown.".to_owned()
@@ -60,7 +63,7 @@ pub async fn notify<R: Runtime>(app: AppHandle<R>, reminder: Reminder) -> Result
 
 /// A summary is plain notification text, independent from any task action.
 #[tauri::command]
-pub async fn notify_summary(body: String) -> Result<(), String> {
+pub(crate) async fn notify_summary(body: String) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     let body = body
         .replace('&', "&amp;")

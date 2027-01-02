@@ -26,7 +26,7 @@ fn set(headless: Option<Arc<Headless>>) {
     reason = "JNI requires an unmangled symbol for this Kotlin entry point"
 )]
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_taskies_SyncNative_keys<'local>(
+pub(crate) extern "system" fn Java_app_taskies_SyncNative_keys<'local>(
     mut env: jni_keyring::JNIEnv<'local>,
     _class: jni_keyring::objects::JClass<'local>,
     context: jni_keyring::objects::JObject<'local>,
@@ -44,7 +44,7 @@ pub extern "system" fn Java_app_taskies_SyncNative_keys<'local>(
     reason = "JNI requires an unmangled symbol for this Kotlin entry point"
 )]
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_taskies_SyncNative_openStore<'local>(
+pub(crate) extern "system" fn Java_app_taskies_SyncNative_openStore<'local>(
     mut env: EnvUnowned<'local>,
     _class: JClass<'local>,
     data: JString<'local>,
@@ -79,7 +79,7 @@ pub extern "system" fn Java_app_taskies_SyncNative_openStore<'local>(
     reason = "JNI requires an unmangled symbol for this Kotlin entry point"
 )]
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_taskies_SyncNative_close<'local>(
+pub(crate) extern "system" fn Java_app_taskies_SyncNative_close<'local>(
     _env: EnvUnowned<'local>,
     _class: JClass<'local>,
 ) {
@@ -92,7 +92,7 @@ pub extern "system" fn Java_app_taskies_SyncNative_close<'local>(
     reason = "JNI requires an unmangled symbol for this Kotlin entry point"
 )]
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_taskies_SyncNative_invoke<'local>(
+pub(crate) extern "system" fn Java_app_taskies_SyncNative_invoke<'local>(
     mut env: EnvUnowned<'local>,
     _class: JClass<'local>,
     command: JString<'local>,
@@ -118,7 +118,7 @@ pub extern "system" fn Java_app_taskies_SyncNative_invoke<'local>(
     reason = "JNI requires an unmangled symbol for this Kotlin entry point"
 )]
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_taskies_SyncNative_asset<'local>(
+pub(crate) extern "system" fn Java_app_taskies_SyncNative_asset<'local>(
     mut env: EnvUnowned<'local>,
     _class: JClass<'local>,
     path: JString<'local>,
@@ -139,7 +139,7 @@ pub extern "system" fn Java_app_taskies_SyncNative_asset<'local>(
     reason = "JNI requires an unmangled symbol for this Kotlin entry point"
 )]
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_taskies_SyncNative_policy<'local>(
+pub(crate) extern "system" fn Java_app_taskies_SyncNative_policy<'local>(
     mut env: EnvUnowned<'local>,
     _class: JClass<'local>,
 ) -> JString<'local> {

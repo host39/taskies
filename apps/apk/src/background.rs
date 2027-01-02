@@ -18,7 +18,7 @@ use taskies_native::backups::run::{Outcome, due};
     reason = "JNI requires an unmangled symbol for this Kotlin entry point"
 )]
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_taskies_BackupNative_run<'local>(
+pub(crate) extern "system" fn Java_app_taskies_BackupNative_run<'local>(
     mut env: EnvUnowned<'local>,
     _class: JClass<'local>,
     data: JString<'local>,

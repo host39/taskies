@@ -8,12 +8,12 @@ use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, Manager, Runtime, State, Window, WindowEvent};
 
 /// The event the tray's Stop timer sends to the web app.
-pub const TIMER_STOP: &str = "timer-stop";
+const TIMER_STOP: &str = "timer-stop";
 
 /// The tray's Stop timer item, enabled while a timer runs.
-pub struct StopItem<R: Runtime>(pub MenuItem<R>);
+pub(crate) struct StopItem<R: Runtime>(MenuItem<R>);
 
-pub fn create<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
+pub(crate) fn create<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "show", "Show Taskies", true, None::<&str>)?;
     let add = MenuItem::with_id(app, "add", "Add task", true, None::<&str>)?;
     let stop = MenuItem::with_id(app, "stop", "Stop timer", false, None::<&str>)?;
@@ -54,7 +54,7 @@ pub fn create<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
 
 /// Closing the main window hides it; the tray brings it back. The capture window hides when it
 /// loses focus.
-pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
+pub(crate) fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
     if let WindowEvent::Focused(focused) = event {
         crate::capture::on_blur(window, *focused);
     }
@@ -70,7 +70,7 @@ pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
 
 /// Shows a running timer next to the tray icon (`"Write report 0:25"`), or clears it with `null`.
 #[tauri::command]
-pub fn tray_timer<R: Runtime>(
+pub(crate) fn tray_timer<R: Runtime>(
     app: AppHandle<R>,
     stop: State<'_, StopItem<R>>,
     label: Option<String>,

@@ -400,7 +400,10 @@ jobs:
         working-directory: apps/apk/gen/android
         run: |
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
-          bash gradlew :app:lint
+          if ! bash gradlew :app:lint; then
+            if [[ -f app/build/reports/lint.txt ]]; then cat app/build/reports/lint.txt; fi
+            exit 1
+          fi
 
       - name: Lint Android Rust
         if: ${{ !cancelled() && (steps.apk.outcome == 'success' || steps.release-apk.outcome == 'success') }}

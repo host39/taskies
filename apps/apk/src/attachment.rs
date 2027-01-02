@@ -2,9 +2,9 @@ use tauri::ipc::Request;
 use tauri::plugin::{Builder, PluginHandle, TauriPlugin};
 use tauri::{AppHandle, Manager, Runtime, State, Wry};
 
-pub struct Opener<R: Runtime>(PluginHandle<R>);
+pub(crate) struct Opener<R: Runtime>(PluginHandle<R>);
 
-pub fn init<R: Runtime>() -> TauriPlugin<R> {
+pub(crate) fn init<R: Runtime>() -> TauriPlugin<R> {
     Builder::new("attachment")
         .setup(|app, api| {
             app.manage(Opener(
@@ -16,7 +16,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
 }
 
 #[tauri::command]
-pub async fn open_attachment(
+pub(crate) async fn open_attachment(
     app: AppHandle,
     opener: State<'_, Opener<Wry>>,
     request: Request<'_>,

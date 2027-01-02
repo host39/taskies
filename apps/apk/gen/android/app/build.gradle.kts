@@ -49,7 +49,7 @@ android {
     }
     lint {
         textReport = true
-        textOutput = file("stdout")
+        textOutput = layout.buildDirectory.file("reports/lint.txt").get().asFile
     }
     buildTypes {
         getByName("debug") {

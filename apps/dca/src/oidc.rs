@@ -7,7 +7,7 @@
 //! One listener at a time: a new sign-in stops the one before. A listener nobody answers stops
 //! after 15 minutes, the web app's limit for a flow.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Emitter, Runtime, State};
@@ -45,11 +45,11 @@ main { max-width: 22rem; padding: 1.5rem; text-align: center; }
 
 /// The listener waiting for the browser, if any.
 #[derive(Default)]
-pub struct Listener(Mutex<Option<Arc<tiny_http::Server>>>);
+pub(crate) struct Listener(Mutex<Option<Arc<tiny_http::Server>>>);
 
 /// Starts listening on a free loopback port and returns the port.
 #[tauri::command]
-pub fn oidc_listen<R: Runtime>(
+pub(crate) fn oidc_listen<R: Runtime>(
     app: AppHandle<R>,
     listener: State<'_, Listener>,
 ) -> Result<u16, String> {
@@ -63,7 +63,7 @@ pub fn oidc_listen<R: Runtime>(
     let previous = listener
         .0
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .unwrap_or_else(PoisonError::into_inner)
         .replace(http.clone());
     if let Some(previous) = previous {
         previous.unblock();
@@ -86,10 +86,8 @@ fn wait(http: &tiny_http::Server, port: u16) -> Option<String> {
     let deadline = Instant::now() + WAIT;
     loop {
         let left = deadline.checked_duration_since(Instant::now())?;
-        let request = match http.recv_timeout(left) {
-            Ok(Some(request)) => request,
-            // Timed out, or unblocked by a newer sign-in.
-            Ok(None) | Err(_) => return None,
+        let Ok(Some(request)) = http.recv_timeout(left) else {
+            return None;
         };
         let url = redirect(request.method(), request.url(), port);
         let response = match url {

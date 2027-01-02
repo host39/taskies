@@ -107,5 +107,5 @@ pub async fn key_remove(entry: String) -> Result<(), String> {
 }
 
 #[cfg(all(test, target_os = "linux"))]
-#[path = "../tests/keys.rs"]
+#[path = "../tests/keys/secret_service.rs"]
 mod tests;
