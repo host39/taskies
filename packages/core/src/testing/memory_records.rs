@@ -265,14 +265,21 @@ impl RecordRepository for MemoryRecords {
         Ok(groups.into_iter().collect())
     }
 
-    async fn snapshot(&self, user: Uuid) -> DomainResult<Vec<Record>> {
-        Ok(self
+    async fn snapshot(&self, user: Uuid, limit: u64) -> DomainResult<Option<Vec<Record>>> {
+        let records: Vec<_> = self
             .lock()
             .rows
             .iter()
             .filter(|((owner, _, _), record)| *owner == user && record.data.is_some())
             .map(|(_, record)| record.clone())
-            .collect())
+            .collect();
+        let bytes: usize = records
+            .iter()
+            .filter_map(|record| {
+                Some(record.data.as_ref()?.to_string().len() + record.id.len() + 128)
+            })
+            .sum();
+        Ok((bytes as u64 <= limit).then_some(records))
     }
 
     async fn ids(&self, user: Uuid, kind: Kind) -> DomainResult<Vec<String>> {

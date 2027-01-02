@@ -296,7 +296,7 @@ async fn paired_task_tombstone_keeps_only_leaf_proof(
             .iter()
             .any(|column| column.name == "paired_deletion")
     );
-    assert!(records.snapshot(owner).await?.is_empty());
+    assert!(records.snapshot(owner, 0).await?.is_some());
 
     let retry = service
         .sync(owner, 0, vec![delete(&deleted, "leaf")])

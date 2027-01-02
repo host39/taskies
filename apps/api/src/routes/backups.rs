@@ -83,9 +83,9 @@ pub async fn configure(
     security(("bearerAuth" = [])),
     responses(
         (status = CREATED, description = "The new backup", body = DetailsResponse<BackupInfo>),
-        (status = UNPROCESSABLE_ENTITY, description = "Encryption is incomplete or the vault changed (`BACKUP_ENCRYPTION_PENDING`, `BACKUP_ACCOUNT_CHANGED`)", body = ErrorResponse),
+        (status = UNPROCESSABLE_ENTITY, description = "Encryption is incomplete, the vault changed or the account has too much data (`BACKUP_ENCRYPTION_PENDING`, `BACKUP_ACCOUNT_CHANGED`, `BACKUP_TOO_LARGE`)", body = ErrorResponse),
         (status = UNAUTHORIZED, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
-        (status = TOO_MANY_REQUESTS, description = "Another backup was taken a moment ago (`BACKUP_RATE_LIMITED`)", body = ErrorResponse),
+        (status = TOO_MANY_REQUESTS, description = "Another backup was taken a moment ago or the server is busy with one (`BACKUP_RATE_LIMITED`)", body = ErrorResponse),
         (status = SERVICE_UNAVAILABLE, description = "Server backups are off (`BACKUPS_OFF`)", body = ErrorResponse),
     )
 )]
@@ -145,8 +145,8 @@ pub async fn preview(
     params(("id" = String, Path, description = "The backup's id")),
     request_body = RestoreRequest,
     responses(
-        (status = TOO_MANY_REQUESTS, description = "A backup or restore is running or a restore was recent (`BACKUP_RATE_LIMITED`)", body = ErrorResponse),
-        (status = UNPROCESSABLE_ENTITY, description = "Encryption is incomplete or the account changed (`BACKUP_ENCRYPTION_PENDING`, `BACKUP_ACCOUNT_CHANGED`)", body = ErrorResponse),
+        (status = TOO_MANY_REQUESTS, description = "A backup or restore of any account is running or a restore was recent (`BACKUP_RATE_LIMITED`)", body = ErrorResponse),
+        (status = UNPROCESSABLE_ENTITY, description = "Encryption is incomplete, the account changed or has too much data (`BACKUP_ENCRYPTION_PENDING`, `BACKUP_ACCOUNT_CHANGED`, `BACKUP_TOO_LARGE`)", body = ErrorResponse),
         (status = OK, description = "Restored", body = DetailsResponse<RestoreResult>),
         (status = BAD_REQUEST, description = "`confirm` is not `true` (`VALIDATION_ERROR`)", body = ErrorResponse),
         (status = UNAUTHORIZED, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),

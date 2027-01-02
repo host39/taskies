@@ -29,7 +29,7 @@ async fn runtime_connections_enforce_deadlines_and_recover(
     let records = SqlxRecordRepository::new(pool.clone());
     let started = Instant::now();
     let error = records
-        .snapshot(Uuid::nil())
+        .snapshot(Uuid::nil(), 0)
         .await
         .expect_err("pool stays full");
     assert_eq!(error.code(), "DATABASE_BUSY");

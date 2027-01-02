@@ -28,6 +28,9 @@ pub enum BackupError {
     /// The JSON does not have the shape the format describes.
     #[error("The backup is damaged: {0}")]
     Invalid(String),
+    /// The data and files pass the limits of an archive.
+    #[error("There is more data than a backup can hold.")]
+    TooLarge,
     /// Writing the archive or encrypting it failed.
     #[error("Could not write the backup: {0}")]
     Write(String),

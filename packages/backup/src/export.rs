@@ -242,14 +242,12 @@ fn write(
         data: FileEntry::new(DATA_PATH.to_owned(), &data_bytes),
         attachments: entries,
     };
-    check_sizes(&manifest).map_err(BackupError::write)?;
+    check_sizes(&manifest).map_err(|_| BackupError::TooLarge)?;
     let mut manifest_bytes = serde_json::to_vec_pretty(&manifest).map_err(BackupError::write)?;
     manifest_bytes.push(b'\n');
 
     if manifest_bytes.len() as u64 > MANIFEST_LIMIT {
-        return Err(BackupError::Write(
-            "The manifest exceeds the backup size limit.".to_owned(),
-        ));
+        return Err(BackupError::TooLarge);
     }
     let mut files = vec![
         Entry {

@@ -189,12 +189,15 @@ async fn a_valid_envelope_for_another_task_cannot_authorize_a_paired_write() {
         .expect("opaque seed")
         .accepted[0]
         .seq;
-    let before = records.snapshot(owner).await.expect("snapshot");
+    let before = records.snapshot(owner, u64::MAX).await.expect("snapshot");
     assert!(
         matches!(service.delete_paired_task(owner,target("leaf"),base).await,
         Err(DomainError::BusinessRule {rule_code,..}) if rule_code == "PAIRED_DELETE_UNAVAILABLE")
     );
-    assert_eq!(records.snapshot(owner).await.expect("unchanged"), before);
+    assert_eq!(
+        records.snapshot(owner, u64::MAX).await.expect("unchanged"),
+        before
+    );
 }
 
 struct List {
@@ -297,13 +300,20 @@ impl List {
     }
 
     async fn refused(&self, base: i64) {
-        let before = self.records.snapshot(self.owner).await.expect("snapshot");
+        let before = self
+            .records
+            .snapshot(self.owner, u64::MAX)
+            .await
+            .expect("snapshot");
         assert!(matches!(
             self.service.update_paired_completion(self.owner, complete("leaf", base)).await,
             Err(DomainError::BusinessRule { rule_code,.. }) if rule_code == "COMPLETION_SYNC_UNAVAILABLE"
         ));
         assert_eq!(
-            self.records.snapshot(self.owner).await.expect("unchanged"),
+            self.records
+                .snapshot(self.owner, u64::MAX)
+                .await
+                .expect("unchanged"),
             before
         );
     }
