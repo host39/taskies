@@ -133,6 +133,17 @@ describe("RSAuth sharing routes", () => {
 });
 
 describe("Taskies sharing routes", () => {
+  test.each(["{}", "<html>Unexpected proxy page</html>"])(
+    "reports a readable error for an unexpected successful answer %s",
+    async (body) => {
+      const sharing = new Sharing(input.account.url, "token", async () => new Response(body));
+      await expect(sharing.members("list")).rejects.toMatchObject({
+        name: "SyncError",
+        message: "The server sent an answer this app does not understand.",
+      });
+    }
+  );
+
   test("declines all invitations in one authenticated account request", async () => {
     const sharing = new Sharing(input.account.url, "token", async (url, init) => {
       expect(new URL(url).pathname).toBe("/api/v1/invitations");

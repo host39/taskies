@@ -20,7 +20,7 @@ import type {
   VaultRotation,
 } from "@taskies/wasm/crypto";
 import { baseUrl } from "@web/sync/auth";
-import { accountRequest } from "@web/sync/request";
+import { accountRequest, responseData } from "@web/sync/request";
 import { type Fetch, SyncError, type Vault, type VaultInput } from "@web/sync/types";
 import { z } from "zod";
 
@@ -102,9 +102,7 @@ async function failure(response: Response): Promise<VaultFailure> {
 /** The checked JSON of an answer. */
 export async function parsed<T>(response: Response, schema: z.ZodType<T>): Promise<T> {
   if (!response.ok) throw await failure(response);
-  const result = schema.safeParse(await response.json().catch(() => undefined));
-  if (result.success) return result.data;
-  throw new SyncError("The server sent an answer this app does not understand.", "error");
+  return responseData(response, schema);
 }
 
 /** Checks an answer that says nothing. */

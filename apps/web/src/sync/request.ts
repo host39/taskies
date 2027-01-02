@@ -1,4 +1,5 @@
-import type { Fetch } from "@web/sync/types";
+import { type Fetch, SyncError } from "@web/sync/types";
+import type { z } from "zod";
 
 // The API can spend ten minutes on a transfer before sending its response.
 export const TRANSFER_REQUEST_TIMEOUT_MS = 11 * 60_000;
@@ -29,4 +30,14 @@ export async function accountRequest(
     throw new TypeError("Use the final server address instead of a redirect.");
   }
   return response;
+}
+
+export async function responseData<T>(
+  response: Response,
+  schema: z.ZodType<T>,
+  invalid = "The server sent an answer this app does not understand."
+): Promise<T> {
+  const result = schema.safeParse(await response.json().catch(() => undefined));
+  if (result.success) return result.data;
+  throw new SyncError(invalid, "error");
 }
