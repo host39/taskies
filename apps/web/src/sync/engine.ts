@@ -134,6 +134,30 @@ export type SyncState = {
   status: Record<string, AccountStatus>;
 };
 
+export class UnsentAccountChanges extends Error {
+  constructor(
+    private readonly account: string,
+    private readonly changes: ReadonlyMap<string, number | string>
+  ) {
+    super(
+      `Confirm discarding ${changes.size} unsent ${changes.size === 1 ? "change" : "changes"}.`
+    );
+  }
+
+  get count(): number {
+    return this.changes.size;
+  }
+
+  includes(account: string, changes: ReadonlyMap<string, number | string>): boolean {
+    return (
+      this.account === account &&
+      [...changes].every(([id, version]) => this.changes.get(id) === version)
+    );
+  }
+}
+
+type RemovalOptions = { keep: boolean; davx: boolean; reviewed?: UnsentAccountChanges };
+
 export type Options = {
   now?: () => number;
   id?: () => string;
@@ -1816,17 +1840,26 @@ export class Sync {
     else await this.endSession(account);
   }
 
-  /**
-   * Disconnects an account. Its projects stay on the device as local ones (`keep`) or are
-   * deleted from it; nothing changes on the server or in other accounts.
-   */
-  async removeAccount(id: string, keep: boolean): Promise<void> {
+  /** Disconnects the account here. Deleting its local projects requires reviewing any unsent work. */
+  async removeAccount(id: string, keep: boolean, reviewed?: UnsentAccountChanges): Promise<void> {
     for (let move = this.finishingFor(id); move; move = this.finishingFor(id)) await move;
     const removed = this.account(id);
     const davx = removed?.kind === "davx";
     if (this.credentialsLocked && !davx) throw new Error(this.credentialsLocked);
-    await this.disconnectAccount(removed);
-    await this.detachAccount(id, { keep, davx });
+    if (!keep && !reviewed) {
+      await this.idle(id);
+      await this.run(id, true);
+    }
+    // A kept project needs its local link references removed while it still belongs to the account.
+    if (keep) await this.disconnectAccount(removed);
+    await this.detachAccount(id, { keep, davx, reviewed });
+    if (!keep) {
+      this.secrets.delete(id);
+      await this.disconnectAccount(removed).catch(async (error: unknown) => {
+        if (removed && !davx) await this.endSession(removed);
+        log("warn", "web.sync.account.cleanup-failed", { error: message(error) });
+      });
+    }
     for (const [key, entry] of this.outbox) if (entry.account === id) this.outbox.delete(key);
     for (const key of this.accountMeta(id)) {
       this.meta.delete(key);
@@ -1847,10 +1880,7 @@ export class Sync {
     this.set({ accounts: this.state.accounts.filter((account) => account.id !== id), status });
   }
 
-  private async detachAccount(
-    id: string,
-    options: { keep: boolean; davx: boolean }
-  ): Promise<void> {
+  private async detachAccount(id: string, options: RemovalOptions): Promise<void> {
     for (let attempt = 0; attempt < SETTLEMENT_ATTEMPTS; attempt++) {
       const saved = await this.store.readSync();
       if (!saved.device.accounts.some((row) => row.id === id)) return;
@@ -1865,11 +1895,15 @@ export class Sync {
 
   private async removeSavedAccount(
     id: string,
-    { keep, davx }: { keep: boolean; davx: boolean },
+    { keep, davx, reviewed }: RemovalOptions,
     { snapshot, device, revision }: Awaited<ReturnType<Store["readSync"]>>
   ): Promise<boolean> {
     reviewStored(snapshot);
     const owned = this.workspace.accountRecords(id, snapshot);
+    const queued = device.outbox.filter((entry) => entry.account === id);
+    if (!keep) {
+      await this.requireReviewedRemoval(id, queued, owned, snapshot, device.meta, reviewed);
+    }
     const projects = new Set(owned.projects?.delete ?? []);
     const change: Change = keep
       ? {
@@ -1890,7 +1924,7 @@ export class Sync {
       if (next.defaultAccount === id) delete next.defaultAccount;
       change.settings = { put: [next] };
     }
-    const outbox = device.outbox.filter((entry) => entry.account === id).map(({ id }) => id);
+    const outbox = queued.map(({ id }) => id);
     const meta = device.meta
       .filter(({ id: key, move }) => key.startsWith(`${id}|`) || move?.destination === id)
       .map(({ id }) => id);
@@ -1905,6 +1939,35 @@ export class Sync {
       revision
     );
     return stored !== null;
+  }
+
+  private async requireReviewedRemoval(
+    account: string,
+    queued: OutboxEntry[],
+    owned: Change,
+    snapshot: Snapshot,
+    meta: SyncMeta[],
+    reviewed?: UnsentAccountChanges
+  ): Promise<void> {
+    const changes = new Map<string, number | string>(
+      queued.map(({ id, version }) => [id, version])
+    );
+    const attachments = owned.attachments?.delete ?? [];
+    if (attachments.length) {
+      // The record may have synced even though its file is still only on this device.
+      const local = new Set(await this.store.blobIds());
+      const confirmed = new Set(meta.map(({ id }) => id));
+      const ids = new Set(attachments);
+      for (const { id, sha256 } of snapshot.attachments) {
+        if (!ids.has(id) || !local.has(id) || changes.has(syncKey(account, "attachments", id)))
+          continue;
+        const key = blobKey(account, id);
+        if (!confirmed.has(key)) changes.set(key, sha256);
+      }
+    }
+    if (changes.size && !reviewed?.includes(account, changes)) {
+      throw new UnsentAccountChanges(account, changes);
+    }
   }
 
   // End-to-end encryption (`docs/e2ee.md`)

@@ -461,7 +461,7 @@ The canonical Inbox and unassigned projects are local. Projects and their descen
 
 Status: **Supported**.
 
-Removing a connection offers to keep its records locally or remove those records from the current device. Neither choice deletes the remote account or changes another device. Other connections and their records are preserved. Signing out or losing a session blocks network operations for that connection while preserving records, pending edits, and the option to sign in again. A visible error identifies the connection affected. A failed connection can be retried independently.
+Removing a connection offers to keep its records locally or remove those records from the current device. Before removing local records, try to sync the connection. Count any remaining unsent changes or files and require a second confirmation. If another tab saves an unsent change before removal commits, review the new change before discarding it. The removal itself affects only this device and keeps the remote account. The last sync can publish pending work. Other connections and their records are preserved. Signing out or losing a session blocks network operations for that connection while preserving records, pending edits, and the option to sign in again. A visible error identifies the connection affected. A failed connection can be retried independently.
 
 ### F-104 — Server Setup and Registration
 

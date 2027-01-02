@@ -18,7 +18,7 @@ import {
   stampEntries,
 } from "@web/store/types";
 import { davxState } from "@web/sync/davx";
-import { Sync } from "@web/sync/engine";
+import { Sync, UnsentAccountChanges } from "@web/sync/engine";
 import { NativeKeys } from "@web/sync/keys";
 import { Workspace } from "@web/workspace/workspace";
 
@@ -541,8 +541,16 @@ for (const keep of [true, false]) {
       const task = await workspace.addTask({ projectId: project.id, title: "Book tickets" });
       expect(sync.pending(account.id)).toBeGreaterThan(0);
 
+      const review = keep
+        ? undefined
+        : await sync.removeAccount(account.id, false).catch((error: unknown) => error);
+      if (!keep) expect(review).toBeInstanceOf(UnsentAccountChanges);
       commands.length = writes.length = 0;
-      await sync.removeAccount(account.id, keep);
+      await sync.removeAccount(
+        account.id,
+        keep,
+        review instanceof UnsentAccountChanges ? review : undefined
+      );
       expect(commands).toEqual(["store_load_device", "store_write"]);
       expect(writes[0]).not.toHaveProperty("secrets");
       expect(sync.account(account.id)).toBeUndefined();
