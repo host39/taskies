@@ -15,6 +15,7 @@ import {
   isJoined,
   type ListMember,
   type ListRole,
+  personLabel,
 } from "@web/sync/shares";
 import { type FormEvent, useCallback, useEffect, useId, useState } from "react";
 import { LuUserMinus } from "react-icons/lu";
@@ -68,6 +69,12 @@ function People({ account, project, onClose, onLeft }: Omit<ShareDialogProps, "o
   const [members, setMembers] = useState<ListMember[]>();
   const [problem, setProblem] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const targetName = asking
+    ? personLabel(
+        asking.target.name,
+        "username" in asking.target ? asking.target.username : undefined
+      )
+    : "";
 
   const attempt = useCallback(async (action: () => Promise<void>): Promise<boolean> => {
     setBusy(true);
@@ -251,11 +258,9 @@ function People({ account, project, onClose, onLeft }: Omit<ShareDialogProps, "o
           {!locked && asking && (
             <KeyCheck
               key={asking.person.code}
-              name={asking.target.name}
+              name={targetName}
               person={asking.person}
-              confirm={
-                asking.kind === "compare" ? "Mark as Compared" : `Share with ${asking.target.name}`
-              }
+              confirm={asking.kind === "compare" ? "Mark as Compared" : `Share with ${targetName}`}
               busy={busy}
               onAccept={() => confirm(asking)}
               onCancel={() => setAsking(undefined)}
@@ -263,70 +268,73 @@ function People({ account, project, onClose, onLeft }: Omit<ShareDialogProps, "o
           )}
           {members && members.length > 0 && (
             <ul aria-label="People" className="divide-y divide-line border-y border-line">
-              {members.map((member) => (
-                <li key={member.id} className="flex min-h-12 items-center gap-3 py-1.5 text-sm">
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate">
-                      {member.name}
-                      {member.you && <span className="text-muted"> (you)</span>}
-                      {!member.joined && <span className="text-muted"> (invited)</span>}
-                    </p>
-                    {!locked && keys?.people?.has(member.id) && (
-                      <button
-                        type="button"
-                        className="text-xs font-medium text-accent hover:underline pointer-coarse:min-h-11"
-                        aria-label={`Compare Code with ${member.name}`}
-                        disabled={busy}
-                        onClick={() => {
-                          const person = keys.people?.get(member.id);
-                          if (person) setAsking({ kind: "compare", person, target: member });
-                        }}
-                      >
-                        {keys.people.get(member.id)?.familiarity === "verified"
-                          ? "Compared"
-                          : "Not Compared"}
-                      </button>
-                    )}
-                  </div>
-                  {joined || member.role === "owner" ? (
-                    <span className="text-muted">{ROLE_NAME[member.role]}</span>
-                  ) : (
-                    <>
-                      {keys?.lacking.includes(member.id) && asking?.target.id !== member.id && (
+              {members.map((member) => {
+                const name = personLabel(member.name, member.username);
+                return (
+                  <li key={member.id} className="flex min-h-12 items-center gap-3 py-1.5 text-sm">
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate">
+                        {name}
+                        {member.you && <span className="text-muted"> (you)</span>}
+                        {!member.joined && <span className="text-muted"> (invited)</span>}
+                      </p>
+                      {!locked && keys?.people?.has(member.id) && (
                         <button
                           type="button"
-                          className="outline-button h-8 px-3 pointer-coarse:h-11"
+                          className="text-xs font-medium text-accent hover:underline pointer-coarse:min-h-11"
+                          aria-label={`Compare Code with ${name}`}
                           disabled={busy}
-                          onClick={() => change(() => admit(member))}
+                          onClick={() => {
+                            const person = keys.people?.get(member.id);
+                            if (person) setAsking({ kind: "compare", person, target: member });
+                          }}
                         >
-                          Send Key
+                          {keys.people.get(member.id)?.familiarity === "verified"
+                            ? "Compared"
+                            : "Not Compared"}
                         </button>
                       )}
-                      <RoleSelect
-                        label={`What ${member.name} can do`}
-                        value={member.role}
-                        disabled={busy || locked}
-                        onChange={(role) =>
-                          change(() => client.setRole(project.id, member.id, { role }))
-                        }
-                      />
-                      <button
-                        type="button"
-                        className="icon-button"
-                        aria-label={`Remove ${member.name}`}
-                        title="Remove"
-                        disabled={busy}
-                        onClick={() => {
-                          setAsking(undefined);
-                          void remove(member);
-                        }}
-                      >
-                        <LuUserMinus aria-hidden size={16} />
-                      </button>
-                    </>
-                  )}
-                </li>
-              ))}
+                    </div>
+                    {joined || member.role === "owner" ? (
+                      <span className="text-muted">{ROLE_NAME[member.role]}</span>
+                    ) : (
+                      <>
+                        {keys?.lacking.includes(member.id) && asking?.target.id !== member.id && (
+                          <button
+                            type="button"
+                            className="outline-button h-8 px-3 pointer-coarse:h-11"
+                            disabled={busy}
+                            onClick={() => change(() => admit(member))}
+                          >
+                            Send Key
+                          </button>
+                        )}
+                        <RoleSelect
+                          label={`What ${name} can do`}
+                          value={member.role}
+                          disabled={busy || locked}
+                          onChange={(role) =>
+                            change(() => client.setRole(project.id, member.id, { role }))
+                          }
+                        />
+                        <button
+                          type="button"
+                          className="icon-button"
+                          aria-label={`Remove ${name}`}
+                          title="Remove"
+                          disabled={busy}
+                          onClick={() => {
+                            setAsking(undefined);
+                            void remove(member);
+                          }}
+                        >
+                          <LuUserMinus aria-hidden size={16} />
+                        </button>
+                      </>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           )}
           {!members && !problem && <StatusNotice tone="loading">Loading Members…</StatusNotice>}

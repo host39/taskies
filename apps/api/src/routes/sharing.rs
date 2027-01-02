@@ -240,19 +240,31 @@ async fn members(
     PathParams(list): PathParams<String>,
 ) -> Result<Json<ListResponse<ListMember>>, HttpError> {
     let members = state.sharing.members(caller.user_id, &list).await?;
-    let mut names = names(&state, members.iter().map(|member| member.user)).await?;
+    let mut names = names(
+        &state,
+        members
+            .iter()
+            .filter(|member| member.invited_as.is_none())
+            .map(|member| member.user),
+    )
+    .await?;
     let items = members
         .into_iter()
-        .map(|member| ListMember {
-            id: member.user.to_string(),
-            role: member.role.to_string(),
-            joined: member.invited_as.is_none(),
-            you: member.user == caller.user_id,
-            name: member.invited_as.unwrap_or_else(|| {
-                names
-                    .remove(&member.user)
-                    .unwrap_or_else(|| UNKNOWN.to_owned())
-            }),
+        .map(|member| {
+            let joined = member.invited_as.is_none();
+            let person = names.remove(&member.user);
+            let name = member
+                .invited_as
+                .or_else(|| person.as_ref().map(|name| name.display.clone()))
+                .unwrap_or_else(|| UNKNOWN.to_owned());
+            ListMember {
+                id: member.user.to_string(),
+                role: member.role.to_string(),
+                joined,
+                you: member.user == caller.user_id,
+                name,
+                username: person.map(|name| name.username),
+            }
         })
         .collect();
     Ok(Json(response(items)))
@@ -352,6 +364,7 @@ async fn invite(
     let invited = ListMember {
         id: account.id.to_string(),
         name: handle.to_owned(),
+        username: None,
         role: role.to_string(),
         joined: false,
         you: false,
@@ -466,15 +479,14 @@ async fn invitations(
         .map(|invitation| {
             let sealed = encrypted(&invitation.project);
             let name = invitation.project.get("name").and_then(Value::as_str);
+            let owner = names.get(&invitation.owner);
             ListInvitation {
                 id: invitation.id.to_string(),
                 list: invitation.list,
                 name: name.filter(|_| !sealed).map(str::to_owned),
                 owner: invitation.owner.to_string(),
-                owner_name: names
-                    .get(&invitation.owner)
-                    .map_or(UNKNOWN, String::as_str)
-                    .to_owned(),
+                owner_name: owner.map_or_else(|| UNKNOWN.to_owned(), |name| name.display.clone()),
+                owner_username: owner.map(|name| name.username.clone()),
                 role: invitation.role.to_string(),
                 project: sealed.then_some(invitation.project),
             }
@@ -585,11 +597,15 @@ fn response<T>(items: Vec<T>) -> ListResponse<T> {
     }
 }
 
-/// The display names of these accounts.
+pub(super) struct AccountName {
+    pub display: String,
+    pub username: String,
+}
+
 pub(super) async fn names(
     state: &AppState,
     users: impl Iterator<Item = Uuid>,
-) -> Result<HashMap<Uuid, String>, HttpError> {
+) -> Result<HashMap<Uuid, AccountName>, HttpError> {
     let mut ids: Vec<Uuid> = users.collect();
     ids.sort_unstable();
     ids.dedup();
@@ -600,7 +616,15 @@ pub(super) async fn names(
     let users = state.auth.service().users(&ids).await?;
     Ok(users
         .into_iter()
-        .map(|user| (user.id.as_uuid(), user.display_name.as_str().to_owned()))
+        .map(|user| {
+            (
+                user.id.as_uuid(),
+                AccountName {
+                    display: user.display_name.as_str().to_owned(),
+                    username: user.username.as_str().to_owned(),
+                },
+            )
+        })
         .collect())
 }
 

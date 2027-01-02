@@ -22,6 +22,10 @@ owner: string,
  */
 ownerName?: string, 
 /**
+ * The user's unique username, supplied with the display name to joined members.
+ */
+ownerUsername?: string, 
+/**
  * The rsauth group whose key encrypts the list. Missing for one the server can read.
  */
 group?: string, 

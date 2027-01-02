@@ -117,6 +117,11 @@ export function without(change: Change, refused: Refusal[]): Change {
   return result;
 }
 
+export function personLabel(name: string | undefined, username?: string): string {
+  if (!name) return username ?? "";
+  return username && username !== name ? `${name} (${username})` : name;
+}
+
 export type FoundPerson = z.infer<typeof foundPersonSchema>;
 export type ListMember = z.infer<typeof listMemberSchema>;
 export type ListInvitation = z.infer<typeof listInvitationSchema>;
@@ -141,7 +146,9 @@ export class Sharing {
     for (const list of lists) {
       if (signal.aborted) break;
       try {
-        for (const { id, name } of await this.members(list, signal)) names.set(id, name);
+        for (const { id, name, username } of await this.members(list, signal)) {
+          names.set(id, personLabel(name, username));
+        }
       } catch {
         // A list can already be gone while other restored lists still need review.
       }

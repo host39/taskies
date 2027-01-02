@@ -1,6 +1,6 @@
 import { Dialog } from "@web/components/Dialog/Dialog";
 import { useSyncState } from "@web/sync/hooks";
-import { isJoined, projectShare, roleOf } from "@web/sync/shares";
+import { isJoined, personLabel, projectShare, roleOf } from "@web/sync/shares";
 import { colorHex } from "@web/views/colors";
 import { projectRows } from "@web/views/projects";
 import { useWorkspaceState } from "@web/workspace/hooks";
@@ -50,7 +50,9 @@ function Choices({ projectId, sectionId, onPick }: Omit<ProjectDialogProps, "ope
           const chosen = project.id === projectId && !sectionId;
           const Icon = project.inbox ? LuInbox : LuHash;
           const share = projectShare(accounts, project);
-          const owner = isJoined(share?.role) ? share?.ownerName : undefined;
+          const owner = isJoined(share?.role)
+            ? personLabel(share?.ownerName, share?.ownerUsername)
+            : undefined;
           return (
             <li key={project.id}>
               <button

@@ -10,7 +10,13 @@ import type { Sync } from "@web/sync/engine";
 import { GroupError, type Groups, type PersonKey } from "@web/sync/groups";
 import { useSync, useSyncState } from "@web/sync/hooks";
 import { projectAccounts } from "@web/sync/outbox";
-import { isJoined, type ListInvitation, type ListRole, type Sharing } from "@web/sync/shares";
+import {
+  isJoined,
+  type ListInvitation,
+  type ListRole,
+  personLabel,
+  type Sharing,
+} from "@web/sync/shares";
 import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
 import { listData } from "@web/workspace/workspace";
 import { type ReactNode, useEffect, useRef, useState } from "react";
@@ -333,8 +339,10 @@ function Offer({
   return (
     <>
       <p>
-        <strong className="font-semibold">{invitation.ownerName}</strong> shares{" "}
-        <strong className="font-semibold">{name}</strong> with you to{" "}
+        <strong className="font-semibold">
+          {personLabel(invitation.ownerName, invitation.ownerUsername)}
+        </strong>{" "}
+        shares <strong className="font-semibold">{name}</strong> with you to{" "}
         {invitation.role === "viewer" ? "view" : "edit"}.
       </p>
       {children}
@@ -419,8 +427,10 @@ function Sealed({
   }
   const intro = (
     <p>
-      <strong className="font-semibold">{invitation.ownerName}</strong> shares an encrypted list
-      with you.
+      <strong className="font-semibold">
+        {personLabel(invitation.ownerName, invitation.ownerUsername)}
+      </strong>{" "}
+      shares an encrypted list with you.
     </p>
   );
   return (
@@ -428,7 +438,7 @@ function Sealed({
       {unlocked && person ? (
         <KeyCheck
           key={person.code}
-          name={invitation.ownerName}
+          name={personLabel(invitation.ownerName, invitation.ownerUsername)}
           person={person}
           confirm="Open Invitation"
           busy={busy}
@@ -442,8 +452,8 @@ function Sealed({
       {missing && (
         <p className="text-muted">
           {missing.allowed
-            ? `${invitation.ownerName} can give you its key now.`
-            : `${invitation.ownerName} has not given you its key yet. If you left the list before, choose Allow.`}
+            ? `${personLabel(invitation.ownerName, invitation.ownerUsername)} can give you its key now.`
+            : `${personLabel(invitation.ownerName, invitation.ownerUsername)} has not given you its key yet. If you left the list before, choose Allow.`}
         </p>
       )}
       {!unlocked && <p className="text-muted">Unlock encryption in Settings to read it.</p>}

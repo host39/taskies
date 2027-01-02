@@ -230,6 +230,11 @@ jobs:
           node apps/web/tests/routes/auth/recovery-browser.mjs
           node apps/web/tests/scripts/recovery-screen.mjs
 
+      - name: Verify that sharing distinguishes accounts with the same display name
+        env:
+          CHROME_BIN: google-chrome
+        run: node apps/web/tests/scripts/sharing-identities-browser.mjs
+
       - name: Verify the Copilot CAPTCHA handoff in Chrome
         env:
           CHROME_BIN: google-chrome

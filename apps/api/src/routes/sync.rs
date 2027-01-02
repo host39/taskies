@@ -407,7 +407,10 @@ fn to_response(synced: Synced) -> Result<SyncResponse, DomainError> {
     ))
 }
 
-fn share_response(synced: Synced<RawData>, names: &HashMap<Uuid, String>) -> SyncResponse {
+fn share_response(
+    synced: Synced<RawData>,
+    names: &HashMap<Uuid, super::sharing::AccountName>,
+) -> SyncResponse {
     SyncResponse {
         cursor: synced.cursor,
         accepted: synced.accepted.into_iter().map(to_accepted).collect(),
@@ -417,17 +420,20 @@ fn share_response(synced: Synced<RawData>, names: &HashMap<Uuid, String>) -> Syn
         shares: synced.shares.map(|shares| {
             shares
                 .into_iter()
-                .map(|share| SharedList {
-                    id: share.list,
-                    owner: share.owner.to_string(),
-                    owner_name: names
+                .map(|share| {
+                    let owner = names
                         .get(&share.owner)
-                        .cloned()
-                        .filter(|_| share.role != Role::Owner),
-                    group: share.group,
-                    people: (share.role == Role::Owner)
-                        .then(|| share.people.iter().map(ToString::to_string).collect()),
-                    role: share.role.to_string(),
+                        .filter(|_| share.role != Role::Owner);
+                    SharedList {
+                        id: share.list,
+                        owner: share.owner.to_string(),
+                        owner_name: owner.map(|name| name.display.clone()),
+                        owner_username: owner.map(|name| name.username.clone()),
+                        group: share.group,
+                        people: (share.role == Role::Owner)
+                            .then(|| share.people.iter().map(ToString::to_string).collect()),
+                        role: share.role.to_string(),
+                    }
                 })
                 .collect()
         }),
