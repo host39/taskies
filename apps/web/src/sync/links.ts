@@ -20,7 +20,6 @@ import {
 import { deletionDirection } from "@web/sync/milestones-deletion";
 import { MilestonesFieldWrites } from "@web/sync/milestones-field-writes";
 import { editLabel, labelChoices } from "@web/sync/milestones-labels";
-import { supportsMilestonesNotes, unsupportedNotes } from "@web/sync/milestones-notes";
 import {
   createdTaskId,
   linkedToHabits,
@@ -42,7 +41,6 @@ import {
   type PlanningField,
   planningInput,
   planningProjectionPatch,
-  planningView,
   samePlanning,
 } from "@web/sync/milestones-planning";
 import { type MilestonesPreview, readMilestonesPreview } from "@web/sync/milestones-preview";
@@ -53,6 +51,7 @@ import {
   recurringLink,
 } from "@web/sync/milestones-recurrence";
 import { chooseLinkedText, chooseTitle, type TitleSource } from "@web/sync/milestones-title";
+import { describeMilestonesPair, notesUnsupported, warningText } from "@web/sync/milestones-view";
 import { projectAccounts } from "@web/sync/outbox";
 import { Peer, type PeerApp, PeerError, peerBase } from "@web/sync/peer";
 import { isJoined } from "@web/sync/shares";
@@ -60,6 +59,12 @@ import { readState } from "@web/sync/taskies";
 import { localDateTime } from "@web/views/dates";
 import type { CompletionTarget, Workspace } from "@web/workspace/workspace";
 import { z } from "zod";
+
+type MilestonesWrite = {
+  source?: TitleSource;
+  batch?: MilestonesBatch;
+  localId?: string;
+};
 
 type MilestonesSelection = { admitToProject?: boolean } & (
   | { localId: string; remoteId: string }
@@ -77,20 +82,8 @@ function confirmsMilestonesCompletion(pair: MilestonesPair, done: boolean) {
   return incoming?.done === done || (pending !== undefined && (pending.localAt !== null) === done);
 }
 
-function notesUnsupported(taskies: string, milestones?: string) {
-  if (
-    !supportsMilestonesNotes(taskies) ||
-    (milestones !== undefined && !supportsMilestonesNotes(milestones))
-  )
-    return unsupportedNotes;
-}
-
 function expiredMilestones(error: unknown) {
   return error instanceof PeerError && error.status === 401 && error.app === "milestones";
-}
-
-function warningText(warnings: MilestonesPair["warnings"]) {
-  if (warnings) return [...new Set(Object.values(warnings))].join(" ");
 }
 
 function milestoneProjectId(data: unknown) {
@@ -806,53 +799,13 @@ export class Links {
   }
 
   private describeMilestonesPair(id: string, pair: MilestonesPair) {
-    const detail = this.milestoneDetails.get(id)?.get(pair.localId);
     const task = this.milestonesTask(id, pair.localId);
-    return {
-      server: pair.server,
-      localId: pair.localId,
-      remoteId: pair.remoteId,
-      admitted: pair.admitted === true,
-      canAdmit:
-        !!this.milestones.get(id)?.project &&
-        task?.projectId === this.milestones.get(id)?.project?.localProjectId,
-      deletionEnabled: !pair.admitted && !!pair.deletion,
-      timeEnabled: !!pair.time,
-      warning: warningText(pair.warnings),
-      timeWarning: pair.warnings?.time,
-      deletionWarning: pair.warnings?.deletion,
-      title: task?.title ?? detail?.title ?? pair.creation?.title ?? pair.outbound?.title,
-      pending: pair.pending,
-      detail,
-      canSyncCompletion: !pair.pending && !!task && eligibleMilestonesCompletion(task),
-      planning: task && {
-        schedule: planningView("schedule", task, detail?.planning, pair.planning?.schedule),
-        priority: planningView("priority", task, detail?.planning, pair.planning?.priority),
-      },
-      canSyncTitle:
-        !!task && !!this.milestonesUrl(task) && !task.links?.some((link) => link.app === "habits"),
-      notes: task && {
-        unsupported: notesUnsupported(task.notes, detail?.notes),
-        choice:
-          detail &&
-          task.notes !== detail.notes &&
-          (!!pair.notes?.pending ||
-            (pair.notes?.agreed !== task.notes && pair.notes?.agreed !== detail.notes)),
-      },
-      titleChoice:
-        task &&
-        detail &&
-        task.title !== detail.title &&
-        (!!pair.title?.pending ||
-          (pair.title?.agreed !== task.title && pair.title?.agreed !== detail.title)),
-      completionChoice:
-        detail?.completedAt !== undefined &&
-        task &&
-        (detail.completedAt !== null) !== (task.completedAt !== null) &&
-        (pair.completion?.agreed === undefined ||
-          !!pair.completion.pending ||
-          !!pair.completion.incoming),
-    };
+    return describeMilestonesPair(pair, {
+      detail: this.milestoneDetails.get(id)?.get(pair.localId),
+      projectId: this.milestones.get(id)?.project?.localProjectId,
+      paired: Boolean(task && this.milestonesUrl(task)),
+      task,
+    });
   }
 
   milestonesViews(id: string) {
@@ -984,7 +937,10 @@ export class Links {
     reflectLocal(task, pair, true);
   }
 
-  refreshMilestones(id: string, remove = false, localId?: string) {
+  refreshMilestones(
+    id: string,
+    { remove = false, localId }: { remove?: boolean; localId?: string } = {}
+  ) {
     return this.milestonesJob(id, undefined, async (signal) => {
       await this.requireOpen(id, signal, false);
       const pair = this.milestonesPair(id, localId);
@@ -1437,12 +1393,8 @@ export class Links {
     this.notify();
   }
 
-  syncMilestonesTitle(
-    id: string,
-    source?: TitleSource,
-    scheduled: false | MilestonesBatch = false,
-    localId?: string
-  ) {
+  syncMilestonesTitle(id: string, { source, batch, localId }: MilestonesWrite = {}) {
+    const scheduled = batch ?? false;
     return this.milestonesJob(id, { field: "title", localId, scheduled }, async (signal) => {
       const { pair, peer, task, row, detail, base } = await this.openMilestonesFieldPair(
         id,
@@ -1562,7 +1514,8 @@ export class Links {
     });
   }
 
-  syncMilestonesTime(id: string, localId: string, scheduled: false | MilestonesBatch = false) {
+  syncMilestonesTime(id: string, localId: string, { batch }: { batch?: MilestonesBatch } = {}) {
+    const scheduled = batch ?? false;
     return this.milestonesJob(id, { field: "time", localId, scheduled }, async (signal) => {
       if (!scheduled) await waitForAccount(this.sync.run(id, true), signal);
       await this.requireOpen(id, signal, !!scheduled);
@@ -1618,12 +1571,8 @@ export class Links {
     );
   }
 
-  syncMilestonesNotes(
-    id: string,
-    source?: TitleSource,
-    scheduled: false | MilestonesBatch = false,
-    localId?: string
-  ) {
+  syncMilestonesNotes(id: string, { source, batch, localId }: MilestonesWrite = {}) {
+    const scheduled = batch ?? false;
     return this.milestonesJob(id, { field: "notes", localId, scheduled }, async (signal) => {
       const { pair, peer, task, row, detail, base } = await this.openMilestonesFieldPair(
         id,
@@ -1667,10 +1616,9 @@ export class Links {
   syncMilestonesPlanning(
     id: string,
     field: PlanningField,
-    source?: TitleSource,
-    scheduled: false | MilestonesBatch = false,
-    localId?: string
+    { source, batch, localId }: MilestonesWrite = {}
   ) {
+    const scheduled = batch ?? false;
     return this.milestonesJob(id, { field, localId, scheduled }, async (signal) => {
       const { pair, peer, task, row, detail, base } = await this.openMilestonesFieldPair(
         id,
@@ -2040,15 +1988,15 @@ export class Links {
     const steps: (() => Promise<void>)[] = [];
     if (task?.recurrence)
       steps.push(() => this.pushMilestonesRecurrence(id, localId, batch.active));
-    if (pair.time) steps.push(() => this.syncMilestonesTime(id, localId, batch));
+    if (pair.time) steps.push(() => this.syncMilestonesTime(id, localId, { batch }));
     if (!batch.needsFields(pair, task, this.sync.taskSequence(id, localId))) return steps;
     if (pair.title?.agreed !== undefined)
-      steps.push(() => this.syncMilestonesTitle(id, undefined, batch, localId));
+      steps.push(() => this.syncMilestonesTitle(id, { batch, localId }));
     if (pair.notes?.agreed !== undefined)
-      steps.push(() => this.syncMilestonesNotes(id, undefined, batch, localId));
+      steps.push(() => this.syncMilestonesNotes(id, { batch, localId }));
     for (const field of ["schedule", "priority"] as const) {
       if (pair.planning?.[field]?.agreed !== undefined)
-        steps.push(() => this.syncMilestonesPlanning(id, field, undefined, batch, localId));
+        steps.push(() => this.syncMilestonesPlanning(id, field, { batch, localId }));
     }
     if (pair.completion?.agreed !== undefined)
       steps.push(() => this.syncMilestonesCompletion(id, undefined, localId, batch));

@@ -831,7 +831,7 @@ class OfflineReminderTimezoneTest {
       assertTrue(initial.getValue(old.id).notification.flags and Notification.FLAG_INSISTENT != 0)
 
       // An absent occurrence snapshot supplies no evidence that either occurrence is obsolete.
-      Alarms.update(app, listOf(next), taskIds)
+      Alarms.update(app, AlarmUpdate(alarms = listOf(next), taskIds = taskIds))
       assertEquals(initial.mapValues { it.value.postTime }, posted().mapValues { it.value.postTime })
       assertTrue(Alarm.list(alarms.readText()).any { it.id == receipt.id && it.at == deadline })
 
@@ -839,8 +839,11 @@ class OfflineReminderTimezoneTest {
       assertTrue(actions.delete())
       val occurrences = JSONObject().put(current.taskId, current.occurrence)
         .put(madeRecurring.taskId, "2026-12-02").toString()
-      Alarms.update(app, listOf(next), setOf(current.taskId, sibling.taskId, madeRecurring.taskId, madeOneOff.taskId),
-        occurrences)
+      Alarms.update(app, AlarmUpdate(
+        alarms = listOf(next),
+        taskIds = setOf(current.taskId, sibling.taskId, madeRecurring.taskId, madeOneOff.taskId),
+        occurrences = occurrences,
+      ))
       val final = await("only the current occurrence and unchanged sibling") {
         posted().takeIf { it.keys == setOf(current.id, sibling.id) }
       }

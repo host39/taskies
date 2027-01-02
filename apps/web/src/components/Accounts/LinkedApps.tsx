@@ -740,16 +740,14 @@ function MilestonesConnection({
       <PrefButton
         title={pairing.pending ? "Recover Milestones Link" : "Refresh Task Details"}
         disabled={busy}
-        onClick={() => void perform(() => links.refreshMilestones(id, false, localId))}
+        onClick={() => void perform(() => links.refreshMilestones(id, { localId: localId }))}
       />
       {pairing.canSyncTitle && (
         <PrefButton
           title="Sync Title"
           summary="Sync the title of the selected task."
           disabled={busy}
-          onClick={() =>
-            void perform(() => links.syncMilestonesTitle(id, undefined, false, localId))
-          }
+          onClick={() => void perform(() => links.syncMilestonesTitle(id, { localId: localId }))}
         />
       )}
       {pairing.canSyncTitle && pairing.titleChoice && (
@@ -758,14 +756,18 @@ function MilestonesConnection({
             title="Keep Taskies Title"
             disabled={busy}
             onClick={() =>
-              void perform(() => links.syncMilestonesTitle(id, "taskies", false, localId))
+              void perform(() =>
+                links.syncMilestonesTitle(id, { source: "taskies", localId: localId })
+              )
             }
           />
           <PrefButton
             title="Keep Milestones Title"
             disabled={busy}
             onClick={() =>
-              void perform(() => links.syncMilestonesTitle(id, "milestones", false, localId))
+              void perform(() =>
+                links.syncMilestonesTitle(id, { source: "milestones", localId: localId })
+              )
             }
           />
         </>
@@ -775,7 +777,7 @@ function MilestonesConnection({
           notes={pairing.notes}
           disabled={busy}
           syncNotes={(source) =>
-            void perform(() => links.syncMilestonesNotes(id, source, false, localId))
+            void perform(() => links.syncMilestonesNotes(id, { source: source, localId: localId }))
           }
         />
       )}
@@ -787,7 +789,7 @@ function MilestonesConnection({
             disabled={busy}
             syncField={(source) =>
               void perform(() =>
-                links.syncMilestonesPlanning(id, "schedule", source, false, localId)
+                links.syncMilestonesPlanning(id, "schedule", { source: source, localId: localId })
               )
             }
           />
@@ -797,7 +799,7 @@ function MilestonesConnection({
             disabled={busy}
             syncField={(source) =>
               void perform(() =>
-                links.syncMilestonesPlanning(id, "priority", source, false, localId)
+                links.syncMilestonesPlanning(id, "priority", { source: source, localId: localId })
               )
             }
           />
@@ -876,7 +878,9 @@ function MilestonesConnection({
         title="Unlink This Task"
         summary="Remove the link in both apps."
         disabled={busy}
-        onClick={() => void perform(() => links.refreshMilestones(id, true, localId))}
+        onClick={() =>
+          void perform(() => links.refreshMilestones(id, { remove: true, localId: localId }))
+        }
       />
       <PrefButton
         title="Forget This Link on This Device"

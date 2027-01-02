@@ -92,7 +92,7 @@ async function reminderFixture(store = new FaultingStore(), recurring = true) {
 test("an acknowledged snooze survives reopening without WebKit storage", async () => {
   const { store, task, reminders, sounding, notifier } = await reminderFixture();
   expect(sounding.has(task.id)).toBe(true);
-  await reminders.handle(task.id, "snooze", pressed);
+  await reminders.handle(task.id, "snooze", { at: pressed });
   expect(sounding.has(task.id)).toBe(false);
   const record = (await store.loadDevice()).meta.find((row) => row.id === DESKTOP_SNOOZES);
   expect(record?.desktopSnoozes).toEqual([
@@ -115,7 +115,9 @@ test("an acknowledged snooze survives reopening without WebKit storage", async (
 test("a failed snooze stays retryable with the original deadline and task edits still work", async () => {
   const { store, workspace, task, reminders, sounding, check } = await reminderFixture();
   store.blocked = true;
-  await expect(reminders.handle(task.id, "snooze", pressed)).rejects.toThrow("refused the snooze");
+  await expect(reminders.handle(task.id, "snooze", { at: pressed })).rejects.toThrow(
+    "refused the snooze"
+  );
   expect(sounding.has(task.id)).toBe(true);
   expect(reminders.snoozes()).toEqual([]);
   expect((await store.loadDevice()).meta).toEqual([]);
@@ -133,7 +135,9 @@ test("a failed snooze stays retryable with the original deadline and task edits 
 test("a retry that commits after its deadline rings the saved snooze without shifting it", async () => {
   const { store, task, reminders, rings, check } = await reminderFixture();
   store.blocked = true;
-  await expect(reminders.handle(task.id, "snooze", pressed)).rejects.toThrow("refused the snooze");
+  await expect(reminders.handle(task.id, "snooze", { at: pressed })).rejects.toThrow(
+    "refused the snooze"
+  );
   await check(pressed + 16 * 60_000);
   expect(rings.map(({ alarm }) => alarm.reason.kind)).toEqual(["due", "due"]);
   store.blocked = false;
@@ -144,7 +148,9 @@ test("a retry that commits after its deadline rings the saved snooze without shi
 test("quiet hours keep an expired desktop snooze retry until it can ring", async () => {
   const { store, workspace, task, reminders, rings, check } = await reminderFixture();
   store.blocked = true;
-  await expect(reminders.handle(task.id, "snooze", pressed)).rejects.toThrow("refused the snooze");
+  await expect(reminders.handle(task.id, "snooze", { at: pressed })).rejects.toThrow(
+    "refused the snooze"
+  );
   await check(pressed + 16 * 60_000);
 
   await workspace.setQuietHours({ start: "10:05:00", end: "10:30:00" });
@@ -163,12 +169,17 @@ test("quiet hours keep an expired desktop snooze retry until it can ring", async
 test("a pending action for an older occurrence cannot defer the next one", async () => {
   const { store, workspace, task, reminders, check, rings } = await reminderFixture();
   store.blocked = true;
-  await expect(reminders.handle(task.id, "snooze", pressed)).rejects.toThrow("refused the snooze");
+  await expect(reminders.handle(task.id, "snooze", { at: pressed })).rejects.toThrow(
+    "refused the snooze"
+  );
   await workspace.toggleTask(task.id);
   store.blocked = false;
   await check(pressed + 60_000);
   // At this point a still-visible notification from the original occurrence can also be clicked.
-  await reminders.handle(task.id, "snooze", pressed + 60_000, false, `2026-12-10T${due.time}`);
+  await reminders.handle(task.id, "snooze", {
+    at: pressed + 60_000,
+    occurrence: `2026-12-10T${due.time}`,
+  });
   expect(reminders.snoozes()).toEqual([]);
   expect((await store.loadDevice()).meta).toEqual([]);
   await check(new Date(2026, 11, 11, 10).getTime());
@@ -180,7 +191,7 @@ test("a pending action for an older occurrence cannot defer the next one", async
 
 test("desktop snooze metadata stays local across sync and account removal", async () => {
   const { store, workspace, task, reminders } = await reminderFixture();
-  await reminders.handle(task.id, "snooze", pressed);
+  await reminders.handle(task.id, "snooze", { at: pressed });
   const account = {
     id: "calendar",
     kind: "caldav" as const,
@@ -230,7 +241,11 @@ test("Snooze Options only acknowledges the exact notice after saving its deadlin
   const requests: Parameters<Reminders["chooseSnooze"]>[0][] = [];
   reminders.onSnoozeOptions((request) => requests.push(request));
 
-  await reminders.handle(task.id, "snooze-options", pressed, false, "2026-12-10T10:00:00", "57");
+  await reminders.handle(task.id, "snooze-options", {
+    at: pressed,
+    occurrence: "2026-12-10T10:00:00",
+    notificationId: "57",
+  });
   expect(sounding.has(task.id)).toBe(true);
   expect(acknowledged).toEqual([]);
   const request = requests[0];
@@ -267,7 +282,7 @@ test("an absolute one-off snooze never suppresses a newly recurring alarm delive
   await workspace.applyRemote({ tasks: { put: [recurring] } });
   expect(reminders.snoozes()).toEqual([]);
   // An old Linux notification may still be visible after sync.
-  await reminders.handle(task.id, "snooze", pressed, false, null);
+  await reminders.handle(task.id, "snooze", { at: pressed, occurrence: null });
   expect(reminders.snoozes()).toEqual([]);
   await check(pressed + 5 * 60_000);
 

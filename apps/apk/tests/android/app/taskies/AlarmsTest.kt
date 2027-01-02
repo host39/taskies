@@ -160,7 +160,7 @@ class AlarmsTest {
     try {
       Alarms.replace(context, alarms)
       fromEarlierBoot()
-      Alarms.update(context, emptyList(), setOf(missed.taskId, snooze.taskId))
+      Alarms.update(context, AlarmUpdate(alarms = emptyList(), taskIds = setOf(missed.taskId, snooze.taskId)))
       val claimed = saved.readText()
       assertEquals(setOf(missed.id, snooze.id), Alarm.list(claimed).filter { it.fired }.map { it.id }.toSet())
       AlarmRestoreReceiver().onReceive(context, Intent(Intent.ACTION_BOOT_COMPLETED))
@@ -236,7 +236,7 @@ class AlarmsTest {
     val options = hoursAround(now, start = -60, end = 1800)
     val alarm = Alarm(-139, "quiet", "Quiet", "Due", raw, "nonstop")
     try {
-      Alarms.update(context, listOf(alarm), setOf(alarm.taskId), quietHours = options)
+      Alarms.update(context, AlarmUpdate(alarms = listOf(alarm), taskIds = setOf(alarm.taskId), quietHours = options))
       assertNotNull(fire(alarm.id))
       assertEquals(quietEnd, ReminderQuietHours(options).wakeTime(raw, now.toEpochMilli()))
       assertEquals(raw, Alarm.list(saved.readText()).single().at)
@@ -278,12 +278,19 @@ class AlarmsTest {
     val fresh = Alarm(-142, "fresh", "Fresh", "Due", raw, "once")
     try {
       val originalTitle = Alarm(valid.id, valid.taskId, "Old title", "Due", raw, "once")
-      Alarms.update(context, listOf(originalTitle, deleted), setOf(valid.taskId, deleted.taskId), quietHours = options)
+      Alarms.update(context, AlarmUpdate(
+        alarms = listOf(originalTitle, deleted),
+        taskIds = setOf(valid.taskId, deleted.taskId),
+        quietHours = options,
+      ))
       val waiting = Alarm.list(saved.readText())
       assertEquals(2, waiting.size)
       assertTrue(waiting.all { it.quietDeferred && !it.fired })
-      Alarms.update(context, emptyList(), setOf(valid.taskId, deleted.taskId, fresh.taskId),
-        recentAlarms = listOf(valid, fresh))
+      Alarms.update(context, AlarmUpdate(
+        alarms = emptyList(),
+        taskIds = setOf(valid.taskId, deleted.taskId, fresh.taskId),
+        recentAlarms = listOf(valid, fresh),
+      ))
       val delivered = Alarm.list(saved.readText()).single()
       assertEquals(valid.id, delivered.id)
       assertEquals(valid.title, delivered.title)
@@ -344,11 +351,11 @@ class AlarmsTest {
       Alarms.act(context, old, "snooze")
       val retry = Alarm.list(saved.readText()).single { it.id == old.id }
       // A task without another alarm this week can still own an active snooze.
-      Alarms.update(context, emptyList(), ids, dates.toString())
+      Alarms.update(context, AlarmUpdate(alarms = emptyList(), taskIds = ids, occurrences = dates.toString()))
       assertEquals(retry.at, Alarm.list(saved.readText()).single { it.id == old.id }.at)
       val next = Alarm(nextId, "walk", "Walk", "Due", retry.at, "once", occurrence = "2026-12-11")
       dates.put("walk", next.occurrence)
-      Alarms.update(context, listOf(next, retry), ids, dates.toString())
+      Alarms.update(context, AlarmUpdate(alarms = listOf(next, retry), taskIds = ids, occurrences = dates.toString()))
       Alarms.act(context, old, "snooze")
       val rows = Alarm.list(saved.readText())
       assertEquals(setOf(next.id, otherRetry.id), rows.map { it.id }.toSet())
@@ -372,7 +379,11 @@ class AlarmsTest {
     try {
       Alarms.replace(context, listOf(old.markFired()))
       Alarms.act(context, old, "complete")
-      Alarms.update(context, listOf(next), setOf(next.taskId), dates.toString())
+      Alarms.update(context, AlarmUpdate(
+        alarms = listOf(next),
+        taskIds = setOf(next.taskId),
+        occurrences = dates.toString(),
+      ))
       Alarms.restore(context, afterBoot = true)
       val savedNext = Alarm.list(saved.readText()).single()
       assertEquals(next.id, savedNext.id)
@@ -410,8 +421,14 @@ class AlarmsTest {
     try {
       Alarms.replace(context, listOf(old.markFired()))
       Alarms.act(context, old, "complete")
-      Alarms.update(context, listOf(next), tasks, dates, options)
-      Alarms.update(context, emptyList(), tasks, dates, options, recentAlarms = listOf(next))
+      Alarms.update(context, AlarmUpdate(alarms = listOf(next), taskIds = tasks, occurrences = dates, quietHours = options))
+      Alarms.update(context, AlarmUpdate(
+        alarms = emptyList(),
+        taskIds = tasks,
+        occurrences = dates,
+        quietHours = options,
+        recentAlarms = listOf(next),
+      ))
 
       val deferred = Alarm.list(saved.readText()).single()
       assertEquals(next.id, deferred.id)
@@ -441,7 +458,7 @@ class AlarmsTest {
       Alarms.act(context, native, "snooze")
       val deadline = Alarm.list(file.readText()).single().at
       repeat(2) {
-        Alarms.update(context, listOf(duplicate, web, ordinary), setOf("walk", "water"))
+        Alarms.update(context, AlarmUpdate(alarms = listOf(duplicate, web, ordinary), taskIds = setOf("walk", "water")))
         val saved = Alarm.list(file.readText())
         assertEquals(2, saved.size)
         assertEquals(deadline, saved.single { it.taskId == "walk" }.at)

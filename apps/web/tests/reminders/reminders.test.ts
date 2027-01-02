@@ -254,7 +254,7 @@ describe("Reminders", () => {
   test("a snooze pressed earlier counts from when it was pressed", async () => {
     const task = await workspace.addTask({ title: "Later", reminders: [{ kind: "atDue" }] });
     clock = at(12);
-    await reminders.handle(task.id, "snooze", at(11));
+    await reminders.handle(task.id, "snooze", { at: at(11) });
     expect(reminders.snoozes()).toEqual([
       { taskId: task.id, until: "2026-12-10T11:15:00", occurrence: null },
     ]);
@@ -454,7 +454,7 @@ describe("active reminders", () => {
   test("Android receives the absolute deadline for a notification action", async () => {
     const task = await addDaily();
     const pressed = at(10, 1) + 123;
-    await reminders.handle(task.id, "snooze", pressed, true);
+    await reminders.handle(task.id, "snooze", { at: pressed, keepDeadline: true });
     expect(reminders.snoozes()).toEqual([
       {
         taskId: task.id,

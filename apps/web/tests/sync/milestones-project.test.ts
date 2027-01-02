@@ -263,7 +263,7 @@ test("scopes a project to selected tasks and leaves records linked when the mapp
     await sync.runAll(true);
     expect(writes).toHaveLength(3);
     expect(sync.links.milestonesProjectView(id)?.lastTaskSyncAt).toBe(3_000);
-    await expect(sync.links.refreshMilestones(id, false, local.id)).rejects.toThrow(
+    await expect(sync.links.refreshMilestones(id, { localId: local.id })).rejects.toThrow(
       "may have moved"
     );
     const saved = (await workspace.deviceSecrets()).find(

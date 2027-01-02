@@ -66,8 +66,15 @@ class AlarmPlugin(private val activity: Activity) : Plugin(activity) {
         }
         val args = invoke.parseArgs(ScheduleArgs::class.java)
         val quietHours = args.quietHours?.let(::JSONObject)
-        Alarms.update(activity, Alarm.list(args.alarms), args.taskIds.toSet(), args.occurrences,
-          quietHours, args.recentAlarms?.let { Alarm.list(it) }.orEmpty(), args.intervals, args.snoozeTime)
+        Alarms.update(activity, AlarmUpdate(
+          alarms = Alarm.list(args.alarms),
+          taskIds = args.taskIds.toSet(),
+          occurrences = args.occurrences,
+          quietHours = quietHours,
+          recentAlarms = args.recentAlarms?.let { Alarm.list(it) }.orEmpty(),
+          intervals = args.intervals,
+          snoozeTime = args.snoozeTime,
+        ))
         DailySummaries.update(activity, args.summary, quietHours)
         invoke.resolve()
       } catch (error: Exception) {

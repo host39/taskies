@@ -6,7 +6,7 @@
 //! and response bodies as `Uint8Array`s of MessagePack.
 
 use js_sys::{Object, Reflect, Uint8Array};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use taskies_etesync::EtesyncError;
 use taskies_etesync::account::{self, Challenge, Session};
 use taskies_etesync::collection::{self, Details, Upload, Write};
@@ -196,28 +196,34 @@ pub fn create_list(
     Ok(made)
 }
 
-/// `{uid, etag, body}`: the body of `collection/<uid>/item/transaction/` renaming a list.
-#[wasm_bindgen(js_name = updateList)]
-pub fn update_list(
-    account_key: &str,
-    list_key: &str,
-    sealed_item: &str,
-    name: &str,
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ListUpdate {
+    account_key: String,
+    list_key: String,
+    sealed_item: String,
+    name: String,
     color: Option<String>,
     mtime: f64,
     recolor: bool,
-) -> Result<JsValue, JsError> {
+}
+
+/// `{uid, etag, body}`: the body of `collection/<uid>/item/transaction/` renaming a list.
+#[wasm_bindgen(js_name = updateList)]
+pub fn update_list(value: JsValue) -> Result<JsValue, JsError> {
+    let patch: ListUpdate =
+        serde_wasm_bindgen::from_value(value).map_err(|error| JsError::new(&error.to_string()))?;
     let details = Details {
-        name,
-        color: color.as_deref(),
-        mtime: millis(mtime),
+        name: &patch.name,
+        color: patch.color.as_deref(),
+        mtime: millis(patch.mtime),
     };
     collection::update_body(
-        &key(account_key)?,
-        list_key,
-        sealed_item,
+        &key(&patch.account_key)?,
+        &patch.list_key,
+        &patch.sealed_item,
         details,
-        recolor,
+        patch.recolor,
         &mut system,
     )
     .map(upload)

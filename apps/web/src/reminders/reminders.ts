@@ -247,9 +247,8 @@ export class Reminders {
     if (this.timer) return;
     if (!this.read(LAST)) this.write(LAST, localDateTime(new Date(this.clock())));
     const stopActions = this.notifier.listen((taskId, action, occurrence, notificationId) => {
-      this.handle(taskId, action, undefined, false, occurrence, notificationId).catch(
-        (error: unknown) =>
-          log("warn", "web.reminders.action.failed", { action, error: String(error) })
+      this.handle(taskId, action, { occurrence, notificationId }).catch((error: unknown) =>
+        log("warn", "web.reminders.action.failed", { action, error: String(error) })
       );
     });
     // A successful pull can change only the account. Revalidate ongoing sounds after
@@ -564,10 +563,17 @@ export class Reminders {
   async handle(
     taskId: string,
     action: Action,
-    at: number = this.clock(),
-    keepDeadline = false,
-    queuedOccurrence?: string | null,
-    notificationId?: string
+    {
+      at = this.clock(),
+      keepDeadline = false,
+      occurrence: queuedOccurrence,
+      notificationId,
+    }: {
+      at?: number;
+      keepDeadline?: boolean;
+      occurrence?: string | null;
+      notificationId?: string;
+    } = {}
   ): Promise<void> {
     if (action === "snooze-options") {
       this.requestSnoozeOptions({ taskId, occurrence: queuedOccurrence, notificationId });

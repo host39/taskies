@@ -218,14 +218,14 @@ test("notes keep both drafts after a divergence and preserve oversized text at s
     expect(server.writes()).toBe(0);
     expect(workspace.task(task.id)?.notes).toBe("Local draft");
     expect(server.remote.notes).toBe("Remote draft");
-    await sync.links.syncMilestonesNotes(id, "milestones");
+    await sync.links.syncMilestonesNotes(id, { source: "milestones" });
     expect(workspace.task(task.id)?.notes).toBe("Remote draft");
 
     const large = "🚲".repeat(5_001);
     server.editLocal(large);
     await sync.runAll(true);
     expect(sync.links.milestonesView(id)?.notes?.unsupported).toMatch("stay in their app");
-    await expect(sync.links.syncMilestonesNotes(id, "milestones")).rejects.toThrow(
+    await expect(sync.links.syncMilestonesNotes(id, { source: "milestones" })).rejects.toThrow(
       "stay in their app"
     );
     expect(workspace.task(task.id)?.notes).toBe(large);

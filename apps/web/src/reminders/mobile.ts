@@ -373,7 +373,13 @@ export class MobileSchedule {
     this.stops.push(
       this.notifier.listen((taskId, action, occurrence) => {
         const at = Date.now();
-        this.enqueue(() => this.reminders.handle(taskId, action, at, true, occurrence ?? null))
+        this.enqueue(() =>
+          this.reminders.handle(taskId, action, {
+            at,
+            keepDeadline: true,
+            occurrence: occurrence ?? null,
+          })
+        )
           .then(() => this.soon())
           .catch((error: unknown) =>
             log("warn", "web.reminders.action.failed", { action, error: String(error) })
@@ -436,7 +442,12 @@ export class MobileSchedule {
         );
         const stored = await storedActions(
           queued,
-          (item) => this.reminders.handle(item.taskId, item.action, item.at, true, item.occurrence),
+          (item) =>
+            this.reminders.handle(item.taskId, item.action, {
+              at: item.at,
+              keepDeadline: true,
+              occurrence: item.occurrence,
+            }),
           (item) => log("warn", "web.reminders.action.failed", { action: item.action })
         );
         const ids = [...stored, ...nativeActionIds(actions)];

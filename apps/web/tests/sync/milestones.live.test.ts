@@ -131,8 +131,8 @@ test.runIf(process.env.LINKS_TEST_DISPOSABLE === "1")(
     await links.pairMilestones(id, { projectId: trip.id, remoteId: seat.id });
 
     // Title, notes, dates and priority travel both ways once agreed.
-    await links.syncMilestonesTitle(id, undefined, false, task.id);
-    await links.syncMilestonesNotes(id, "milestones", false, task.id);
+    await links.syncMilestonesTitle(id, { localId: task.id });
+    await links.syncMilestonesNotes(id, { source: "milestones", localId: task.id });
     expect(local(task.id).notes).toBe("Near the river");
     await workspace.updateTask(task.id, {
       priority: 2,
@@ -140,8 +140,8 @@ test.runIf(process.env.LINKS_TEST_DISPOSABLE === "1")(
       due: { date: addDays(day, 3), time: null },
     });
     await sync.runAll(true);
-    await links.syncMilestonesPlanning(id, "schedule", "taskies", false, task.id);
-    await links.syncMilestonesPlanning(id, "priority", "taskies", false, task.id);
+    await links.syncMilestonesPlanning(id, "schedule", { source: "taskies", localId: task.id });
+    await links.syncMilestonesPlanning(id, "priority", { source: "taskies", localId: task.id });
     expect(await plan.read(hotelPath)).toMatchObject({
       start: day,
       end: addDays(day, 3),
@@ -241,7 +241,7 @@ test.runIf(process.env.LINKS_TEST_DISPOSABLE === "1")(
     await expect(plan.read(`${items}/${packed}`)).rejects.toThrow("404");
 
     // Unlinking keeps both tasks and removes the references.
-    await links.refreshMilestones(id, true, visa.id);
+    await links.refreshMilestones(id, { remove: true, localId: visa.id });
     await sync.runAll(true);
     expect(local(visa.id).links ?? []).toEqual([]);
     expect(await plan.call(`${items}/${created}/links`)).toMatchObject({ items: [] });
