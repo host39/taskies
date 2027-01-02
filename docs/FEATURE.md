@@ -845,7 +845,7 @@ Keep the first row for a duplicated ID. Move tasks and sections with missing pro
 
 Status: **Supported**.
 
-Schedule backups off, daily, or weekly at a time in the device’s time zone, keeping 1–50 backups and retaining the newest. Include available attachment files by default. Optionally generate a password for new archives and keep it in the device’s secret store. Toggling encryption affects future archives and keeps earlier archives and passwords available. Check when the app opens and every minute it runs, and run a missed slot only once at the next opportunity. Show failures, list retained files, and offer download and restore.
+Schedule backups off, daily, or weekly at a time in the device’s time zone, keeping 1–50 backups and retaining the newest. Include available attachment files by default. Optionally generate a password for new archives and keep it in the device’s secret store. Toggling encryption affects future archives and keeps earlier archives and passwords available. Check when the app opens and every minute it runs, and run a missed slot only once at the next opportunity. Show failures, list retained files, and offer download and restore. Backup settings are shared across tabs. Where Web Locks are available, open tabs and windows coordinate to write one archive per scheduled slot.
 
 ### F-159 — Backup Storage on Each Client
 

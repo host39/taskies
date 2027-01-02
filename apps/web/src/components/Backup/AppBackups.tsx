@@ -88,7 +88,7 @@ export function AppBackups() {
   const { settings, status } = state;
   const save = (change: Partial<AppBackupSettings>) =>
     run(async () => {
-      const password = await backups.configure({ ...settings, ...change });
+      const password = await backups.configure(change);
       if (password) setShown(password);
     });
   const changeSchedule = (schedule: Schedule) => {

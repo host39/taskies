@@ -123,16 +123,31 @@ export class AppBackups {
     return { settings: { ...DEFAULTS }, status: {} };
   }
 
-  private set(state: AppBackupState): void {
+  private publish(state: AppBackupState): void {
     this.state = state;
+    for (const listener of this.listeners) listener();
+  }
+
+  private async set(state: AppBackupState): Promise<void> {
     this.storage.setItem(KEY, JSON.stringify(state));
-    this.link
+    this.publish(state);
+    await this.link
       ?.save(state)
       .catch((error: unknown) =>
         log("warn", "web.backups.schedule-save.failed", { error: String(error) })
       );
-    for (const listener of this.listeners) listener();
   }
+
+  private locked<Result>(job: () => Promise<Result>): Promise<Result> {
+    const locks = globalThis.navigator?.locks;
+    return locks ? locks.request(KEY, job) : job();
+  }
+
+  private storageChanged = ({ key, storageArea }: StorageEvent): void => {
+    if (key !== KEY && key !== null) return;
+    if (storageArea && storageArea !== this.storage) return;
+    this.publish(this.load());
+  };
 
   /**
    * Shares the schedule with a run outside the web view, and takes the outcome of its runs
@@ -141,16 +156,20 @@ export class AppBackups {
    */
   async connect(link: ScheduleLink): Promise<void> {
     this.link = link;
-    const saved = await link.load().catch(() => undefined);
-    const { status } = this.state;
-    const latest = (state?: AppBackupStatus) => Math.max(state?.lastAt ?? 0, state?.failedAt ?? 0);
-    const next = nextSlot(this.state.settings, this.now());
-    if (saved?.status && latest(saved.status) > latest(status)) {
-      const { lastAt, failedAt, error } = saved.status;
-      this.set({ ...this.state, status: { ...status, lastAt, failedAt, error, nextAt: next } });
-    } else {
-      this.set({ ...this.state, status: { ...status, nextAt: status.nextAt ?? next } });
-    }
+    await this.locked(async () => {
+      const saved = await link.load().catch(() => undefined);
+      const state = this.load();
+      const { status } = state;
+      const latest = (current?: AppBackupStatus) =>
+        Math.max(current?.lastAt ?? 0, current?.failedAt ?? 0);
+      const next = nextSlot(state.settings, this.now());
+      const outcome = saved?.status;
+      const statusToSave =
+        outcome && latest(outcome) > latest(status)
+          ? { ...outcome, nextAt: next }
+          : { ...status, nextAt: status.nextAt ?? next };
+      await this.set({ ...state, status: statusToSave });
+    });
   }
 
   subscribe = (listener: Listener): (() => void) => {
@@ -161,17 +180,27 @@ export class AppBackups {
   getState = (): AppBackupState => this.state;
 
   /** Returns a newly created password so the user can save a copy. */
-  async configure(settings: AppBackupSettings): Promise<string | undefined> {
-    if (settings.keep < 1 || settings.keep > MAX_KEEP) {
-      throw new Error(`Keep between 1 and ${MAX_KEEP} backups.`);
-    }
-    const shown = settings.encrypt ? await this.ensurePassword() : undefined;
-    this.set({
-      settings,
-      status: { ...this.state.status, nextAt: nextSlot(settings, this.now()) },
+  configure(change: Partial<AppBackupSettings>): Promise<string | undefined> {
+    return this.locked(async () => {
+      const settings = { ...this.load().settings, ...change };
+      if (settings.keep < 1 || settings.keep > MAX_KEEP) {
+        throw new Error(`Keep between 1 and ${MAX_KEEP} backups.`);
+      }
+      const shown = settings.encrypt ? await this.ensurePassword() : undefined;
+      const current = this.load();
+      const next = { ...current.settings, ...change };
+      const reschedule =
+        next.schedule !== current.settings.schedule ||
+        next.minute !== current.settings.minute ||
+        next.weekday !== current.settings.weekday;
+      const nextAt =
+        !reschedule && current.status.nextAt !== undefined
+          ? current.status.nextAt
+          : nextSlot(next, this.now());
+      await this.set({ settings: next, status: { ...current.status, nextAt } });
+      await this.prune(next.keep);
+      return shown;
     });
-    await this.prune();
-    return shown;
   }
 
   async password(): Promise<string | undefined> {
@@ -188,6 +217,7 @@ export class AppBackups {
   /** Looks for a due backup now and every minute while the app runs. */
   start(): void {
     if (this.timer) return;
+    globalThis.addEventListener?.("storage", this.storageChanged);
     const check = () => {
       this.tick().catch((error: unknown) =>
         log("warn", "web.backups.tick.failed", { error: String(error) })
@@ -200,34 +230,53 @@ export class AppBackups {
   stop(): void {
     clearInterval(this.timer);
     this.timer = undefined;
+    globalThis.removeEventListener?.("storage", this.storageChanged);
   }
 
   /** Runs the scheduled backup when it is due: once, however many slots were missed. */
-  async tick(): Promise<boolean> {
-    const { settings, status } = this.state;
-    const now = this.now();
-    if (settings.schedule === "off" || status.nextAt === undefined || status.nextAt > now) {
-      return false;
-    }
-    try {
-      await this.backUp();
-    } catch {
-      // `backUp` kept the failure for the settings page.
-    }
-    this.set({ ...this.state, status: { ...this.state.status, nextAt: nextSlot(settings, now) } });
-    return true;
+  tick(): Promise<boolean> {
+    return this.locked(async () => {
+      const { settings, status } = this.load();
+      if (
+        settings.schedule === "off" ||
+        status.nextAt === undefined ||
+        status.nextAt > this.now()
+      ) {
+        return false;
+      }
+      try {
+        await this.write(settings, status.nextAt);
+      } catch {
+        // The failure is reported in the backup settings.
+      }
+      return true;
+    });
   }
 
   /** Writes a backup now. One at a time: a second call waits for the first. */
   backUp(): Promise<StoredBackup> {
-    this.running ??= this.write().finally(() => {
+    this.running ??= this.locked(() => this.write(this.load().settings)).finally(() => {
       this.running = undefined;
     });
     return this.running;
   }
 
-  private async write(): Promise<StoredBackup> {
-    const { settings } = this.state;
+  private async saveOutcome(
+    status: AppBackupStatus,
+    now: number,
+    slot?: number
+  ): Promise<AppBackupState> {
+    const state = this.load();
+    const nextAt =
+      slot !== undefined && slot === state.status.nextAt
+        ? nextSlot(state.settings, now)
+        : state.status.nextAt;
+    const next = { ...state, status: { ...state.status, ...status, nextAt } };
+    await this.set(next);
+    return next;
+  }
+
+  private async write(settings: AppBackupSettings, slot?: number): Promise<StoredBackup> {
     const now = this.now();
     try {
       const backup = await this.loadModule();
@@ -254,25 +303,25 @@ export class AppBackups {
       );
       const name = shelfName(now, password !== undefined);
       await this.shelf.write(name, bytes);
-      this.set({
-        ...this.state,
-        status: { ...this.state.status, lastAt: now, failedAt: undefined, error: undefined },
-      });
-      await this.prune();
+      const next = await this.saveOutcome(
+        { lastAt: now, failedAt: undefined, error: undefined },
+        now,
+        slot
+      );
+      await this.prune(next.settings.keep);
       return { name, createdAt: now, size: bytes.length, encrypted: password !== undefined };
     } catch (error) {
       const text = error instanceof Error ? error.message : String(error);
       log("warn", "web.backups.write.failed", { error: text });
-      this.set({ ...this.state, status: { ...this.state.status, failedAt: now, error: text } });
+      await this.saveOutcome({ failedAt: now, error: text }, now, slot);
       throw error;
     }
   }
 
   /** Deletes the oldest backups past the retention count; never the newest. */
-  async prune(): Promise<void> {
-    const keep = Math.max(1, this.state.settings.keep);
+  private async prune(keep: number): Promise<void> {
     const backups = await this.shelf.list();
-    for (const backup of backups.slice(keep)) await this.shelf.remove(backup.name);
+    for (const backup of backups.slice(Math.max(1, keep))) await this.shelf.remove(backup.name);
   }
 
   /**
