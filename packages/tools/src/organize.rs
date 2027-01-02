@@ -98,6 +98,12 @@ impl Run<'_> {
         }
         let mut projects = tree::subprojects(&data.projects, &input.id);
         projects.insert(0, input.id.clone());
+        if projects.iter().any(|id| data.joined_projects.contains(id)) {
+            return Err(ToolError::rule(
+                "Only the owner can delete a shared project.",
+                "SHARED_PROJECT",
+            ));
+        }
         let sections: Vec<String> = data
             .sections
             .iter()

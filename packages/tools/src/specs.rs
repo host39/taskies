@@ -234,7 +234,7 @@ pub fn tools() -> Vec<Tool> {
         ),
         tool(
             "delete_project",
-            "Deletes a project for good with its sub-projects, sections and tasks (and their time entries and attachments). The Inbox cannot be deleted. Confirm with the user first.",
+            "Deletes a project for good with its sub-projects, sections and tasks (and their time entries and attachments). Only the owner can delete a shared project. The Inbox cannot be deleted. Confirm with the user first.",
             object(json!({ "id": { "type": "string" } }), &["id"]),
             false,
         ),
