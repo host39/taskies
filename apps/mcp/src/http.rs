@@ -40,6 +40,7 @@ use url::{Host, Url};
 use zeroize::Zeroizing;
 
 use crate::client::Server;
+use crate::lines::{Line, Lines};
 use crate::oauth::{Approval, Authority, Client, Grant, Refusal, Vault};
 use crate::oidc::{self, Flow, Flows, Offer, Trip};
 use crate::pages;
@@ -78,6 +79,7 @@ const BUSY: &str = "This server is busy signing other people in. Try again in a 
 const FULL: &str = "This server holds as many connections as it can. Try again later.";
 const PENDING: &str =
     "This account waits for an administrator's approval. Try again once it is approved.";
+const CROWDED: &str = "Too many requests of this account are open. Try again in a moment.";
 const LOST: &str = "This sign-in was not started in this browser, or it took too long. Start again from your AI app.";
 
 /// The options of `taskies-mcp http`.
@@ -118,6 +120,7 @@ struct Hosted {
     authority: Authority,
     signing: Semaphore,
     tools: Semaphore,
+    lines: Lines,
     proxies: Vec<IpRange>,
     attempts: RateLimiter,
     /// Sign-ins at the API's OpenID Connect provider that are under way.
@@ -140,6 +143,7 @@ impl Hosted {
             authority: Authority::default(),
             signing: Semaphore::new(SIGN_INS),
             tools: Semaphore::new(1),
+            lines: Lines::default(),
             proxies,
             attempts: attempts(),
             flows: Flows::default(),
@@ -935,6 +939,12 @@ async fn mcp(State(hosted): State<Arc<Hosted>>, headers: HeaderMap, body: Bytes)
             return unauthorized(&hosted);
         }
     };
+    let Some(line) = hosted.lines.join(&grant.account) else {
+        return reply(
+            StatusCode::TOO_MANY_REQUESTS,
+            rpc::failure(Value::Null, rpc::INVALID_REQUEST, CROWDED),
+        );
+    };
     let Ok(message) = serde_json::from_slice::<Value>(&body) else {
         return reply(StatusCode::BAD_REQUEST, rpc::unparsable());
     };
@@ -953,14 +963,14 @@ async fn mcp(State(hosted): State<Arc<Hosted>>, headers: HeaderMap, body: Bytes)
         Value::Array(batch) => {
             let mut answers = Vec::new();
             for item in batch {
-                match handle(&hosted, &id, &grant, item).await {
+                match handle(&hosted, &id, &grant, &line, item).await {
                     Ok(answer) => answers.extend(answer),
                     Err(Unauthorized) => return unauthorized(&hosted),
                 }
             }
             (!answers.is_empty()).then_some(Value::Array(answers))
         }
-        single => match handle(&hosted, &id, &grant, single).await {
+        single => match handle(&hosted, &id, &grant, &line, single).await {
             Ok(answer) => answer,
             Err(Unauthorized) => return unauthorized(&hosted),
         },
@@ -1000,6 +1010,7 @@ async fn handle(
     hosted: &Arc<Hosted>,
     id: &[u8; 32],
     grant: &Grant,
+    line: &Line,
     message: Value,
 ) -> Result<Option<Value>, Unauthorized> {
     let call = match rpc::handle(message, grant.access) {
@@ -1007,7 +1018,7 @@ async fn handle(
         Step::Answer(answer) => return Ok(Some(answer)),
         Step::Call(call) => call,
     };
-    let outcome = match tool(hosted, id, grant, &call).await {
+    let outcome = match tool(hosted, id, grant, line, &call).await {
         Ok(outcome) => outcome,
         Err(BridgeError::Expired | BridgeError::KeyChanged) => return Err(Unauthorized),
         Err(
@@ -1030,8 +1041,10 @@ async fn tool(
     hosted: &Arc<Hosted>,
     id: &[u8; 32],
     grant: &Grant,
+    line: &Line,
     call: &Call,
 ) -> BridgeResult<Outcome> {
+    let _turn = line.lock().await;
     let _slot = hosted
         .tools
         .acquire()
