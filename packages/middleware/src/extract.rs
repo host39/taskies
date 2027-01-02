@@ -1,7 +1,7 @@
 //! Request extractors that fail with the shared error body instead of axum's plain text.
 
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{FromRequest, FromRequestParts, Path, Request};
+use axum::extract::{FromRequest, FromRequestParts, Path, Query, Request};
 use axum::http::StatusCode;
 use axum::http::request::Parts;
 use serde::de::DeserializeOwned;
@@ -47,6 +47,28 @@ where
             Err(rejection) if rejection.status().is_server_error() => Err(HttpError::Domain(
                 DomainError::internal("middleware.path.mismatched", rejection.body_text()),
             )),
+            Err(rejection) => Err(HttpError::Domain(DomainError::validation(
+                rejection.body_text(),
+            ))),
+        }
+    }
+}
+
+/// Query parameters. Use instead of `axum::extract::Query` so a value that does not parse gets a
+/// `400` with `code: VALIDATION_ERROR`.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct QueryParams<T>(pub T);
+
+impl<S, T> FromRequestParts<S> for QueryParams<T>
+where
+    S: Send + Sync,
+    T: DeserializeOwned,
+{
+    type Rejection = HttpError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        match Query::<T>::from_request_parts(parts, state).await {
+            Ok(Query(value)) => Ok(Self(value)),
             Err(rejection) => Err(HttpError::Domain(DomainError::validation(
                 rejection.body_text(),
             ))),

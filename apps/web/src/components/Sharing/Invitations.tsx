@@ -14,12 +14,13 @@ import {
   isJoined,
   type ListInvitation,
   type ListRole,
+  type OpenInvitations,
   personLabel,
   type Sharing,
 } from "@web/sync/shares";
 import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
 import { listData } from "@web/workspace/workspace";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
 /** The lists others invite this device's Taskies accounts to, each to join or decline. */
 export function Invitations() {
@@ -35,37 +36,45 @@ function AccountInvitations({ account }: { account: Account }) {
   const { run } = useUi();
   const client = useSharing(account);
   const workspace = useWorkspace();
-  const [open, setOpen] = useState<ListInvitation[]>([]);
+  const [open, setOpen] = useState<OpenInvitations>({ items: [], more: false });
   const [joined, setJoined] = useState<Comparison[]>([]);
   const [confirmDeclineAll, setConfirmDeclineAll] = useState(false);
   const invitationRead = useRef(0);
+  const wanted = useRef(1);
   const syncedAt = status[account.id]?.syncedAt;
   const encrypted = sync?.encryption(account.id).access !== undefined;
+
+  const refresh = useCallback(async (from: Sharing) => {
+    const read = ++invitationRead.current;
+    const next = await from.invitations(wanted.current);
+    if (read === invitationRead.current) setOpen(next);
+  }, []);
 
   // Asked again after every sync, which is when this device hears from the server anyway.
   useEffect(() => {
     if (!client || !syncedAt) return;
-    let current = true;
-    const read = ++invitationRead.current;
-    client.invitations().then(
-      // Without encryption an account cannot join an encrypted list.
-      (items) => {
-        if (current && read === invitationRead.current) {
-          setOpen(items.filter((item) => encrypted || !item.project));
-        }
-      },
-      () => undefined
-    );
+    refresh(client).catch(() => undefined);
     return () => {
-      current = false;
+      invitationRead.current++;
     };
-  }, [client, syncedAt, encrypted]);
+  }, [client, syncedAt, refresh]);
+
+  const showMore = () => {
+    if (!client) return;
+    wanted.current = open.items.length + 1;
+    return run(() => refresh(client));
+  };
 
   const answer = (invitation: ListInvitation, join: boolean) => {
     if (!client) return;
     return run(async () => {
       await (join ? client.accept(invitation.id) : client.decline(invitation.id));
-      setOpen((items) => items.filter((item) => item.id !== invitation.id));
+      setOpen(({ items, more }) => ({
+        items: items.filter((item) => item.id !== invitation.id),
+        more,
+      }));
+      // Also drops the answer of an earlier read, which still has this invitation.
+      refresh(client).catch(() => undefined);
       if (!join || !sync) return;
       if (!(await refreshInvitationAccount(sync, account.id))) return;
       const comparison = await compareInvitation(
@@ -85,13 +94,15 @@ function AccountInvitations({ account }: { account: Account }) {
     return run(async () => {
       await client.declineAll();
       invitationRead.current++;
-      setOpen([]);
+      setOpen({ items: [], more: false });
     });
   };
+  // Without encryption an account cannot join an encrypted list.
+  const offers = open.items.filter((item) => encrypted || !item.project);
   return (
     <>
       {client && notices?.length && sync?.encryption(account.id).unlocked ? (
-        <KeyNotices account={account} notices={notices} invitations={open} client={client} />
+        <KeyNotices account={account} notices={notices} invitations={offers} client={client} />
       ) : null}
       {client &&
         joined.map((comparison) => (
@@ -105,7 +116,7 @@ function AccountInvitations({ account }: { account: Account }) {
             }
           />
         ))}
-      {open.length > 1 && (
+      {(offers.length > 1 || open.more) && (
         <button
           type="button"
           className="outline-button h-8 px-3 pointer-coarse:h-11"
@@ -123,9 +134,9 @@ function AccountInvitations({ account }: { account: Account }) {
       >
         All pending invitations for {account.name} will be declined. Lists you joined will stay.
       </ConfirmDialog>
-      {open.length > 0 && (
+      {offers.length > 0 && (
         <ul aria-label={`Invitations for ${account.name}`} className="space-y-2 py-1">
-          {open.map((invitation) => {
+          {offers.map((invitation) => {
             const actions = (
               <div className="flex gap-2">
                 <button
@@ -160,6 +171,15 @@ function AccountInvitations({ account }: { account: Account }) {
             );
           })}
         </ul>
+      )}
+      {open.more && (
+        <button
+          type="button"
+          className="outline-button h-8 px-3 pointer-coarse:h-11"
+          onClick={showMore}
+        >
+          Show More Invitations
+        </button>
       )}
     </>
   );

@@ -302,11 +302,8 @@ impl World {
     }
 
     async fn accept(&self, user: Uuid, id: Uuid) -> DomainResult<()> {
-        let open = self.sharing.invitations(user).await?;
-        let group = open
-            .iter()
-            .find(|invitation| invitation.id == id)
-            .and_then(|invitation| group_of(&invitation.project));
+        let open = self.sharing.invitation(user, id).await?;
+        let group = group_of(&open.project);
         let keys = match group {
             Some(group) if self.vaults.group(user, group).await?.is_some() => (self.accept_key)(),
             _ => KeyStep::none(),
@@ -343,13 +340,21 @@ impl World {
             .invite(self.stranger, "club", member, KeyStep::none())
             .await;
         invited.expect("invited");
-        let open = self.sharing.invitations(user).await.expect("invitations");
+        let open = self
+            .sharing
+            .invitations(user, 0)
+            .await
+            .expect("invitations");
         self.accept(user, open[0].id).await.expect("joined");
     }
 
     async fn join(&self, user: Uuid, role: Role) {
         self.invite(user, role).await.expect("invited");
-        let open = self.sharing.invitations(user).await.expect("invitations");
+        let open = self
+            .sharing
+            .invitations(user, 0)
+            .await
+            .expect("invitations");
         self.accept(user, open[0].id).await.expect("joined");
     }
 
@@ -386,7 +391,7 @@ impl World {
             ..
         } = *self;
         self.invite(editor, Role::Editor).await.expect("invited");
-        let open = sharing.invitations(editor).await.expect("invitations");
+        let open = sharing.invitations(editor, 0).await.expect("invitations");
         assert_eq!(
             (open.len(), &open[0].project["name"], open[0].owner),
             (1, &json!("Home"), owner)
@@ -406,7 +411,7 @@ impl World {
         // Nobody else can use or see it.
         assert!(
             sharing
-                .invitations(stranger)
+                .invitations(stranger, 0)
                 .await
                 .expect("none")
                 .is_empty()
@@ -554,7 +559,7 @@ impl World {
             .expect("withdrawn");
         assert!(
             sharing
-                .invitations(stranger)
+                .invitations(stranger, 0)
                 .await
                 .expect("none")
                 .is_empty()
@@ -574,7 +579,7 @@ impl World {
         let members = sharing.members(owner, "home").await.expect("members");
         assert_eq!(seen(members), vec![(owner, Role::Owner)]);
         self.invite(stranger, Role::Editor).await.expect("invited");
-        let open = sharing.invitations(stranger).await.expect("invitations");
+        let open = sharing.invitations(stranger, 0).await.expect("invitations");
         sharing
             .decline(stranger, open[0].id)
             .await
@@ -766,7 +771,11 @@ impl World {
         self.invite(self.stranger, Role::Editor)
             .await
             .expect("invited");
-        let open = self.sharing.invitations(self.stranger).await.expect("open");
+        let open = self
+            .sharing
+            .invitations(self.stranger, 0)
+            .await
+            .expect("open");
         assert_eq!(
             code(self.accept(self.stranger, open[0].id).await),
             "LIST_EXISTS"
@@ -923,7 +932,7 @@ impl World {
             .await
             .expect("invited");
         let sharing = &self.sharing;
-        let open = sharing.invitations(self.editor).await.expect("open");
+        let open = sharing.invitations(self.editor, 0).await.expect("open");
         assert_eq!((open.len(), open[0].list.as_str()), (1, "home"));
         assert!(open[0].project.get("own").is_none());
         let early = self.accept(self.editor, open[0].id).await;

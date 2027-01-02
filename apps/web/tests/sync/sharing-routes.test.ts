@@ -249,6 +249,35 @@ describe("Taskies sharing routes", () => {
     ]);
   });
 
+  test("reads as many pages of invitations as the screen shows", async () => {
+    const all = Array.from({ length: 45 }, (_, index) => ({
+      id: `invitation-${index}`,
+      list: `list-${index}`,
+      owner: "owner",
+      ownerName: "Robin",
+      role: "viewer",
+    }));
+    let offsets: number[] = [];
+    let size = 20;
+    const sharing = new Sharing(input.account.url, "token", async (url) => {
+      const { pathname, searchParams } = new URL(url);
+      expect(pathname).toBe("/api/v1/invitations");
+      const offset = Number(searchParams.get("offset"));
+      offsets.push(offset);
+      return Response.json({ items: all.slice(offset, offset + size), total: all.length });
+    });
+
+    expect(await sharing.invitations()).toEqual({ items: all.slice(0, 20), more: true });
+    expect(await sharing.invitations(21)).toEqual({ items: all.slice(0, 40), more: true });
+    expect(offsets).toEqual([0, 0, 20]);
+    offsets = [];
+    expect(await sharing.invitations(100)).toEqual({ items: all, more: false });
+    expect(offsets).toEqual([0, 20, 40]);
+    // Somebody answered the rest between two pages.
+    size = 0;
+    expect(await sharing.invitations()).toEqual({ items: [], more: false });
+  });
+
   test("a removal without keys posts an empty object and still preserves conflict codes", async () => {
     const requests: unknown[] = [];
     const sharing = new Sharing(input.account.url, "token", async (url, init) => {

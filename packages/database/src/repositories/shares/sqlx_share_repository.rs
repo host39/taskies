@@ -8,8 +8,8 @@ use serde_json::Value;
 use sqlx::{Postgres, Transaction};
 use taskies_core::domains::sharing::{InventoryLimits, KeyStep, ListInventory};
 use taskies_core::{
-    Access, DomainError, DomainResult, Invitation, Joined, Kind, Member, NewMember, Role,
-    ShareRepository, member_view,
+    Access, DomainError, DomainResult, INVITATION_PAGE, Invitation, Joined, Kind, Member,
+    NewMember, OpenInvitations, PULL_BYTES, Role, ShareRepository, member_view,
 };
 use uuid::Uuid;
 
@@ -79,6 +79,54 @@ impl SqlxShareRepository {
         }
         lock_users(transaction, users).await.map_err(failed)?;
         Ok(())
+    }
+
+    /// The open invitations of an account, oldest first, or only the one with `id`. It reads the
+    /// projects of a single page and leaves out what would pass the byte limit.
+    async fn open(
+        &self,
+        user: Uuid,
+        id: Option<Uuid>,
+        offset: usize,
+    ) -> DomainResult<Vec<Invitation>> {
+        let rows: Vec<(Uuid, Uuid, String, Value, String)> = sqlx::query_as(
+            "WITH page AS (
+               SELECT id, owner_id, list_id, role, created_at FROM list_members
+               WHERE user_id = $1 AND accepted_at IS NULL AND ($2::uuid IS NULL OR id = $2)
+               ORDER BY created_at, id OFFSET $3 LIMIT $4
+             ), sized AS (
+               SELECT page.*, list.data, row_number() OVER oldest AS position,
+                 sum(octet_length(list.data::text)) OVER oldest AS bytes
+               FROM page
+               JOIN records list ON list.user_id = page.owner_id AND list.kind = 'projects'
+                AND list.id = page.list_id AND list.list_id IS NOT NULL
+               WINDOW oldest AS (ORDER BY page.created_at, page.id)
+             )
+             SELECT id, owner_id, list_id, data, role FROM sized
+             WHERE position = 1 OR bytes <= $5 ORDER BY created_at, id",
+        )
+        .bind(user)
+        .bind(id)
+        .bind(i64::try_from(offset).unwrap_or(i64::MAX))
+        .bind(INVITATION_PAGE as i64)
+        .bind(PULL_BYTES as i64)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(query_error("database.shares.invitations.failed"))?;
+        rows.into_iter()
+            .map(|(id, owner, list, project, role)| {
+                let project = member_view(Kind::Projects, &project).ok_or_else(|| {
+                    DomainError::internal("database.shares.invitations.unreadable", id.to_string())
+                })?;
+                Ok(Invitation {
+                    id,
+                    owner,
+                    list,
+                    project,
+                    role: role_of(&role)?,
+                })
+            })
+            .collect()
     }
 
     async fn join(&self, user: Uuid, invitation: Uuid, keys: KeyStep) -> DomainResult<Joined> {
@@ -170,6 +218,10 @@ fn transaction_errors(
             lock_error(operation, error)
         }
     }
+}
+
+fn counted(rows: i64) -> usize {
+    usize::try_from(rows).unwrap_or(usize::MAX)
 }
 
 fn is_unique(error: &sqlx::Error) -> bool {
@@ -293,6 +345,21 @@ impl ShareRepository for SqlxShareRepository {
     ) -> DomainResult<bool> {
         let failed = transaction_errors("database.shares.invite.failed", !keys.is_empty());
         let mut transaction = self.begin_invitations(member.user).await?;
+        // The lock on the invitations of this account keeps the counts true until the commit.
+        let (sender, total): (i64, i64) = sqlx::query_as(
+            "SELECT count(*) FILTER (WHERE owner_id = $2), count(*) FROM list_members
+             WHERE user_id = $1 AND accepted_at IS NULL",
+        )
+        .bind(member.user)
+        .bind(owner)
+        .fetch_one(&mut *transaction)
+        .await
+        .map_err(failed)?;
+        OpenInvitations {
+            sender: counted(sender),
+            total: counted(total),
+        }
+        .check()?;
         Self::start_changes(&mut transaction, &[owner], keys, failed).await?;
         let added = sqlx::query(
             "INSERT INTO list_members (owner_id, list_id, user_id, role, invited_as)
@@ -371,34 +438,23 @@ impl ShareRepository for SqlxShareRepository {
         Ok(true)
     }
 
-    async fn invitations(&self, user: Uuid) -> DomainResult<Vec<Invitation>> {
-        let rows: Vec<(Uuid, Uuid, String, Value, String)> = sqlx::query_as(
-            "SELECT member.id, member.owner_id, member.list_id, list.data, member.role
-             FROM list_members member
-             JOIN records list ON list.user_id = member.owner_id AND list.kind = 'projects'
-              AND list.id = member.list_id AND list.list_id IS NOT NULL
-             WHERE member.user_id = $1 AND member.accepted_at IS NULL AND member.list_id <> 'inbox'
-               AND list.data -> 'inbox' IS DISTINCT FROM 'true'::jsonb
-             ORDER BY member.created_at, member.id",
+    async fn invitations(&self, user: Uuid, offset: usize) -> DomainResult<Vec<Invitation>> {
+        self.open(user, None, offset).await
+    }
+
+    async fn invitation(&self, user: Uuid, id: Uuid) -> DomainResult<Option<Invitation>> {
+        Ok(self.open(user, Some(id), 0).await?.pop())
+    }
+
+    async fn invitation_count(&self, user: Uuid) -> DomainResult<usize> {
+        let count: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM list_members WHERE user_id = $1 AND accepted_at IS NULL",
         )
         .bind(user)
-        .fetch_all(&self.pool)
+        .fetch_one(&self.pool)
         .await
         .map_err(query_error("database.shares.invitations.failed"))?;
-        rows.into_iter()
-            .map(|(id, owner, list, project, role)| {
-                let project = member_view(Kind::Projects, &project).ok_or_else(|| {
-                    DomainError::internal("database.shares.invitations.unreadable", id.to_string())
-                })?;
-                Ok(Invitation {
-                    id,
-                    owner,
-                    list,
-                    project,
-                    role: role_of(&role)?,
-                })
-            })
-            .collect()
+        Ok(counted(count))
     }
 
     async fn accept(&self, user: Uuid, invitation: Uuid, keys: KeyStep) -> DomainResult<Joined> {

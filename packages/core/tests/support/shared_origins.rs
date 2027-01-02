@@ -25,7 +25,7 @@ impl World {
                     .invite(owner, name, member, KeyStep::none())
                     .await
                     .expect("invite");
-                let open = self.sharing.invitations(user).await.expect("open");
+                let open = self.sharing.invitations(user, 0).await.expect("open");
                 self.accept(user, open[0].id).await.expect("join");
             }
             let mut editor = Device::new(user);
@@ -212,7 +212,11 @@ impl World {
             .expect("invite");
         viewer.sync(self, Vec::new()).await;
         assert!(viewer.records.is_empty());
-        let open = self.sharing.invitations(self.viewer).await.expect("open");
+        let open = self
+            .sharing
+            .invitations(self.viewer, 0)
+            .await
+            .expect("open");
         self.accept(self.viewer, open[0].id).await.expect("accept");
         let joined = viewer.sync(self, Vec::new()).await;
         let shares = joined.shares.expect("joined");

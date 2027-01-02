@@ -22,7 +22,7 @@ use taskies_contracts::{
 use taskies_core::domains::sharing::{group_of, list_group};
 use taskies_core::{DomainError, NewMember, Role, encrypted};
 use taskies_domain::sync::INBOX_ID;
-use taskies_middleware::{Caller, HttpError, JsonBody, PathParams};
+use taskies_middleware::{Caller, HttpError, JsonBody, PathParams, QueryParams};
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -236,7 +236,7 @@ async fn members(
             .map(|member| member.user),
     )
     .await?;
-    let items = members
+    let items: Vec<_> = members
         .into_iter()
         .map(|member| {
             let joined = member.invited_as.is_none();
@@ -255,7 +255,10 @@ async fn members(
             }
         })
         .collect();
-    Ok(Json(response(items)))
+    Ok(Json(ListResponse {
+        total: items.len() as u64,
+        items,
+    }))
 }
 
 /// Finds an account without inviting it.
@@ -313,6 +316,7 @@ async fn find_person(
         (status = NOT_FOUND, description = "No such list", body = ErrorResponse),
         (status = UNPROCESSABLE_ENTITY, description = "`ACCOUNT_NOT_FOUND`, `ALREADY_MEMBER`, `TOO_MANY_MEMBERS`, `INBOX_NOT_SHARED`, `LIST_NOT_ENCRYPTED`, `MEMBER_NOT_ENCRYPTED` or `MEMBER_ENCRYPTED`", body = ErrorResponse),
         (status = CONFLICT, description = "The group keys changed (`SHARING_CONFLICT`)", body = ErrorResponse),
+        (status = TOO_MANY_REQUESTS, description = "The account has too many open invitations (`TOO_MANY_INVITATIONS`)", body = ErrorResponse),
     )
 )]
 async fn invite(
@@ -444,23 +448,36 @@ async fn remove(
     Ok(Json(RemovedMember { keys }))
 }
 
-/// The caller's open invitations.
+#[derive(Deserialize)]
+struct Page {
+    #[serde(default)]
+    offset: usize,
+}
+
+/// A page of the caller's open invitations.
 #[utoipa::path(
     get,
     path = "/v1/invitations",
     tag = "sharing",
     operation_id = "listInvitations",
     security(("bearerAuth" = [])),
+    params(("offset" = Option<usize>, Query, description = "How many of the oldest to leave out")),
     responses(
-        (status = OK, description = "Oldest first", body = ListResponse<ListInvitation>),
+        (status = OK, description = "Oldest first. `total` counts all of them.", body = ListResponse<ListInvitation>),
+        (status = BAD_REQUEST, description = "Invalid offset (`VALIDATION_ERROR`)", body = ErrorResponse),
         (status = UNAUTHORIZED, description = "Sign in required", body = ErrorResponse),
     )
 )]
 async fn invitations(
     State(state): State<AppState>,
     caller: Caller,
+    QueryParams(page): QueryParams<Page>,
 ) -> Result<Json<ListResponse<ListInvitation>>, HttpError> {
-    let open = state.sharing.invitations(caller.user_id).await?;
+    let total = state.sharing.invitation_count(caller.user_id).await? as u64;
+    let open = state
+        .sharing
+        .invitations(caller.user_id, page.offset)
+        .await?;
     let names = names(&state, open.iter().map(|invitation| invitation.owner)).await?;
     let items = open
         .into_iter()
@@ -480,7 +497,7 @@ async fn invitations(
             }
         })
         .collect();
-    Ok(Json(response(items)))
+    Ok(Json(ListResponse { items, total }))
 }
 
 /// Joins a list. Its records come with the next sync.
@@ -504,11 +521,7 @@ async fn accept(
     user: AuthUser,
     PathParams(id): PathParams<Uuid>,
 ) -> Result<StatusCode, HttpError> {
-    let invitations = state.sharing.invitations(caller.user_id).await?;
-    let invitation = invitations
-        .iter()
-        .find(|invitation| invitation.id == id)
-        .ok_or_else(|| DomainError::not_found("Invitation", id.to_string()))?;
+    let invitation = state.sharing.invitation(caller.user_id, id).await?;
     let change = group_of(&invitation.project)
         .map(|group| GroupId::parse(group, "group").map(Change::Accept))
         .transpose()
@@ -576,13 +589,6 @@ fn role(value: &str) -> Result<Role, DomainError> {
     value
         .parse()
         .map_err(|_| DomainError::validation("Choose editor or viewer.").with_field("role"))
-}
-
-fn response<T>(items: Vec<T>) -> ListResponse<T> {
-    ListResponse {
-        total: items.len() as u64,
-        items,
-    }
 }
 
 pub(super) struct AccountName {
