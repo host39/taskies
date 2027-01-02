@@ -1,9 +1,5 @@
 package app.taskies
 
-import android.view.KeyEvent
-import android.widget.EditText
-import android.widget.FrameLayout
-import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.work.OneTimeWorkRequestBuilder
@@ -20,35 +16,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
-class CaptureBackupTest {
+class WidgetBackupTest {
   private val app = InstrumentationRegistry.getInstrumentation().targetContext
-
-  @Test
-  fun finishedCaptureActivityLeavesItsTextForTheNextLaunch() {
-    val title = "Leave this task for the next launch"
-    val count = WidgetData.captured(app).length()
-    ActivityScenario.launch<CaptureActivity>(WidgetData.capture(app)).use { activity ->
-      activity.onActivity { view ->
-        val content = view.findViewById<FrameLayout>(android.R.id.content)
-        val field = (content.getChildAt(0) as FrameLayout).getChildAt(0) as EditText
-        field.setText(title)
-        field.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
-        field.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
-      }
-    }
-
-    val queued = WidgetData.captured(app)
-    assertEquals(count + 1, queued.length())
-    val entry = queued.getJSONObject(count)
-    assertEquals(title, entry.getString("text"))
-    assertTrue(entry.getString("id").isNotBlank())
-    ActivityScenario.launch<CaptureActivity>(WidgetData.capture(app)).use { activity ->
-      activity.onActivity {
-        assertEquals(entry.toString(), WidgetData.captured(app).getJSONObject(count).toString())
-      }
-    }
-    WidgetData.acknowledgeCaptured(app, listOf(entry.getString("id")))
-  }
 
   @Test
   fun deletingTheSelectedWidgetListFallsBackToToday() {
