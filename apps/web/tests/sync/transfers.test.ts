@@ -14,8 +14,9 @@ import {
   remoteRow,
   SyncError,
 } from "@web/sync/types";
+import { drop } from "@web/views/drag";
 import { defaultOptions } from "@web/views/options";
-import { Workspace } from "@web/workspace/workspace";
+import { INBOX, Workspace } from "@web/workspace/workspace";
 
 beforeAll(loadTestDomain);
 
@@ -195,6 +196,93 @@ test("a project with an attachment added in another tab cannot be moved from a s
   expect(await (await reopened.blob("new-file"))?.text()).toBe("new");
 });
 
+test("moving a task from the Inbox syncs its subtasks, time and files", async () => {
+  const server = new Accounts();
+  const { workspace, sync, source } = await device(server, "one");
+  const project = await workspace.addProject({ name: "Work", account: source });
+  const section = await workspace.addSection(project.id, "Doing");
+  const task = await workspace.addTask({ title: "Invoice" });
+  const child = await workspace.addTask({ title: "Scan", parentId: task.id });
+  const time = await workspace.addEntry({ taskId: task.id, startedAt: 1_000, minutes: 5 });
+  const file = await workspace.addAttachment(child.id, {
+    name: "invoice.txt",
+    type: "text/plain",
+    bytes: new TextEncoder().encode("invoice").buffer,
+  });
+  await workspace.moveTask(task.id, { projectId: project.id, sectionId: section.id });
+  await sync.run(source);
+  const rows = server.rows.get("first");
+  expect(rows?.get(`tasks:${task.id}`)?.data).toMatchObject({ projectId: project.id });
+  expect(rows?.get(`tasks:${child.id}`)?.data).toMatchObject({
+    projectId: project.id,
+    parentId: task.id,
+  });
+  expect(rows?.get(`timeEntries:${time.id}`)?.data).toMatchObject({ taskId: task.id });
+  expect(rows?.get(`attachments:${file.id}`)?.data).toMatchObject({ taskId: child.id });
+  expect(await server.stored.get(`first:${file.id}`)?.text()).toBe("invoice");
+});
+
+test("moving a task out of its account keeps its unopened file on this device", async () => {
+  const { server, two, task, file } = await uncachedProject();
+  const [time] = two.workspace.snapshot().timeEntries;
+  await two.workspace.moveTask(task.id, { projectId: INBOX });
+  await two.sync.run(two.source);
+  const rows = server.rows.get("first");
+  expect(rows?.get(`tasks:${task.id}`)?.data).toBeNull();
+  expect(rows?.get(`attachments:${file.id}`)?.data).toBeNull();
+  expect(rows?.get(`timeEntries:${time.id}`)?.data).toBeNull();
+  const reopened = await Workspace.open(two.store);
+  expect(reopened.task(task.id)?.projectId).toBe(INBOX);
+  expect(await (await reopened.blob(file.id))?.text()).toBe("visit");
+  expect(reopened.entry(time.id)?.taskId).toBe(task.id);
+});
+
+test.each(["source", "destination"] as const)(
+  "moving a task between accounts transfers its time and file when the %s syncs first",
+  async (first) => {
+    const { server, two, task, file } = await uncachedProject();
+    const [time] = two.workspace.snapshot().timeEntries;
+    const project = await two.workspace.addProject({ name: "Other", account: two.destination });
+    await two.workspace.moveTask(task.id, { projectId: project.id });
+    await two.sync.run(two[first]);
+    await two.sync.run(two[first === "source" ? "destination" : "source"]);
+    const old = server.rows.get("first");
+    const moved = server.rows.get("second");
+    expect(old?.get(`attachments:${file.id}`)?.data).toBeNull();
+    expect(old?.get(`timeEntries:${time.id}`)?.data).toBeNull();
+    expect(moved?.get(`tasks:${task.id}`)?.data).toMatchObject({ projectId: project.id });
+    expect(moved?.get(`timeEntries:${time.id}`)?.data).toMatchObject({ taskId: task.id });
+    expect(moved?.get(`attachments:${file.id}`)?.data).toMatchObject({ taskId: task.id });
+    expect(await server.stored.get(`second:${file.id}`)?.text()).toBe("visit");
+  }
+);
+
+test("moving a task does not queue source deletion if its file cannot be downloaded", async () => {
+  const { server, two, task, child } = await uncachedProject();
+  server.unreadable = true;
+  await expect(two.workspace.moveTask(task.id, { projectId: INBOX })).rejects.toThrow("attachment");
+  expect(two.workspace.task(task.id)?.projectId).toBe(child.id);
+  expect(two.sync.pending(two.source)).toBe(0);
+});
+
+test("a sidebar drop cannot reparent a project into a different account", async () => {
+  const { two, child } = await uncachedProject();
+  const local = await two.workspace.addProject({ name: "Local", account: "" });
+  const task = await two.workspace.addTask({ title: "Kept", projectId: local.id });
+  const move = drop(
+    two.workspace.getState(),
+    { type: "project", id: local.id, label: local.name },
+    { type: "project", id: child.id, label: child.name },
+    false
+  );
+  expect(move?.kind).toBe("project");
+  if (move?.kind !== "project") return;
+  await expect(two.workspace.updateProject(move.id, move.patch)).rejects.toThrow("account");
+  expect(two.workspace.project(local.id)?.parentId).toBeNull();
+  expect(two.workspace.task(task.id)?.projectId).toBe(local.id);
+  expect(two.sync.pending(two.source)).toBe(0);
+});
+
 async function queueOtherAccount({ sync, workspace }: Awaited<ReturnType<typeof device>>) {
   const account = await sync.addAccount(
     {
@@ -229,6 +317,32 @@ function pause() {
     },
   };
 }
+
+test("an attachment added while a project move is downloading files stops the move", async () => {
+  const { server, two, root, task } = await uncachedProject();
+  const download = server.files.download;
+  const delayed = pause();
+  server.files.download = async (input) => {
+    await delayed.wait();
+    return download(input);
+  };
+  const outcome = expect(two.workspace.moveToAccount(root.id, null)).rejects.toThrow("changed");
+  await delayed.started;
+  try {
+    const other = await Workspace.open(two.store, Date.now, () => "new-file");
+    await other.addAttachment(task.id, {
+      name: "new.txt",
+      type: "text/plain",
+      bytes: new TextEncoder().encode("new").buffer,
+    });
+  } finally {
+    delayed.resume();
+    await outcome;
+  }
+  const reopened = await Workspace.open(two.store);
+  expect(reopened.project(root.id)?.account).toBe(two.source);
+  expect(await (await reopened.blob("new-file"))?.text()).toBe("new");
+});
 
 function completesBeforeNextTurn(work: Promise<unknown>): Promise<boolean> {
   return Promise.race([

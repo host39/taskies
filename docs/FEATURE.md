@@ -239,7 +239,7 @@ Organize work in a project, or keep unfiled work in the Inbox. Project organizat
 
 Status: **Supported**.
 
-Create, rename, reorder, and delete sections in a project. A task can be moved to a project without a section, or into a specific section of that project. Moving a task or a tree carries its stored content. In manual ordering, drop a task relative to its neighbors to keep that position. In sorted views, a supported drop can update the grouping field while the selected sort still controls order. Use explicit move actions where dragging is unavailable.
+Create, rename, reorder, and delete sections in a project. A task can be moved to a project without a section, or into a specific section of that project. Moving a task or its subtree between accounts carries its time entries and verified attachments. If a file cannot be downloaded or verified, the move stops before changing the source. A project can be reparented only within its current account. In manual ordering, drop a task relative to its neighbors to keep that position. In sorted views, a supported drop can update the grouping field while the selected sort still controls order. Use explicit move actions where dragging is unavailable.
 
 ### F-013 Copy Projects and Review Conflicts
 
