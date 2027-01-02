@@ -2,6 +2,7 @@
 
 import { beforeAll, describe, expect, rstest, test } from "@rstest/core";
 import { loadTestDomain } from "@test/domain";
+import { renderPage } from "@test/render";
 import { AssistantContext } from "@web/assistant/hooks";
 import { Providers } from "@web/assistant/providers";
 import { Chat, ProposalText } from "@web/components/Assistant/Chat";
@@ -47,8 +48,8 @@ beforeAll(async () => {
   await workspace.addProject("Private");
 });
 
-function render(path: string, providers: Providers | null, chat = false): string {
-  return renderToString(
+function render(path: string, providers: Providers | null, chat = false): Promise<string> {
+  return renderPage(
     <MemoryRouter initialEntries={[path]}>
       <WorkspaceContext.Provider value={workspace}>
         <SyncContext.Provider value={sync}>
@@ -113,7 +114,7 @@ const configured = async () => {
 
 describe("screens", () => {
   test("AI settings keep privacy and history controls without provider setup", async () => {
-    const html = render("/settings/assistant", await configured());
+    const html = await render("/settings/assistant", await configured());
     expect(html).toContain("AI Helper");
     expect(html).toContain("Additional Access for Studio");
     expect(html).toContain("Hide These Projects from the Helper");
@@ -126,17 +127,17 @@ describe("screens", () => {
 
   test("only enables the helper when a signed-in server offers it", async () => {
     const providers = new Providers();
-    expect(render("/inbox", providers)).not.toContain('href="/assistant"');
-    const settings = render("/settings", providers);
+    expect(await render("/inbox", providers)).not.toContain('href="/assistant"');
+    const settings = await render("/settings", providers);
     expect(settings).not.toContain('href="/settings/assistant"');
     expect(settings).not.toContain('href="/settings/device-config"');
-    expect(render("/assistant", providers)).not.toContain("AI Helper");
-    expect(render("/settings/assistant", providers)).not.toContain("Clear Action Log");
+    expect(await render("/assistant", providers)).not.toContain("AI Helper");
+    expect(await render("/settings/assistant", providers)).not.toContain("Clear Action Log");
 
     const managed = await configured();
-    expect(render("/search", providers)).not.toContain("Ask AI");
-    expect(render("/search", managed)).toContain("Ask AI");
-    expect(render("/settings", managed)).toContain('href="/settings/assistant"');
+    expect(await render("/search", providers)).not.toContain("Ask AI");
+    expect(await render("/search", managed)).toContain("Ask AI");
+    expect(await render("/settings", managed)).toContain('href="/settings/assistant"');
   });
 
   test("keeps the helper route open while its server configuration is loading", async () => {
@@ -150,10 +151,10 @@ describe("screens", () => {
     const refreshing = providers.refresh([
       { id: "studio", url: "https://tasks.example", token: "session" },
     ]);
-    expect(render("/assistant", providers)).toContain("Checking for the AI Helper");
+    expect(await render("/assistant", providers)).toContain("Checking for the AI Helper");
     finish(Response.json({ kind: "compatible", name: "Studio AI", model: "studio" }));
     await refreshing;
-    expect(render("/assistant", providers, true)).toContain("Message Studio AI");
+    expect(await render("/assistant", providers, true)).toContain("Message Studio AI");
   });
 
   test("shows the helper when discovery succeeds after coming back online", async () => {
@@ -178,13 +179,13 @@ describe("screens", () => {
     try {
       expect(attempts).toBe(1);
       await first;
-      expect(render("/search", providers)).not.toContain("Ask AI");
+      expect(await render("/search", providers)).not.toContain("Ask AI");
 
       const retried = idle();
       network.dispatchEvent(new Event("online"));
       expect(attempts).toBe(2);
       await retried;
-      expect(render("/search", providers)).toContain("Ask AI");
+      expect(await render("/search", providers)).toContain("Ask AI");
     } finally {
       unwatch();
       rstest.unstubAllGlobals();
@@ -192,7 +193,7 @@ describe("screens", () => {
   });
 
   test("the chat displays the server's provider without a provider switcher", async () => {
-    const html = render("/assistant", await configured(), true);
+    const html = await render("/assistant", await configured(), true);
     expect(html).toContain("Message Studio AI");
     expect(html).not.toContain("Your messages and relevant task data");
     expect(html).not.toContain("<select");

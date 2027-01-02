@@ -27,7 +27,7 @@ Before the first offline visit, the service worker prepares up to 16 MB of build
 
 ## What Works Offline
 
-Everything. Tasks and lists are in IndexedDB on the device ([sync.md](sync.md)), and changes go to the server when it is back.
+You can view and edit saved tasks and lists on this device. Taskies stores them in IndexedDB ([sync.md](sync.md)) and syncs changes when the server is reachable again. Signing in, fetching remote changes and sending AI Helper messages require a connection.
 
 ## What Is Never Saved
 
