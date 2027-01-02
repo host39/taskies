@@ -299,7 +299,7 @@ async fn push(
 }
 
 #[cfg(test)]
-#[path = "../tests/push_batches.rs"]
+#[path = "../tests/unit/push_batches.rs"]
 mod tests;
 
 /// A new record's id: a random UUID.
