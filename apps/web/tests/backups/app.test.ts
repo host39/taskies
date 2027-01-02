@@ -78,6 +78,96 @@ describe("app backup schedule", () => {
     expect(await shelf.list()).toHaveLength(1);
     expect(backups.getState().status.nextAt).toBe(MONDAY + 3 * DAY + HOUR);
   });
+
+  test("two tabs keep encrypted settings and write a scheduled slot only once", async () => {
+    const queued = new Map<string, Promise<void>>();
+    const request = <Result>(name: string, run: () => Promise<Result>) => {
+      const job = (queued.get(name) ?? Promise.resolve()).then(run);
+      queued.set(
+        name,
+        job.then(
+          () => undefined,
+          () => undefined
+        )
+      );
+      return job;
+    };
+    rstest.stubGlobal("navigator", { locks: { request } });
+    try {
+      const storage = new MapStorage();
+      const one = new AppBackups(workspace, store, shelf, storage, () => clock, loadBackup);
+      const two = new AppBackups(workspace, store, shelf, storage, () => clock, loadBackup);
+      const writes = rstest.spyOn(shelf, "write");
+      await workspace.addTask({ title: "Keep on both tabs" });
+      await one.configure({ schedule: "daily", minute: 11 * 60 });
+      clock = MONDAY + HOUR;
+      const configured = one.configure({ encrypt: true });
+      expect(two.getState().settings.encrypt).toBe(false);
+      const scheduled = Promise.all([two.tick(), one.tick()]);
+      await configured;
+      expect(await scheduled).toEqual([true, false]);
+      expect(writes).toHaveBeenCalledTimes(1);
+
+      const [archive] = await shelf.list();
+      expect(archive?.encrypted).toBe(true);
+      const backup = await loadBackup();
+      const opened = backup.openBackup(await shelf.read(archive.name), await one.password());
+      expect(opened.data.tasks.map(({ title }) => title)).toEqual(["Keep on both tabs"]);
+      const fresh = new AppBackups(workspace, store, shelf, storage, () => clock, loadBackup);
+      expect(fresh.getState().settings.encrypt).toBe(true);
+      expect(fresh.getState().status.nextAt).toBe(MONDAY + HOUR + DAY);
+    } finally {
+      rstest.unstubAllGlobals();
+    }
+  });
+
+  test("a stale retention edit keeps encryption and the due slot set by another tab", async () => {
+    const storage = new MapStorage();
+    const one = new AppBackups(workspace, store, shelf, storage, () => clock, loadBackup);
+    const two = new AppBackups(workspace, store, shelf, storage, () => clock, loadBackup);
+    await one.configure({ encrypt: true, schedule: "daily", minute: 11 * 60 });
+    clock = MONDAY + 2 * HOUR;
+    await two.configure({ keep: 3 });
+    expect(two.getState()).toMatchObject({
+      settings: { encrypt: true, schedule: "daily", keep: 3 },
+      status: { nextAt: MONDAY + HOUR },
+    });
+  });
+
+  test("a storage event shows another tab's settings until the scheduler stops", async () => {
+    const events = new EventTarget();
+    rstest.stubGlobal("addEventListener", events.addEventListener.bind(events));
+    rstest.stubGlobal("removeEventListener", events.removeEventListener.bind(events));
+    const storage = new MapStorage();
+    const one = new AppBackups(workspace, store, shelf, storage, () => clock, loadBackup);
+    const two = new AppBackups(workspace, store, shelf, storage, () => clock, loadBackup);
+    const changed = rstest.fn();
+    const unsubscribe = two.subscribe(changed);
+    const notify = () =>
+      events.dispatchEvent(
+        Object.assign(new Event("storage"), {
+          key: [...storage.items.keys()][0],
+          storageArea: storage,
+        })
+      );
+    try {
+      two.start();
+      await one.configure({ encrypt: true });
+      notify();
+      expect(two.getState().settings.encrypt).toBe(true);
+      expect(changed).toHaveBeenCalledTimes(1);
+
+      two.stop();
+      await one.configure({ encrypt: false });
+      notify();
+      expect(two.getState().settings.encrypt).toBe(true);
+      expect(changed).toHaveBeenCalledTimes(1);
+    } finally {
+      two.stop();
+      unsubscribe();
+      rstest.unstubAllGlobals();
+    }
+  });
 });
 
 describe("app backups with a background run", () => {

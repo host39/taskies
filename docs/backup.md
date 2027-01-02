@@ -168,7 +168,7 @@ Today the whole archive is built and read in memory, attachment files included (
 
 ## App Backups
 
-Every app (web, desktop, Android) can write backup files on a schedule (issue #54), for every account kind (this device, Taskies, CalDAV), because it backs up the device's own store. The code is `AppBackups` in `apps/web/src/backups/app.ts`, and the "Automatic backups" group on the Backup settings page.
+Every app (web, desktop, Android) can write backup files on a schedule (issue #54), for every account kind (this device, Taskies, CalDAV), because it backs up the device's own store. The code is `AppBackups` in `apps/web/src/backups/app.ts`, and the "Automatic backups" group on the Backup settings page. Changes to backup settings propagate to other open tabs. Browsers and desktop web views with Web Locks coordinate backup runs so only one window writes a scheduled slot.
 
 | Setting | Values |
 | --- | --- |
