@@ -371,3 +371,5 @@ Locally, `docker compose` (`make dev`) runs [Mailpit](https://mailpit.axllent.or
 ## AI Helper
 
 Set `ASSISTANT_CONFIG_FILE` to the path of the private JSON file supplied by the Taskies server administrator. See [AI Helper](./assistant.md#server-configuration) for the file format. Leave it unset to keep the helper disabled.
+
+`ASSISTANT_REQUESTS_PER_HOUR` is the most requests that one account can send to the provider in an hour, `240` by default and at least `1`. More get `429 ASSISTANT_RATE_LIMITED`. A message takes up to [12 requests](./assistant.md#server-configuration). Each API process counts on its own, so divide the number by your replicas. Choose a lower one if strangers can sign up or the provider charges for each token.

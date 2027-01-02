@@ -82,11 +82,12 @@ pub fn router(auth: &RsAuth) -> OpenApiRouter<AppState> {
     let usual = sync::router()
         .merge(sharing::router())
         .merge(occurrences::router())
-        .merge(backups::router())
-        .merge(assistant::router());
-    // The guard reads the body, so a larger limit goes outside it.
+        .merge(backups::router());
+    // The guard reads the body, so another limit goes outside it.
     let large =
         behind(&limits, auth.guard(), sync::large()).layer(DefaultBodyLimit::max(sync::BODY_LIMIT));
+    let assistant = behind(&limits, auth.guard(), assistant::router())
+        .layer(DefaultBodyLimit::max(assistant::BODY_LIMIT));
     let sharing_keys = behind(&limits, auth.guard(), sharing::key_routes())
         .layer(DefaultBodyLimit::max(sharing::KEY_BODY_LIMIT));
     let status = sync_status(&limits, auth);
@@ -100,6 +101,7 @@ pub fn router(auth: &RsAuth) -> OpenApiRouter<AppState> {
         .merge(behind(&limits, auth.guard(), usual))
         .merge(status)
         .merge(large)
+        .merge(assistant)
         .merge(sharing_keys)
         .merge(behind(
             &limits,

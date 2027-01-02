@@ -159,7 +159,7 @@ export class Toolbox {
     if (JSON.stringify(checked) !== JSON.stringify(destinations)) return refused;
     await this.workspace.applyTools(HELPER_LABEL, change);
     return {
-      result: { id: call.id, text, isError },
+      result: { id: call.id, text, isError, applied: true },
       action: { at: this.now(), tool: call.name, summary, applied: true },
     };
   }

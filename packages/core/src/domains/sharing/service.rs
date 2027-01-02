@@ -11,16 +11,17 @@ use crate::domains::sharing::entities::{
     Access, Invitation, MAX_INVITED_AS, MAX_MEMBERS, Member, Role,
 };
 use crate::domains::sharing::keys::KeyStep;
-use crate::domains::sharing::limit::InviteLimit;
+use crate::domains::sharing::limit::{LOOKUP_SPAN, LOOKUPS, lookup_refused};
 use crate::domains::sharing::private::group_of;
 use crate::domains::sharing::repository::{Joined, NewMember, ShareRepository};
 use crate::domains::sync::Vaults;
 use crate::shared::errors::{DomainError, DomainResult};
+use crate::shared::usage::UsageLimit;
 
 pub struct SharingService {
     shares: Arc<dyn ShareRepository>,
     vaults: Arc<dyn Vaults>,
-    lookups: InviteLimit,
+    lookups: UsageLimit,
 }
 
 impl fmt::Debug for SharingService {
@@ -36,7 +37,7 @@ impl SharingService {
         Self {
             shares,
             vaults,
-            lookups: InviteLimit::default(),
+            lookups: UsageLimit::new(LOOKUPS, LOOKUP_SPAN),
         }
     }
 
@@ -62,7 +63,9 @@ impl SharingService {
     /// so only the owner of a list learns whether an account exists, and only a few times.
     pub async fn check_invite(&self, caller: Uuid, list: &str) -> DomainResult<()> {
         self.may_invite(caller, list).await?;
-        self.lookups.count(caller, Instant::now())
+        self.lookups
+            .count(caller, Instant::now())
+            .map_err(lookup_refused)
     }
 
     pub async fn may_invite(&self, caller: Uuid, list: &str) -> DomainResult<Access> {

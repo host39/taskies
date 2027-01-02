@@ -1,7 +1,7 @@
 //! An authenticated relay to the provider configured by the Taskies server operator.
 
 use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::Json;
 use axum::body::{Body, Bytes};
@@ -24,6 +24,8 @@ use crate::config::{AppState, AssistantKind};
 type Transport = Client<HttpsConnector<HttpConnector>, Full<Bytes>>;
 static CLIENT: OnceLock<Option<Transport>> = OnceLock::new();
 static STREAMS: Semaphore = Semaphore::const_new(8);
+/// Room for the tools and twelve answers of 4,096 tokens, the most the app takes for a message.
+pub(super) const BODY_LIMIT: usize = 512 * 1024;
 
 pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new().routes(routes!(provider, relay))
@@ -64,14 +66,15 @@ async fn provider(State(state): State<AppState>, _caller: Caller) -> Response {
         (status = BAD_REQUEST, description = "Invalid assistant request", body = ErrorResponse),
         (status = UNAUTHORIZED, description = "Sign-in required", body = ErrorResponse),
         (status = NOT_FOUND, description = "No provider is configured", body = ErrorResponse),
-        (status = TOO_MANY_REQUESTS, description = "The assistant is busy", body = ErrorResponse),
+        (status = PAYLOAD_TOO_LARGE, description = "A body over 512 KiB", body = ErrorResponse),
+        (status = TOO_MANY_REQUESTS, description = "The assistant is busy (`ASSISTANT_BUSY`), or the account used up its requests for this hour (`ASSISTANT_RATE_LIMITED`)", body = ErrorResponse),
         (status = BAD_GATEWAY, description = "Provider request failed", body = ErrorResponse),
         (status = GATEWAY_TIMEOUT, description = "The provider timed out", body = ErrorResponse),
     ),
 )]
 async fn relay(
     State(state): State<AppState>,
-    _caller: Caller,
+    caller: Caller,
     session: Session,
     JsonBody(body): JsonBody<Value>,
 ) -> Result<Response, HttpError> {
@@ -85,7 +88,7 @@ async fn relay(
     let body = request_body(body, &config.model, config.kind).ok_or_else(|| {
         assistant_error(
             StatusCode::BAD_REQUEST,
-            "Expected an array of messages",
+            "Expected an array of messages, and only tools that the app runs",
             "VALIDATION_ERROR",
         )
     })?;
@@ -118,6 +121,10 @@ async fn relay(
         .as_ref()
         .ok_or_else(provider_unavailable)?;
     session.check(&state.auth).await?;
+    state
+        .answers
+        .count(caller.user_id, Instant::now())
+        .map_err(limit_reached)?;
     let response = tokio::time::timeout(Duration::from_secs(30), client.request(request))
         .await
         .map_err(|_| {
@@ -189,6 +196,20 @@ fn assistant_busy() -> HttpError {
     )
 }
 
+fn limit_reached(wait: Duration) -> HttpError {
+    let seconds = wait.as_secs().max(1);
+    let minutes = seconds.div_ceil(60);
+    let mut body = ErrorResponse::new(
+        format!("You have reached the hourly limit of the AI helper. Try again in {minutes} min."),
+        "ASSISTANT_RATE_LIMITED",
+    );
+    body.details = Some([("retryAfterSecs".to_owned(), json!(seconds))].into());
+    HttpError::Status {
+        status: StatusCode::TOO_MANY_REQUESTS,
+        body: Box::new(body),
+    }
+}
+
 fn provider_unavailable() -> HttpError {
     assistant_error(
         StatusCode::BAD_GATEWAY,
@@ -199,6 +220,11 @@ fn provider_unavailable() -> HttpError {
 
 fn request_body(body: Value, model: &str, kind: AssistantKind) -> Option<Value> {
     let messages = body.get("messages")?.as_array()?;
+    if let Some(tools) = body.get("tools")
+        && !tools.as_array()?.iter().all(|tool| runs_in_app(tool, kind))
+    {
+        return None;
+    }
     let mut request =
         json!({ "model": model, "stream": true, "messages": messages, "max_tokens": 4096 });
     for key in ["tools", "system"] {
@@ -209,6 +235,15 @@ fn request_body(body: Value, model: &str, kind: AssistantKind) -> Option<Value> 
         }
     }
     Some(request)
+}
+
+/// Whether the app runs the tool, and not the provider.
+fn runs_in_app(tool: &Value, kind: AssistantKind) -> bool {
+    let named = tool.get("type");
+    match kind {
+        AssistantKind::Anthropic => named.is_none_or(|name| name == "custom"),
+        AssistantKind::Compatible => named.is_some_and(|name| name == "function"),
+    }
 }
 
 fn transport() -> Option<Transport> {

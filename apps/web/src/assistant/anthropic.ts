@@ -1,5 +1,5 @@
-// Anthropic (Claude) through the official SDK, straight from the app. Browsers need the SDK's
-// direct browser access opt-in; the key is the person's own and stays on their device.
+// Anthropic (Claude) through the official SDK and the relay of the Taskies server, which has the
+// key. Browsers need the SDK's direct browser access opt-in.
 
 import Anthropic from "@anthropic-ai/sdk";
 import type {
@@ -7,6 +7,7 @@ import type {
   BetaMessageParam,
   BetaToolUnion,
 } from "@anthropic-ai/sdk/resources/beta/messages";
+import { refusal, UNREACHABLE } from "@web/assistant/refusal";
 import {
   type Provider,
   ProviderError,
@@ -69,22 +70,9 @@ function stop(reason: string | null, calls: ToolCall[]): Stop {
 
 /** A provider error the person can act on, from the SDK's typed errors. */
 function explain(error: unknown): Error {
-  if (error instanceof Anthropic.AuthenticationError) {
-    return new ProviderError("Anthropic did not accept the API key.");
-  }
-  if (error instanceof Anthropic.NotFoundError) {
-    return new ProviderError("Anthropic does not know this model. Check its name.");
-  }
-  if (error instanceof Anthropic.RateLimitError) {
-    return new ProviderError("Anthropic is rate limiting this key. Try again in a moment.");
-  }
-  if (error instanceof Anthropic.APIConnectionError) {
-    return new ProviderError(
-      "Could not reach Anthropic. Check the connection and use its final base URL."
-    );
-  }
-  if (error instanceof Anthropic.APIError) {
-    return new ProviderError(`Anthropic answered with an error (${error.status ?? "no status"}).`);
+  if (error instanceof Anthropic.APIConnectionError) return new ProviderError(UNREACHABLE);
+  if (error instanceof Anthropic.APIError && error.status) {
+    return refusal(error.status, error.error);
   }
   return new ProviderError("Anthropic did not return a usable response.");
 }
@@ -104,6 +92,8 @@ export class AnthropicProvider implements Provider {
       fetch: fetcher,
       dangerouslyAllowBrowser: true,
       fetchOptions: { redirect: "error" },
+      // Every try counts toward the account's limit.
+      maxRetries: 0,
       logLevel: "off",
       openTelemetry: false,
     });
