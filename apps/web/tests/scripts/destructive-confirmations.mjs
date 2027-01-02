@@ -121,7 +121,8 @@ try {
     ]);
 
     await navigate("leave");
-    await click("Leave List");
+    const sharedList = 'dialog[aria-label="People in Trip Plan"][open] button';
+    await click("Leave List", sharedList);
     const leavePrompt = "document.querySelector('dialog[aria-label=\"Leave Trip Plan?\"][open]')";
     await text(
       "leave-list warning",
@@ -130,8 +131,9 @@ try {
     );
     assert.equal(await page("document.body.dataset.leaveRequests"), "0");
     await click("Cancel", 'dialog[aria-label="Leave Trip Plan?"][open] button');
+    await check("the cancelled Leave List dialog closes", () => page(`!${leavePrompt}`));
     assert.equal(await page("document.body.dataset.leaveRequests"), "0");
-    await click("Leave List");
+    await click("Leave List", sharedList);
     await click("Leave List", 'dialog[aria-label="Leave Trip Plan?"][open] button');
     await check("confirmed leave request", () => page('document.body.dataset.left === "true"'));
     assert.equal(await page("document.body.dataset.leaveRequests"), "1");
