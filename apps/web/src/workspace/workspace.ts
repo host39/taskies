@@ -85,6 +85,7 @@ import {
   stampEntries,
 } from "@web/store/types";
 import { digest } from "@web/sync/digest";
+import { projectAccounts } from "@web/sync/outbox";
 import { dueDateTime, localDate, localDateTime, rescheduledLabel } from "@web/views/dates";
 import { type DeletionPlan, type DeletionTarget, planDeletion } from "@web/workspace/deletion";
 import { pendingGuard, reviewStored } from "@web/workspace/recovery";
@@ -412,8 +413,24 @@ export class Workspace {
 
   /** Moves a task, with its subtasks, to a project, section, parent, or position. */
   async moveTask(id: string, target: Placement): Promise<void> {
-    const changed = placeTask(this.state.tasks, id, target, this.now());
-    await this.commit("Task moved", { tasks: { put: changed } });
+    const before = this.state;
+    const task = this.require(id);
+    const changed = placeTask(before.tasks, id, target, this.now());
+    const destination = changed.find((row) => row.id === id)?.projectId;
+    const change: Change = { tasks: { put: changed } };
+    if (!destination || destination === task.projectId) {
+      await this.commit("Task moved", change);
+      return;
+    }
+    const projects = projectAccounts(before.projects);
+    const revision = await this.moveRevision(before, { kind: "task", id }, destination);
+    const dependent =
+      projects.get(task.projectId) !== projects.get(destination)
+        ? filesAndTimeFor(before, changed)
+        : undefined;
+    const blobs = dependent ? await this.verifiedFiles(dependent.attachments.put) : undefined;
+    if (before !== this.state) throw new Error(CHANGED_DURING_MOVE);
+    await this.commit("Task moved", { ...change, ...dependent }, { blobs, revision });
   }
 
   /**
@@ -716,11 +733,21 @@ export class Workspace {
   }
 
   async updateProject(id: string, patch: ProjectPatch): Promise<Project> {
-    if (patch.parentId) {
-      checkProjectParent(this.state.projects, id, patch.parentId);
+    const before = this.state;
+    const project = this.requireProject(id);
+    if (patch.parentId) checkProjectParent(before.projects, id, patch.parentId);
+    const after = updateProject(project, patch, this.now());
+    let revision: number | undefined;
+    if (after.parentId !== project.parentId) {
+      const owners = projectAccounts(before.projects);
+      const destination = after.parentId ? owners.get(after.parentId) : (after.account ?? null);
+      if (owners.get(id) !== destination) {
+        throw new Error("Move the project to the other account before changing its parent.");
+      }
+      revision = await this.moveRevision(before, { kind: "project", id }, after.parentId);
+      if (before !== this.state) throw new Error(CHANGED_DURING_MOVE);
     }
-    const after = updateProject(this.requireProject(id), patch, this.now());
-    await this.commit("Project updated", { projects: { put: [after] } });
+    await this.commit("Project updated", { projects: { put: [after] } }, { revision });
     return after;
   }
 
@@ -762,7 +789,7 @@ export class Workspace {
     const ids = new Set(moved.map((project) => project.id));
     const tasks = before.tasks.filter((task) => ids.has(task.projectId));
     const filesAndTime = filesAndTimeFor(before, tasks);
-    const blobs = source ? await this.verifiedFiles(filesAndTime.attachments.put) : undefined;
+    const blobs = await this.verifiedFiles(filesAndTime.attachments.put);
     if (before !== this.state) throw new Error(CHANGED_DURING_MOVE);
     await this.commit(
       "Project moved",
@@ -777,14 +804,22 @@ export class Workspace {
     return id;
   }
 
-  private async moveRevision(before: Snapshot, target: DeletionTarget): Promise<number> {
+  private async moveRevision(
+    before: Snapshot,
+    target: DeletionTarget,
+    destination?: string | null
+  ): Promise<number> {
     const { snapshot, revision } = await this.store.readSync();
     reviewStored(snapshot);
     const reviewed = planDeletion(before, target);
     const current = planDeletion(snapshot, target);
+    const owners = projectAccounts(snapshot.projects);
     if (
       current.account !== reviewed.account ||
-      JSON.stringify(current.change) !== JSON.stringify(reviewed.change)
+      JSON.stringify(current.change) !== JSON.stringify(reviewed.change) ||
+      (destination &&
+        (!owners.has(destination) ||
+          owners.get(destination) !== projectAccounts(before.projects).get(destination)))
     ) {
       throw new Error(CHANGED_DURING_MOVE);
     }
