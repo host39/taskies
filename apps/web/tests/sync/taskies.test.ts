@@ -330,7 +330,7 @@ describe("Taskies adapter", () => {
     expect(output.warnings).toEqual([]);
   });
 
-  test("a conflict stores the server's copy; an invalid change is dropped with a warning", async () => {
+  test("a conflict stores the server's copy; a refused change stays pending", async () => {
     const current = { id: "t1", projectId: LIST, title: "Theirs", createdAt: 1, updatedAt: 20 };
     const { adapter } = server(
       sync({
@@ -350,9 +350,7 @@ describe("Taskies adapter", () => {
     );
     expect(output.remote.tasks?.put).toMatchObject([current]);
     expect(output.meta).toEqual([{ id: syncKey("a1", "tasks", "t1"), seq: 39 }]);
-    expect(output.done.sort()).toEqual(
-      [syncKey("a1", "labels", "l1"), syncKey("a1", "tasks", "t1")].sort()
-    );
+    expect(output.done).toEqual([syncKey("a1", "tasks", "t1")]);
     expect(output.warnings[0]).toContain("name: must not be empty");
   });
 
@@ -533,6 +531,22 @@ describe("Taskies adapter", () => {
     const { calls, adapter } = server(sync(), sync());
     await adapter.run(input(changes));
     expect(calls.map((call) => call.body.push?.length)).toEqual([500, 1]);
+  });
+
+  test("bounds encrypted pushes by encoded bytes as well as record count", async () => {
+    const notes = "日".repeat(25_000);
+    const changes = Array.from({ length: 180 }, (_, index) =>
+      change("tasks", `large-${index}`, { projectId: LIST, title: "Large", notes })
+    );
+    const { raw, adapter } = server(sync(), sync(), sync());
+    await adapter.run(input(changes));
+    const sizes = raw.map((body) => Buffer.byteLength(JSON.stringify(body)));
+    expect(sizes.length).toBeGreaterThan(1);
+    expect(sizes.every((size) => size <= 16 * 1024 * 1024)).toBe(true);
+    expect(sizes.reduce((sum, size) => sum + size, 0)).toBeGreaterThan(16 * 1024 * 1024);
+    expect(raw.flatMap(({ push }) => push?.map((row) => (row as { id: string }).id) ?? [])).toEqual(
+      changes.map(({ entry }) => entry.record)
+    );
   });
 
   test("a 401 signs the account out", async () => {

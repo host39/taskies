@@ -49,6 +49,16 @@ fn millis(now: f64) -> i64 {
     now as i64
 }
 
+#[wasm_bindgen(js_name = syncPushBodyLimit)]
+pub fn sync_push_body_limit() -> usize {
+    taskies_domain::sync::PUSH_BODY_LIMIT
+}
+
+#[wasm_bindgen(js_name = syncRecordDataLimit)]
+pub fn sync_record_data_limit() -> usize {
+    taskies_domain::sync::RECORD_DATA_LIMIT
+}
+
 #[wasm_bindgen(js_name = planHabit)]
 pub fn plan_habit(schedules: JsValue, completed: JsValue, today: &str) -> Result<JsValue, JsError> {
     let schedules: Vec<HabitSchedule> = read(schedules)?;

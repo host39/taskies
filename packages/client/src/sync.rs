@@ -11,6 +11,8 @@ use rsauth::vault::{
     Access, DeviceKey, Header, Identity, Keys, Memory, RetiredKey, Standing, standing,
 };
 use serde_json::{Value, json};
+use taskies_domain::sync::PUSH_BODY_LIMIT;
+use taskies_tools::Put;
 use taskies_tools::rpc::{Call, Outcome};
 
 use crate::api::Api;
@@ -238,19 +240,8 @@ pub async fn run(
             result.map(|done| done.map(|(output, _)| output)),
         ));
     };
-    let mut refused = Vec::new();
     cache.prepare_keys(server, token, &puts).await?;
-    for chunk in puts.chunks(BATCH) {
-        let mut random = |bytes: &mut [u8]| server.fill(bytes);
-        let changes = cache.changes(chunk, &mut random)?;
-        let body = json!({ "cursor": cache.cursor, "push": changes });
-        let answer = exchange(server, token, &body).await?;
-        let pushed = cache.settle(chunk, &answer)?;
-        refused.extend(pushed.refused);
-        if pushed.more {
-            pull(server, token, cache).await?;
-        }
-    }
+    let refused = push(server, token, cache, &puts).await?;
     if !refused.is_empty() {
         output.text.push_str(&format!(
             "\n\nNot saved, because the server refused them (another device may have changed them first; read them again): {}",
@@ -264,6 +255,52 @@ pub async fn run(
     }
     Ok(Outcome::Done(output))
 }
+
+async fn push(
+    server: &impl Api,
+    token: &str,
+    cache: &mut Cache,
+    puts: &[Put],
+) -> BridgeResult<Vec<String>> {
+    let envelope_bytes = json!({ "cursor": i64::MIN, "push": [] }).to_string().len();
+    let mut refused = Vec::new();
+    for chunk in puts.chunks(BATCH) {
+        let changes = cache.changes(chunk, &mut |bytes| server.fill(bytes))?;
+        let mut pending = changes.into_iter().peekable();
+        let mut start = 0;
+        while pending.peek().is_some() {
+            let mut size = envelope_bytes;
+            let mut batch = Vec::new();
+            while let Some(change) = pending.peek() {
+                let next_size = change.to_string().len() + 1;
+                if next_size + envelope_bytes > PUSH_BODY_LIMIT {
+                    return Err(BridgeError::Refused(
+                        "A change is too large to sync.".into(),
+                    ));
+                }
+                if size + next_size > PUSH_BODY_LIMIT {
+                    break;
+                }
+                size += next_size;
+                batch.push(pending.next().expect("peeked record"));
+            }
+            let end = start + batch.len();
+            let body = json!({ "cursor": cache.cursor, "push": batch });
+            let answer = exchange(server, token, &body).await?;
+            let result = cache.settle(&chunk[start..end], &answer)?;
+            refused.extend(result.refused);
+            if result.more {
+                pull(server, token, cache).await?;
+            }
+            start = end;
+        }
+    }
+    Ok(refused)
+}
+
+#[cfg(test)]
+#[path = "../tests/push_batches.rs"]
+mod tests;
 
 /// A new record's id: a random UUID.
 fn id(server: &impl Api) -> String {

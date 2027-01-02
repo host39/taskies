@@ -22,7 +22,7 @@ import {
   sharedListSchema,
   syncResponseSchema,
 } from "@taskies/contracts";
-import { type Attachment, checkSyncRecord, joinShared, listOf, splitShared } from "@taskies/wasm";
+import { type Attachment, checkSyncRecord, joinShared, listOf, splitShared, syncPushBodyLimit, syncRecordDataLimit } from "@taskies/wasm";
 import {
   type Access,
   createVault,
@@ -118,6 +118,7 @@ export type TaskiesState = {
   databaseRestore?: string[];
   databaseRestoreFiles?: string[];
   restoreReview?: RestoreReview[];
+  refusedChanges?: Record<string, string>;
 };
 
 /** A shared list as the server describes it. */
@@ -143,6 +144,28 @@ const restoreReviewSchema = z.object({
   members: z.array(z.string()),
 });
 export type RestoreReview = z.infer<typeof restoreReviewSchema>;
+
+function* pushBatches(changes: PushChange[]): Generator<PushChange[], void> {
+  const maxBytes = syncPushBodyLimit();
+  const envelopeBytes = JSON.stringify({ cursor: Number.MAX_VALUE, push: [] }).length;
+  const encoder = new TextEncoder();
+  let bytes = envelopeBytes;
+  let batch: PushChange[] = [];
+  for (const change of changes) {
+    const size = encoder.encode(JSON.stringify(change)).byteLength + 1;
+    if (size + envelopeBytes > maxBytes) {
+      throw new SyncError("A change is too large to sync.", "error");
+    }
+    if (batch.length === MAX_PUSH || bytes + size > maxBytes) {
+      yield batch;
+      batch = [];
+      bytes = envelopeBytes;
+    }
+    bytes += size;
+    batch.push(change);
+  }
+  if (batch.length) yield batch;
+}
 
 const CONTENT = new Set<string>(KINDS);
 
@@ -170,6 +193,8 @@ export function readState(state: unknown): TaskiesState {
   if (databaseRestoreFiles?.length) result.databaseRestoreFiles = databaseRestoreFiles;
   const restoreReview = z.array(restoreReviewSchema).safeParse(value.restoreReview).data;
   if (restoreReview) result.restoreReview = restoreReview;
+  const refusedChanges = z.record(z.string(), z.string()).safeParse(value.refusedChanges).data;
+  if (refusedChanges) result.refusedChanges = refusedChanges;
   return result;
 }
 
@@ -828,6 +853,7 @@ class Run {
     restored: boolean
   ): void {
     const key = syncKey(this.account, accepted.kind as Kind, accepted.id);
+    this.invalid.delete(key);
     this.observe(key, data);
     if (this.state.databaseRestore && data !== null) this.readable.add(key);
     if (accepted.kind === "attachments") {
@@ -857,7 +883,7 @@ class Run {
       // Refused because the vault changed since this run read it: the change goes out again, in
       // the new form, next time.
       if (rejected.code && FORM_CODES.has(rejected.code)) this.formChanged = true;
-      this.invalid.set(
+      else this.invalid.set(
         key,
         `A change to ${rejected.kind} was refused: ${rejected.message ?? rejected.reason}.`
       );
@@ -872,6 +898,7 @@ class Run {
       if (this.repaired.has(key)) this.incomplete = true;
       return;
     }
+    this.invalid.delete(key);
     remoteRow(this.remote, rejected.kind as Kind, rejected.id, opened.data);
     this.seqs.set(key, seq);
     this.done.push(key);
@@ -951,6 +978,7 @@ class Run {
   private async store(record: SyncRecord): Promise<void> {
     const kind = record.kind as Kind;
     const key = syncKey(this.account, kind, record.id);
+    if (this.invalid.has(key)) return;
     this.observe(key, record.data);
     const opened = await this.adopt(kind, record.id, record.data, record.seq, record.updatedAt);
     if (!opened) return;
@@ -1061,6 +1089,10 @@ class Run {
   rewrites(): PushChange[] {
     const push: PushChange[] = [];
     for (const [key, { kind, id, data, updatedAt, base }] of this.repairs) {
+      if (this.invalid.has(key)) {
+        this.incomplete = true;
+        continue;
+      }
       const sent = this.outgoing(kind, id, data);
       if (sent === undefined) {
         this.incomplete = true;
@@ -1078,11 +1110,10 @@ class Run {
 
   output(): RunOutput {
     if (this.misplaced) this.warn("A record that does not belong to its shared list was refused.");
-    const done = [...this.done];
-    if (!this.formChanged) {
-      done.push(...this.invalid.keys());
-      for (const message of this.invalid.values()) this.warn(message);
-    }
+    const done = this.done.filter((id) => !this.invalid.has(id));
+    for (const message of this.invalid.values()) this.warn(message);
+    if (this.invalid.size) this.state.refusedChanges = Object.fromEntries(this.invalid);
+    else delete this.state.refusedChanges;
     const meta: SyncMeta[] = [...this.seqs].map(([id, seq]) => {
       const attachmentRecord = this.attachments.get(id);
       return attachmentRecord ? { id, seq, attachmentRecord } : { id, seq };
@@ -1138,6 +1169,10 @@ export class TaskiesAdapter implements Adapter {
       input.snapshot,
       input.attachmentRecords
     );
+    for (const { entry } of input.changes) {
+      const reason = run.state.refusedChanges?.[entry.id];
+      if (reason) run.invalid.set(entry.id, reason);
+    }
     await this.readVault(input, run);
     // Never push plaintext, never store what cannot be read: wait for the person.
     if (run.locked) return run.output();
@@ -1176,6 +1211,12 @@ export class TaskiesAdapter implements Adapter {
       delete state.databaseRestore;
       if (!state.restoreReview?.length) delete state.restoreReview;
       state.form = state.vault;
+    }
+    for (const { entry } of input.changes) {
+      if (run.invalid.has(entry.id)) {
+        forget(run.remote, entry.kind, entry.record);
+        run.seqs.delete(entry.id);
+      }
     }
     if (run.groups) {
       state.ring = run.groups.seal();
@@ -1645,11 +1686,11 @@ export class TaskiesAdapter implements Adapter {
    * on, or its key replaced, meanwhile. What stays unknown after that is skipped.
    */
   private async exchange(input: RunInput, run: Run, push: PushChange[]): Promise<void> {
-    const batches = chunks(push, MAX_PUSH);
-    let next = 0;
+    const batches = pushBatches(push);
+    let next = batches.next();
     let more = false;
     do {
-      const batch = batches[next++] ?? [];
+      const batch = next.done ? [] : next.value;
       const response = await this.post(input, run, batch);
       await run.absorb(response, batch);
       more = response.more;
@@ -1660,18 +1701,28 @@ export class TaskiesAdapter implements Adapter {
         run.skipUnknown = true;
         more = true;
       }
-    } while (more || next < batches.length);
+      next = batches.next();
+    } while (more || !next.done);
   }
 
   /** The outbox changes, encrypted while encryption is on. */
   private changes({ changes, meta }: RunInput, run: Run): PushChange[] {
     const push: PushChange[] = [];
+    const sizeLimit = syncRecordDataLimit();
+    const encoder = new TextEncoder();
     for (const { entry, data } of changes) {
       const base = meta.get(entry.id) ?? null;
       const sent = run.outgoing(entry.kind, entry.record, data, base === null);
       if (sent === undefined) {
         // Without encryption the account leaves the list, and this device loses it with this run.
         if (!run.target) run.done.push(entry.id);
+        continue;
+      }
+      if (sent !== null && encoder.encode(JSON.stringify(sent)).byteLength > sizeLimit) {
+        run.invalid.set(
+          entry.id,
+          `A change is too large to sync (${sizeLimit / 1024} KiB maximum). Shorten the record and sync again.`
+        );
         continue;
       }
       run.pushed.set(entry.id, data);

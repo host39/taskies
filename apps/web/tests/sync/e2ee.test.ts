@@ -504,6 +504,69 @@ describe("end-to-end encryption", () => {
     expect(laptop.sync.encryption(laptop.id)).toMatchObject({ access: "server", unlocked: true });
   });
 
+  test("keeps an oversized note queued without sending an oversized record", async () => {
+    const server = new Server();
+    const phone = await device(server);
+    const task = await phone.workspace.addTask({ title: "Article", projectId: "shared" });
+    await phone.sync.run(phone.id);
+    server.pushes.length = 0;
+    const notes = "漢".repeat(70_000);
+    await phone.workspace.updateTask(task.id, { notes });
+    await phone.sync.run(phone.id);
+    const reopened = await restart(phone, server);
+    expect(server.pushes.some(({ id }) => id === task.id)).toBe(false);
+    expect(reopened.sync.pending(phone.id)).toBe(1);
+    expect(reopened.workspace.task(task.id)?.notes).toBe(notes);
+    expect(reopened.sync.getState().status[phone.id]?.message).toContain("256 KiB maximum");
+
+    await reopened.workspace.updateTask(task.id, { notes: "Shorter" });
+    await reopened.sync.run(phone.id);
+    expect(reopened.sync.pending(phone.id)).toBe(0);
+    expect(reopened.sync.getState().status[phone.id]?.message).toBeUndefined();
+  });
+
+  test("retains a server refusal through restart and a later reply without acknowledgement", async () => {
+    const server = new Server();
+    const originalFetch = server.fetch;
+    const phone = await device(server);
+    const task = await phone.workspace.addTask({ title: "Article", projectId: "shared" });
+    await phone.sync.run(phone.id);
+    const saved = server.record("tasks", task.id);
+    if (!saved) throw new Error("Missing test task");
+    let refuse = true;
+    let includeRefusal = true;
+    server.fetch = async (url, init) => {
+      if (!refuse || !new URL(url).pathname.endsWith("/api/v1/sync")) {
+        return originalFetch(url, init);
+      }
+      const body = JSON.parse(String(init?.body)) as { cursor: number; push?: Push[] };
+      if (!body.push?.some(({ id }) => id === task.id)) return originalFetch(url, init);
+      const rejected = includeRefusal
+        ? [{ kind: "tasks", id: task.id, reason: "invalid", message: "Invalid record" }]
+        : [];
+      return Response.json({
+        cursor: body.cursor,
+        accepted: [],
+        rejected,
+        pull: includeRefusal ? [saved] : [],
+        more: false,
+      });
+    };
+    await phone.workspace.updateTask(task.id, { notes: "Keep my unsent note" });
+    await phone.sync.run(phone.id);
+    expect(phone.sync.getState().status[phone.id]?.message).toContain("Invalid record");
+    includeRefusal = false;
+    const reopened = await restart(phone, server);
+    expect(reopened.sync.pending(phone.id)).toBe(1);
+    expect(reopened.workspace.task(task.id)?.notes).toBe("Keep my unsent note");
+    expect(reopened.sync.getState().status[phone.id]?.message).toContain("Invalid record");
+
+    refuse = false;
+    await reopened.sync.run(phone.id);
+    expect(reopened.sync.pending(phone.id)).toBe(0);
+    expect(reopened.sync.getState().status[phone.id]?.message).toBeUndefined();
+  });
+
   test("sync waits for retired key history even when the current key has not changed", async () => {
     const server = new Server();
     const laptop = await device(server);
