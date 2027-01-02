@@ -5,7 +5,7 @@
 
 import type { Project, Section, Task } from "@taskies/wasm";
 import path, { projectPath } from "@web/routes/path";
-import { addDays } from "@web/views/dates";
+import { addDays, dueDateTime } from "@web/views/dates";
 import { groupBySection } from "@web/views/sections";
 import { inProject, inView, todaySections, UPCOMING_DAYS, upcomingDays } from "@web/views/select";
 import { hideLater } from "@web/views/start";
@@ -26,6 +26,7 @@ export type WidgetTask = {
   /** The task's project name. */
   project: string;
   recurring: boolean;
+  occurrence?: string;
 };
 
 export type WidgetList = {
@@ -72,6 +73,7 @@ function list(
       priority: task.priority,
       project: names.get(task.projectId) ?? "",
       recurring: Boolean(task.recurrence),
+      ...(task.recurrence && task.due ? { occurrence: dueDateTime(task.due) } : {}),
     })),
   };
 }

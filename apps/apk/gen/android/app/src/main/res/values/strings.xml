@@ -19,4 +19,5 @@
     <string name="capture_name">Add task</string>
     <string name="capture_hint">Add a task, like Call Sam tomorrow p1</string>
     <string name="capture_saved">Task saved</string>
+    <string name="capture_failed">Could Not Save. Try Again.</string>
 </resources>

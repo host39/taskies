@@ -221,7 +221,10 @@ private fun TaskRow(context: Context, task: WidgetTask, route: String, today: St
       modifier = GlanceModifier
         .size(36.dp)
         .padding(6.dp)
-        .clickable(actionRunCallback<CompleteAction>(actionParametersOf(CompleteAction.TASK to task.id))),
+        .clickable(actionRunCallback<CompleteAction>(actionParametersOf(
+          CompleteAction.TASK to task.id,
+          CompleteAction.OCCURRENCE to task.occurrence.orEmpty(),
+        ))),
     )
     Spacer(GlanceModifier.width(6.dp))
     Column(modifier = GlanceModifier.defaultWeight()) {
@@ -248,11 +251,12 @@ private fun TaskRow(context: Context, task: WidgetTask, route: String, today: St
 class CompleteAction : ActionCallback {
   companion object {
     val TASK = ActionParameters.Key<String>("task")
+    val OCCURRENCE = ActionParameters.Key<String>("occurrence")
   }
 
   override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
     val id = parameters[TASK] ?: return
-    WidgetData.queue(context, id)
+    WidgetData.queue(context, id, parameters[OCCURRENCE]?.ifEmpty { null })
     WidgetData.refresh(context)
   }
 }

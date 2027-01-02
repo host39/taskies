@@ -55,15 +55,11 @@ type Parts = {
 
 /**
  * One background sync: what was done on widgets and alarms goes out with it, and what came in
- * reaches the widgets and the scheduled reminders. `stored` runs once the queues are stored.
+ * reaches the widgets and the scheduled reminders.
  */
-export async function backgroundSync(
-  { sync, widgets, schedule }: Parts,
-  stored?: () => Promise<void>
-): Promise<void> {
+export async function backgroundSync({ sync, widgets, schedule }: Parts): Promise<void> {
   await widgets.drain();
   await schedule.drain();
-  await stored?.();
   await sync.runAll();
   // `runAll` does not wait for a run that was already going.
   await Promise.all(sync.getState().accounts.map(({ id }) => sync.idle(id)));
@@ -109,8 +105,6 @@ export function startBackgroundPage(port: Port): void {
       listen: () => () => undefined,
     };
     const schedule = new MobileSchedule(workspace, new Reminders(workspace, notifier), notifier);
-    await backgroundSync({ sync, widgets: new AndroidWidgets(workspace), schedule }, () =>
-      invoke("queues_stored")
-    );
+    await backgroundSync({ sync, widgets: new AndroidWidgets(workspace), schedule });
   });
 }

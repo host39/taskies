@@ -223,7 +223,6 @@ object Alarms {
 
   private data class ReminderActions(
     val completions: Set<Pair<String, String?>>,
-    val hasSnooze: Boolean,
   ) {
     fun completes(taskId: String, occurrence: String?) = (taskId to occurrence) in completions
   }
@@ -415,16 +414,14 @@ object Alarms {
 
   private fun reminderActions(actions: JSONArray): ReminderActions {
     val completions = mutableSetOf<Pair<String, String?>>()
-    var hasSnooze = false
     for (index in 0 until actions.length()) {
       val action = actions.optJSONObject(index) ?: continue
       val taskId = action.optString("taskId")
-      when (action.optString("action")) {
-        "complete" -> completions += taskId to action.knownOccurrence("occurrence")
-        "snooze" -> hasSnooze = true
+      if (action.optString("action") == "complete") {
+        completions += taskId to action.knownOccurrence("occurrence")
       }
     }
-    return ReminderActions(completions, hasSnooze)
+    return ReminderActions(completions)
   }
 
   private fun bootCount(context: Context): Int? =
@@ -612,17 +609,6 @@ object Alarms {
     writeAtomic(scheduleFile(context), payload.toString())
   }
 
-  private fun writeAtomic(file: AtomicFile, text: String) {
-    val stream = file.startWrite()
-    try {
-      stream.write(text.toByteArray())
-      file.finishWrite(stream)
-    } catch (error: Exception) {
-      file.failWrite(stream)
-      throw error
-    }
-  }
-
   private fun scheduled(context: Context, zone: TimeZone = TimeZone.getDefault()): Schedule {
     return try {
       val text = scheduleFile(context).readFully().toString(Charsets.UTF_8)
@@ -805,13 +791,15 @@ object Alarms {
       val stale = complete && alarm.occurrence != null &&
         previous.none { it.taskId == alarm.taskId && it.occurrence == alarm.occurrence } &&
         intervals.none { it.matches(alarm.taskId, alarm.occurrence) }
-      if (!stale || previous.none { it.id == alarm.id }) clearRing(context, alarm)
-      if (stale) return
-      val queue = queued(context)
+      if (stale) {
+        if (previous.none { it.id == alarm.id }) clearRing(context, alarm)
+        return
+      }
+      val queue = queued(context, checkpoint = true)
       val item = JSONObject().put("taskId", alarm.taskId).put("action", action).put("at", now)
       if (complete) item.put("occurrence", alarm.occurrence)
-      queue.put(item)
-      write(context, QUEUE, queue.toString())
+      ActionQueue(context, QUEUE).append(queue, item)
+      clearRing(context, alarm)
       if (persisted != null && complete) {
         val marked = intervals.map {
           if (it.matches(alarm.taskId, alarm.occurrence)) it.copy(awaitingCompletion = true) else it
@@ -837,7 +825,13 @@ object Alarms {
     val result = synchronized(lock) {
       val now = System.currentTimeMillis()
       val stored = scheduled(context)
-      val queue = queued(context, stored)
+      val queue = try {
+        queued(context, stored, checkpoint = true)
+      } catch (_: IOException) {
+        return@synchronized SnoozeResult.FAILED
+      } catch (_: org.json.JSONException) {
+        return@synchronized SnoozeResult.FAILED
+      }
       if (!currentNotice(context, alarm, stored) || (alarm.taskId to alarm.occurrence) in stored.pausedScopes() ||
         reminderActions(queue).completes(alarm.taskId, alarm.occurrence)
       ) return@synchronized SnoozeResult.STALE
@@ -871,7 +865,7 @@ object Alarms {
       armIntervals(context, next, now)
       // Keep the existing action file available. The saved retry can reproduce this receipt if the write fails.
       try {
-        write(context, QUEUE, queue.put(retry.snoozeReceipt()).toString())
+        retry.snoozeReceipt()?.let { ActionQueue(context, QUEUE).append(queue, it) }
       } catch (_: IOException) {
         // The schedule already contains the receipt.
       }
@@ -910,58 +904,54 @@ object Alarms {
     if (timeout != null) context.getSystemService(AlarmManager::class.java).cancel(timeout)
   }
 
-  /** The actions the web app has not taken yet, oldest first; empties the queue. */
-  fun take(context: Context): JSONArray = synchronized(lock) {
-    val stored = scheduled(context)
-    val queue = queued(context, stored)
-    val actions = reminderActions(queue)
-    if (actions.completions.isNotEmpty() || actions.hasSnooze) {
-      val marked = stored.rows.map { it.clearSnoozeReceipt() }
-      // Carry the pause across queue handoff until the workspace supplies a fresh snapshot.
-      val paused = stored.intervals.map {
-        if (actions.completes(it.key.taskId, it.key.occurrence)) it.copy(awaitingCompletion = true) else it
-      }
-      val next = stored.copy(rows = marked, intervals = paused)
-      // During handoff there is always a recoverable copy until the normal queue is drained.
-      if (stored.rows.any { it.snoozePressedAt != null }) write(context, QUEUE, queue.toString())
-      if (next != stored) save(context, next)
-      if (paused != stored.intervals) armIntervals(context, next, System.currentTimeMillis())
-    }
-    File(context.filesDir, QUEUE).delete()
-    queue
+  fun pending(context: Context): JSONArray = synchronized(lock) {
+    ActionQueue(context, QUEUE).checkpoint(queued(context, checkpoint = true))
   }
 
-  /** Queues taken actions again, before newer ones. */
-  fun putBack(context: Context, actions: JSONArray) = synchronized(lock) {
-    val newer = queued(context)
-    for (index in 0 until newer.length()) actions.put(newer.get(index))
-    write(context, QUEUE, actions.toString())
+  fun acknowledge(context: Context, ids: Set<String>) = synchronized(lock) {
+    if (ids.isEmpty()) return@synchronized
+    val stored = scheduled(context)
+    val queue = queued(context, stored, checkpoint = true)
+    val acknowledged = (0 until queue.length()).mapNotNull(queue::optJSONObject)
+      .filter { it.optString("id") in ids }
+    val actions = reminderActions(JSONArray(acknowledged))
+    val marked = stored.rows.map { alarm ->
+      val receipt = alarm.snoozeReceipt()
+      if (receipt != null && acknowledged.any { samePress(it, receipt) }) alarm.clearSnoozeReceipt() else alarm
+    }
+    val paused = stored.intervals.map {
+      if (actions.completes(it.key.taskId, it.key.occurrence)) it.copy(awaitingCompletion = true) else it
+    }
+    val next = stored.copy(rows = marked, intervals = paused)
+    if (next != stored) save(context, next)
+    ActionQueue(context, QUEUE).acknowledge(queue, ids)
+    if (paused != stored.intervals) armIntervals(context, next, System.currentTimeMillis())
   }
+
+  private fun samePress(first: JSONObject, second: JSONObject): Boolean =
+    first.optString("action") == "snooze" &&
+      first.optString("taskId") == second.optString("taskId") &&
+      first.optString("occurrence") == second.optString("occurrence") &&
+      first.optLong("at") == second.optLong("at") &&
+      first.optLong("deadline") == second.optLong("deadline")
 
   private fun queued(
     context: Context, stored: Schedule = scheduled(context), checkpoint: Boolean = false,
   ): JSONArray {
     val recovered = stored.rows.mapNotNull(Alarm::snoozeReceipt)
+    val file = ActionQueue(context, QUEUE)
     val queue = try {
-      JSONArray(read(context, QUEUE) ?: "[]")
+      file.read()
     } catch (error: org.json.JSONException) {
-      if (checkpoint && recovered.isNotEmpty()) throw error
+      if (checkpoint) throw error
       JSONArray()
     }
     if (recovered.isEmpty()) return queue
     val actions = (0 until queue.length()).mapNotNull(queue::optJSONObject)
-    fun samePress(first: JSONObject, second: JSONObject) =
-      first.optString("action") == "snooze" &&
-        first.optString("taskId") == second.optString("taskId") &&
-        first.optString("occurrence") == second.optString("occurrence") &&
-        first.optLong("at") == second.optLong("at") &&
-        first.optLong("deadline") == second.optLong("deadline")
     val missing = recovered.filter { receipt -> actions.none { samePress(it, receipt) } }
-    val combined = JSONArray(actions + missing)
-    if (checkpoint && combined.toString() != queue.toString()) {
-      writeAtomic(AtomicFile(File(context.filesDir, QUEUE)), combined.toString())
-    }
-    return combined
+    for (receipt in missing) queue.put(receipt)
+    if (checkpoint && missing.isNotEmpty()) file.checkpoint(queue)
+    return queue
   }
 
   /** An intent from a ringing alarm opened the app: the alarm counts as handled. */

@@ -40,13 +40,28 @@ class WidgetPlugin(private val activity: Activity) : Plugin(activity) {
 
   @Command
   fun pending(invoke: Invoke) {
-    val ids = WidgetData.takePending(activity)
-    invoke.resolveObject(mapOf("ids" to ids))
+    val result = JSObject()
+    result.put("items", WidgetData.pendingActions(activity))
+    invoke.resolve(result)
   }
 
   @Command
   fun captured(invoke: Invoke) {
-    invoke.resolveObject(mapOf("items" to WidgetData.takeCaptured(activity)))
+    val result = JSObject()
+    result.put("items", WidgetData.captured(activity))
+    invoke.resolve(result)
+  }
+
+  @Command
+  fun ackPending(invoke: Invoke) {
+    WidgetData.acknowledgePending(activity, invoke.parseArgs(QueueAckArgs::class.java).ids)
+    invoke.resolve()
+  }
+
+  @Command
+  fun ackCaptured(invoke: Invoke) {
+    WidgetData.acknowledgeCaptured(activity, invoke.parseArgs(QueueAckArgs::class.java).ids)
+    invoke.resolve()
   }
 
   @Command

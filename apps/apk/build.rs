@@ -30,6 +30,8 @@ fn main() {
             "publish",
             "pending",
             "captured",
+            "ack_pending",
+            "ack_captured",
             "launch",
             "register_listener",
             "remove_listener",
@@ -39,6 +41,7 @@ fn main() {
         .commands(&[
             "schedule",
             "pending",
+            "ack",
             "access",
             "settings",
             "register_listener",

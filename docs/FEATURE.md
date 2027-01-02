@@ -385,7 +385,7 @@ Open focused capture from the global shortcut Ctrl+Shift+Space, the tray's Add T
 
 Status: **Supported**.
 
-Add the home-screen Quick Add widget or Quick Settings tile. Tap it to open a focused field, enter text and press Enter, or leave the field with Back to cancel. A locked Quick Settings entry requests unlock. Successful submission captures the text and timestamp for the local queue, dismisses the focused window and gives feedback. The app consumes pending entries during eligible foreground or background work, so relative dates use the time of capture. Sync status distinguishes local capture from remote delivery.
+Add the home-screen Quick Add widget or Quick Settings tile. Tap it to open a focused field, enter text and press Enter, or leave the field with Back to cancel. A locked Quick Settings entry requests unlock. Successful submission captures the text and timestamp for the local queue, dismisses the focused window and gives feedback. The app processes pending entries during eligible foreground or background work, so relative dates use the time of capture. Each entry has a task ID. A failed save stays queued, and a retry after the task saved but before acknowledgement uses the existing task. Sync status distinguishes local capture from remote delivery.
 
 ### F-037 Android Task List Widgets
 
@@ -397,7 +397,7 @@ Add native Today, Upcoming, Inbox or Project widgets. Today shows open overdue a
 
 Status: **Supported**.
 
-Tap a widget title to open its list, a row to open task details, and Plus to enter capture with the selected context. A completion can hide the row immediately and queue the ordinary task completion operation. Processing checks the task still exists and is open, including application of the normal recurring rule. The widget and app refresh when the new state is available. Android controls redraw and background execution intervals, so queued changes can stay pending until the runtime can process them. The widget redraws about every 30 minutes, but a new day’s task list depends on the app publishing a fresh snapshot.
+Tap a widget title to open its list, a row to open task details, and Plus to enter capture with the selected context. A completion can hide the row immediately and queue the ordinary task completion operation. Processing checks the task still exists and is open. A recurring tick applies the normal recurring rule only to the due date and time captured at the tap. The queue keeps an action until it receives an acknowledgement for that entry. The widget and app refresh when the new state is available. Android controls redraw and background execution intervals, so queued changes can stay pending until the runtime can process them. The widget redraws about every 30 minutes, but a new day’s task list depends on the app publishing a fresh snapshot.
 
 ## Navigation and Presentation
 

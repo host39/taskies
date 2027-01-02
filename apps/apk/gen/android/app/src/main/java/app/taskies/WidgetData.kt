@@ -25,6 +25,7 @@ class WidgetTask(
   val priority: Int,
   val project: String,
   val recurring: Boolean,
+  val occurrence: String? = null,
 )
 
 class WidgetList(
@@ -139,69 +140,64 @@ object WidgetData {
             priority = task.optInt("priority", 4),
             project = task.optString("project"),
             recurring = task.optBoolean("recurring"),
+            occurrence = text(task, "occurrence"),
           )
         },
       )
     }
   }
 
-  private fun readPending(context: Context): MutableList<String> {
-    val file = File(context.filesDir, PENDING)
-    if (!file.exists()) return mutableListOf()
-    return try {
-      val array = JSONArray(file.readText())
-      (0 until array.length()).map { array.getString(it) }.toMutableList()
-    } catch (error: Exception) {
-      mutableListOf()
+  fun pendingActions(context: Context): JSONArray = synchronized(lock) {
+    val queue = ActionQueue(context, PENDING)
+    val raw = queue.read()
+    val items = JSONArray()
+    for (index in 0 until raw.length()) {
+      val item = raw.get(index)
+      items.put(if (item is String) JSONObject().put("taskId", item) else item)
     }
+    queue.checkpoint(items)
   }
 
-  /** The ids ticked on a widget that the app has not completed yet. */
-  fun pending(context: Context): Set<String> = synchronized(lock) { readPending(context).toSet() }
+  fun pending(context: Context): Set<String> = synchronized(lock) {
+    val items = pendingActions(context)
+    (0 until items.length()).mapNotNull { items.optJSONObject(it)?.optString("taskId") }.toSet()
+  }
 
-  /** Queues a ticked task for the app to complete. */
-  fun queue(context: Context, id: String) {
+  fun queue(context: Context, taskId: String, occurrence: String? = null) {
     synchronized(lock) {
-      val ids = readPending(context)
-      if (!ids.contains(id)) {
-        ids.add(id)
-        write(context, PENDING, JSONArray(ids).toString())
+      val items = pendingActions(context)
+      val exists = (0 until items.length()).any { index ->
+        val item = items.optJSONObject(index)
+        item != null && item.optString("taskId") == taskId && text(item, "occurrence") == occurrence
+      }
+      if (!exists) {
+        ActionQueue(context, PENDING).append(items,
+          JSONObject().put("taskId", taskId).put("occurrence", occurrence))
       }
     }
   }
 
-  /** Hands the queued ids to the app and empties the queue. */
-  fun takePending(context: Context): List<String> = synchronized(lock) {
-    val ids = readPending(context)
-    File(context.filesDir, PENDING).delete()
-    ids
+  fun acknowledgePending(context: Context, ids: List<String>) = synchronized(lock) {
+    val queue = ActionQueue(context, PENDING)
+    queue.acknowledge(queue.read(), ids.toSet())
   }
 
-  private fun readCaptured(context: Context): JSONArray {
-    val file = File(context.filesDir, CAPTURED)
-    if (!file.exists()) return JSONArray()
-    return try {
-      JSONArray(file.readText())
-    } catch (error: Exception) {
-      JSONArray()
-    }
-  }
-
-  /** Queues captured text for the app to add as a task, with the time it was typed at. */
   fun capture(context: Context, text: String, at: Long) {
     synchronized(lock) {
-      val items = readCaptured(context)
-      items.put(JSONObject().put("text", text).put("at", at))
-      write(context, CAPTURED, items.toString())
+      val queue = ActionQueue(context, CAPTURED)
+      queue.append(queue.read(), JSONObject().put("text", text).put("at", at))
     }
     listener?.invoke()
   }
 
-  /** Hands the captured text to the app and empties the queue. */
-  fun takeCaptured(context: Context): String = synchronized(lock) {
-    val items = readCaptured(context)
-    File(context.filesDir, CAPTURED).delete()
-    items.toString()
+  fun captured(context: Context): JSONArray = synchronized(lock) {
+    val queue = ActionQueue(context, CAPTURED)
+    queue.checkpoint(queue.read())
+  }
+
+  fun acknowledgeCaptured(context: Context, ids: List<String>) = synchronized(lock) {
+    val queue = ActionQueue(context, CAPTURED)
+    queue.acknowledge(queue.read(), ids.toSet())
   }
 
   // Configuration

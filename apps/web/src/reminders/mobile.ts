@@ -9,6 +9,7 @@
 
 import { type Alarm, type ReminderOptions, type Task, upcomingAlarms } from "@taskies/wasm";
 import type * as NotificationPlugin from "@tauri-apps/plugin-notification";
+import { storedActions } from "@web/background/actions";
 import { log } from "@web/logging";
 import { isAndroid } from "@web/native";
 import { androidSummary } from "@web/reminders/daily";
@@ -61,6 +62,7 @@ export type Scheduled = {
 
 /** An action pressed on an Android alarm, waiting for the app. */
 export type Queued = {
+  id?: string;
   taskId: string;
   action: Action;
   at: number;
@@ -244,6 +246,15 @@ export function toQueued(items: unknown): Queued[] {
   );
 }
 
+function nativeActionIds(items: unknown): string[] {
+  if (!Array.isArray(items)) return [];
+  return items
+    .filter(
+      (item) => typeof item?.id === "string" && (item.action === "snooze" || item.action === "open")
+    )
+    .map(({ id }) => id);
+}
+
 /** A local `YYYY-MM-DDTHH:MM:SS` wall-clock time as a `Date`. */
 export function wallClock(local: string): Date {
   const [date = "", time = ""] = local.split("T");
@@ -420,16 +431,16 @@ export class MobileSchedule {
     return this.enqueue(async () => {
       try {
         const { actions } = await call<{ actions: unknown }>("pending");
-        for (const item of toQueued(actions)) {
-          try {
-            await this.reminders.handle(item.taskId, item.action, item.at, true, item.occurrence);
-          } catch (error) {
-            log("warn", "web.reminders.action.failed", {
-              action: item.action,
-              error: String(error),
-            });
-          }
-        }
+        const queued = toQueued(actions).filter(
+          (item): item is Queued & { id: string } => typeof item.id === "string"
+        );
+        const stored = await storedActions(
+          queued,
+          (item) => this.reminders.handle(item.taskId, item.action, item.at, true, item.occurrence),
+          (item) => log("warn", "web.reminders.action.failed", { action: item.action })
+        );
+        const ids = [...stored, ...nativeActionIds(actions)];
+        if (ids.length > 0) await call("ack", { ids });
       } catch (error) {
         log("warn", "web.reminders.pending.failed", { error: String(error) });
       }
