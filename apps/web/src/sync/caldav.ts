@@ -371,7 +371,7 @@ type MoveCopy = { body: string; etag: string };
 // The outbox version ties a persisted move to one local intent. The random
 // destination href is reserved before the first PUT and reused after a crash.
 type CalendarMove = {
-  localId?: string;
+  localId: string;
   id: string;
   version: number;
   from: string;
@@ -498,7 +498,7 @@ function validIntent(move: CalendarMove, calendars: Calendar[], pending: Outgoin
   const change = pending.find(
     (row) =>
       row.entry.record === move?.id &&
-      (!move.localId || row.entry.id === syncKey(row.entry.account, "tasks", move.localId))
+      row.entry.id === syncKey(row.entry.account, "tasks", move.localId)
   );
   return (
     !!source &&
@@ -521,11 +521,11 @@ function moveCandidates(
   calendars: Calendar[],
   pending: Outgoing[],
   projects: Project[],
-  ids?: CalendarIds
+  ids: CalendarIds
 ): Set<string> {
   const moving = new Set<string>();
   for (const move of start.moves ?? []) {
-    if (typeof move?.id === "string") moving.add(move.localId ?? move.id);
+    if (typeof move?.localId === "string") moving.add(move.localId);
   }
   const targets = new Map(
     pending.flatMap(({ entry, data }) =>
@@ -535,7 +535,7 @@ function moveCandidates(
   const members = new Set(projects.map((project) => project.id));
   for (const calendar of [...start.calendars, ...calendars]) {
     for (const { taskId } of Object.values(calendar.state.items)) {
-      const id = ids ? ids.id(calendar.projectId, taskId) : taskId;
+      const id = ids.id(calendar.projectId, taskId);
       if (!id) continue;
       const target = targets.get(id);
       if (target && target !== calendar.projectId && members.has(target)) moving.add(id);
@@ -544,13 +544,12 @@ function moveCandidates(
   return moving;
 }
 
-// A UID identifies a resource within a calendar. Until task IDs can represent
-// both resources, never infer a move, deletion or conflict winner from a collision.
+// An unresolved UID cannot establish which calendar owns a queued edit or move.
 function duplicateTasks(
   calendars: Calendar[],
   moves: CalendarMove[],
-  warnings?: string[],
-  guarded?: Set<string>
+  guarded: ReadonlySet<string>,
+  warnings?: string[]
 ): Set<string> {
   const owners = new Map<string, Calendar>();
   const duplicates = new Set<string>();
@@ -558,7 +557,7 @@ function duplicateTasks(
     for (const [href, { taskId }] of Object.entries(calendar.state.items)) {
       if (
         !taskId ||
-        (guarded && !guarded.has(taskId)) ||
+        !guarded.has(taskId) ||
         moves.some((move) => reservedCopy(calendar, href, move))
       )
         continue;
@@ -603,25 +602,25 @@ function guardCollisions(
   ready: Map<Calendar, ReadCalendar>,
   pending: Outgoing[],
   warnings: string[],
-  ids?: CalendarIds
+  ids: CalendarIds
 ) {
   const intents = (start.moves ?? []).filter((move) => validIntent(move, start.calendars, pending));
-  // A verified, scoped transfer owns only its exact source and reserved copy.
-  // A third calendar may independently use the same UID.
-  const guarded = ids && new Set(ids.held);
-  if (ids && guarded)
-    for (const move of start.moves ?? []) {
-      const localId = move?.localId ?? move?.id;
-      if (
-        !intents.includes(move) ||
-        ids.owner(localId) !== move.from ||
-        ids.uid(localId) !== move.id
-      )
-        guarded.add(move?.id);
+  // A scoped transfer owns only its exact source and reserved copy.
+  const guarded = new Set(ids.held);
+  for (const move of start.moves ?? []) {
+    const localId = move?.localId;
+    if (
+      !localId ||
+      !intents.includes(move) ||
+      ids.owner(localId) !== move.from ||
+      ids.uid(localId) !== move.id
+    ) {
+      guarded.add(move?.id);
     }
-  const blocked = duplicateTasks([...calendars.values()], intents, warnings, guarded);
-  const previous = duplicateTasks(start.calendars, intents, undefined, guarded);
-  for (const id of ids?.held ?? start.ambiguous ?? []) previous.add(id);
+  }
+  const blocked = duplicateTasks([...calendars.values()], intents, guarded, warnings);
+  const previous = duplicateTasks(start.calendars, intents, guarded);
+  for (const id of ids.held) previous.add(id);
   const ambiguous = new Set(blocked);
   if (!previous.size) return { blocked, ambiguous };
 
@@ -637,7 +636,7 @@ function guardCollisions(
     const survivor = survivors.get(id);
     if (
       targets.has(id) &&
-      (!survivor || targets.get(id) !== survivor.project || ids?.held.has(id))
+      (!survivor || targets.get(id) !== survivor.project || ids.held.has(id))
     ) {
       ambiguous.add(id);
       warnings.push(
@@ -842,19 +841,13 @@ export class CaldavAdapter implements Adapter {
 
   async run(
     { account, secret, changes, snapshot, now }: RunInput,
-    current?: CurrentChange
+    current: CurrentChange
   ): Promise<RunOutput> {
     if (!secret) throw new SyncError("Enter the app password to sync.", "signedOut");
     await loadCaldav();
     const client = createClient(this.fetcher, account.url, account.username, secret);
-    // Sync supplies the live outbox version check and commits follow-up state.
-    // Stateless DAV clients can still exchange raw UIDs. Never downgrade a mapped account.
-    const saved = readState(account.state);
-    const ids =
-      current || saved.reserved || saved.calendars.some((c) => c.identities)
-        ? new CalendarIds(account, snapshot, changes)
-        : undefined;
-    if (ids?.reservation)
+    const ids = new CalendarIds(account, snapshot, changes);
+    if (ids.reservation)
       return {
         state: ids.reservation,
         followUp: true,
@@ -868,13 +861,11 @@ export class CaldavAdapter implements Adapter {
     const warnings: string[] = [];
     let labels = [...snapshot.labels];
     const pending = changes.filter(({ entry }) => entry.kind === "tasks");
-    const view = (calendar: Calendar) =>
-      ids?.localState(calendar.projectId, calendar.state) ?? calendar.state;
-    const wire = (entry: Outgoing["entry"]) =>
-      ids ? { ...entry, record: ids.uid(entry.record) } : entry;
+    const view = (calendar: Calendar) => ids.localState(calendar.projectId, calendar.state);
+    const wire = (entry: Outgoing["entry"]) => ({ ...entry, record: ids.uid(entry.record) });
     const wirePending = pending.map(({ entry, data }) => ({ entry: wire(entry), data }));
     const uploading = new Set<string>();
-    const start = ids?.state ?? saved;
+    const start = ids.state;
     const { home, created, waiting } = await this.prepare(
       client,
       account,
@@ -922,10 +913,12 @@ export class CaldavAdapter implements Adapter {
           }),
           remote: {},
           labels: [...labels],
-          tasks: ids?.localTasks(mapped.projectId) ?? snapshot.tasks,
+          tasks: ids.localTasks(mapped.projectId),
           retry: new Set(member && calendar.retry),
-          done: (id) =>
-            settled.add(syncKey(account.id, "tasks", ids?.id(mapped.projectId, id) ?? id)),
+          done: (uid) => {
+            const id = ids.id(mapped.projectId, uid);
+            if (id) settled.add(syncKey(account.id, "tasks", id));
+          },
           warnings,
         };
         if (member) {
@@ -933,7 +926,7 @@ export class CaldavAdapter implements Adapter {
             ...context,
             local: context.tasks.filter((task) => task.projectId === mapped.projectId),
             pending: pending
-              .filter(({ entry }) => !ids || ids.owner(entry.record) === mapped.projectId)
+              .filter(({ entry }) => ids.owner(entry.record) === mapped.projectId)
               .map(({ entry }) => wire(entry).record),
           });
           calendars.set(mapped, { ...calendar, state });
@@ -943,7 +936,7 @@ export class CaldavAdapter implements Adapter {
           for (const { entry } of pending)
             if (
               held.has(syncKey(account.id, "tasks", wire(entry).record)) &&
-              (!ids || ids.owner(entry.record) === mapped.projectId)
+              ids.owner(entry.record) === mapped.projectId
             )
               deferred.add(entry.id);
         }
@@ -975,7 +968,7 @@ export class CaldavAdapter implements Adapter {
     // A refused initial PUT has a durable UID, but no committed resource to
     // move. Commit a changed reservation before the first write to its new list.
     let followUp = false;
-    if (ids && start.reserved) {
+    if (start.reserved) {
       const reserved = new Map(start.reserved.entries.map((row) => [row.id, row]));
       for (const { entry, data } of pending) {
         const row = reserved.get(entry.record);
@@ -993,7 +986,7 @@ export class CaldavAdapter implements Adapter {
           if (
             !ids.id(task.projectId, row.uid) &&
             (await this.vacant(client, row, ids.encode(task), calendars, ready)) &&
-            current?.(entry)
+            current(entry)
           ) {
             ids.moved(row.id, task.projectId);
             followUp = true;
@@ -1024,14 +1017,10 @@ export class CaldavAdapter implements Adapter {
         const state = await this.push(
           client,
           calendar.state,
-          outgoing.map(({ change }) =>
-            ids
-              ? {
-                  taskId: ids.uid(change.taskId),
-                  task: change.task ? ids.encode(change.task) : undefined,
-                }
-              : change
-          ),
+          outgoing.map(({ change }) => ({
+            taskId: ids.uid(change.taskId),
+            task: change.task ? ids.encode(change.task) : undefined,
+          })),
           context
         );
         // The staged calendar already holds the pulled state. Compare alarm
@@ -1042,7 +1031,7 @@ export class CaldavAdapter implements Adapter {
             updatedCalendar({ ...calendar, state: mapped.state }, state, context.retry)
           );
         else calendars.delete(mapped);
-        ids?.accept(mapped.projectId, context.remote);
+        ids.accept(mapped.projectId, context.remote);
         applyList(remote, context.remote, blocked);
         for (const id of settled) done.add(id);
       } catch (error) {
@@ -1060,7 +1049,7 @@ export class CaldavAdapter implements Adapter {
     }
     const moves: CalendarMove[] = [];
     const advanceMove = async (id: string) => {
-      const previous = start.moves?.find((move) => (move?.localId ?? move?.id) === id);
+      const previous = start.moves?.find((move) => move?.localId === id);
       const change = pending.find(({ entry }) => entry.record === id);
       const key = syncKey(account.id, "tasks", id);
       if (!change || deferred.has(key)) {
@@ -1070,13 +1059,9 @@ export class CaldavAdapter implements Adapter {
       done.delete(key);
       try {
         const entry = wire(change.entry);
-        const data =
-          change.data && ids ? (ids.encode(change.data as Task) as Outgoing["data"]) : change.data;
-        const source = ids?.owner(id);
-        if (
-          ids &&
-          (!source || (previous && (source !== previous.from || entry.record !== previous.id)))
-        )
+        const data = change.data ? (ids.encode(change.data as Task) as Outgoing["data"]) : null;
+        const source = ids.owner(id);
+        if (!source || (previous && (source !== previous.from || entry.record !== previous.id)))
           throw new Error("Unverified source");
         const move = await this.move(
           client,
@@ -1084,17 +1069,17 @@ export class CaldavAdapter implements Adapter {
           previous,
           calendars,
           ready,
-          current,
-          source
+          () => current(change.entry),
+          source,
+          id
         );
-        if (move === "adopted" && previous) ids?.moved(id, previous.to);
+        if (move === "adopted" && previous) ids.moved(id, previous.to);
         if (!move) {
-          if (previous) ids?.moved(id, previous.to);
+          if (previous) ids.moved(id, previous.to);
           done.add(key);
           return;
         }
-        if (move !== "replay" && move !== "adopted")
-          moves.push(ids ? { ...move, localId: id } : move);
+        if (move !== "replay" && move !== "adopted") moves.push(move);
         followUp = true;
       } catch (error) {
         if (error instanceof SyncError && error.status !== "error") throw error;
@@ -1106,7 +1091,7 @@ export class CaldavAdapter implements Adapter {
     const state = readState({ home, calendars: [...calendars.values()] });
     if (ambiguous.size) state.ambiguous = [...ambiguous];
     if (moves.length) state.moves = moves;
-    ids?.finish(state, remote);
+    ids.finish(state, remote);
     return {
       state,
       followUp,
@@ -1157,14 +1142,15 @@ export class CaldavAdapter implements Adapter {
     previous: CalendarMove | undefined,
     calendars: Map<Calendar, Calendar>,
     ready: Map<Calendar, ReadCalendar>,
-    current: CurrentChange | undefined,
-    owner?: string
+    current: () => boolean,
+    owner: string,
+    localId: string
   ): Promise<CalendarMove | "replay" | "adopted" | undefined> {
     const task = data as Task | null;
     const source = [...calendars.keys()].find((row) =>
       previous
         ? row.projectId === previous.from
-        : (!owner || owner === row.projectId) &&
+        : owner === row.projectId &&
           row.projectId !== task?.projectId &&
           Object.values(row.state.items).some((item) => item.taskId === entry.record)
     );
@@ -1174,12 +1160,12 @@ export class CaldavAdapter implements Adapter {
     const destination = target && ready.get(target);
     if (
       !source ||
-      (owner && source.projectId !== owner) ||
+      source.projectId !== owner ||
       !target ||
       target === source ||
       !ready.get(source)?.member ||
       !destination?.member ||
-      !current?.(entry)
+      !current()
     )
       throw new Error("Move unavailable");
     const from = calendars.get(source);
@@ -1194,13 +1180,19 @@ export class CaldavAdapter implements Adapter {
     const mapping = destination.context.mapping();
     if (!previous) {
       if (!task) throw new Error("Task unavailable");
-      return this.reserveMove(client, source, target, task, entry.version, mapping);
+      return this.reserveMove(
+        client,
+        source,
+        target,
+        task,
+        { localId, version: entry.version },
+        mapping
+      );
     }
     const move = previous;
     const original = checkMove(move, entry, from, to, mapping);
-    const fresh = () => current(entry);
     if (move.version < entry.version) {
-      const next = await this.replan(client, move, { entry, data }, mapping, fresh);
+      const next = await this.replan(client, move, { entry, data }, mapping, current);
       if (next === "replay") calendars.set(target, withoutResource(to, move.destination));
       else if ("replacement" in next) return next.replacement;
       else {
@@ -1215,7 +1207,7 @@ export class CaldavAdapter implements Adapter {
     // A move owns only its exact reserved destination. Revalidate the server
     // copy after the confirmation commits, then check the current local version
     // immediately before the conditional DELETE.
-    const copy = await this.copyMove(client, move, fresh);
+    const copy = await this.copyMove(client, move, current);
     const updated = verifiedCalendar(to, move, copy);
     if (!move.confirmed) {
       // A new sync token may lag the replacement. Do not mistake a cached
@@ -1224,7 +1216,7 @@ export class CaldavAdapter implements Adapter {
       return { ...move, replacing: undefined, confirmed: copy.etag };
     }
     const remaining = withoutResource(from, move.source);
-    if (!current(entry)) throw new Error("Newer edit");
+    if (!current()) throw new Error("Newer edit");
     await this.retireMove(client, move, !!original);
     calendars.set(source, remaining);
     calendars.set(target, updated);
@@ -1246,7 +1238,7 @@ export class CaldavAdapter implements Adapter {
     source: Calendar,
     target: Calendar,
     task: Task,
-    version: number,
+    intent: Pick<CalendarMove, "version" | "localId">,
     mapping: Mapping
   ): Promise<CalendarMove> {
     const known = Object.entries(source.state.items).find(([, item]) => item.taskId === task.id);
@@ -1260,8 +1252,8 @@ export class CaldavAdapter implements Adapter {
     const wire = await response.text();
     if (readTask(wire, mapping).task.id !== task.id) throw new Error("Source UID changed");
     return {
+      ...intent,
       id: task.id,
-      version,
       from: source.projectId,
       to: target.projectId,
       source: href,

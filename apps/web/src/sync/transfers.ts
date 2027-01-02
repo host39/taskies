@@ -20,12 +20,10 @@ async function read({ adapter, input }: Side): Promise<RunOutput> {
   const account = input.account;
   const state =
     account.kind === "taskies" ? { ...readState(account.state), cursor: 0 } : account.state;
-  const output = await adapter.run({
-    ...input,
-    account: { ...account, state },
-    changes: [],
-    meta: new Map(),
-  });
+  const output = await adapter.run(
+    { ...input, account: { ...account, state }, changes: [], meta: new Map() },
+    () => false
+  );
   if (!usable(output)) throw new Error("The project could not be verified. Both copies were kept.");
   return output;
 }
