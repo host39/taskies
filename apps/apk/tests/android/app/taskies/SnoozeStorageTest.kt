@@ -56,12 +56,14 @@ class SnoozeStorageTest {
 
     // Simulate losing the queue mirror after the timer and its receipt were committed together.
     assertTrue(actions.delete())
-    val receipt = Alarms.take(context).getJSONObject(0)
+    val receipt = Alarms.pending(context).getJSONObject(0)
     assertEquals("snooze", receipt.getString("action"))
     assertEquals(ring.occurrence, receipt.getString("occurrence"))
     assertEquals(pressed, receipt.getLong("at"))
     assertEquals(retry.at, receipt.getLong("deadline"))
-    assertEquals(0, Alarms.take(context).length())
+    assertEquals(receipt.getString("id"), Alarms.pending(context).getJSONObject(0).getString("id"))
+    Alarms.acknowledge(context, setOf(receipt.getString("id")))
+    assertEquals(0, Alarms.pending(context).length())
     assertEquals(retry.at, rows().single().at)
   }
 
@@ -72,7 +74,7 @@ class SnoozeStorageTest {
     val expected = clock.epoch(local)
     Alarms.replace(context, listOf(ring.markFired()))
     assertEquals(SnoozeResult.SCHEDULED, Alarms.snooze(context, ring, SnoozeOption.CUSTOM, local))
-    Alarms.take(context)
+    acknowledgeAlarmActions(context)
     Alarms.update(context, emptyList(), setOf(ring.taskId))
     Alarms.restore(context, afterBoot = true)
 
@@ -93,7 +95,7 @@ class SnoozeStorageTest {
     val fired = rows().single()
     assertTrue(fired.fired)
     assertEquals(original, fired.at)
-    assertEquals(original, Alarms.take(context).getJSONObject(0).getLong("deadline"))
+    assertEquals(original, acknowledgeAlarmActions(context).getJSONObject(0).getLong("deadline"))
   }
 
   @Test
@@ -115,7 +117,7 @@ class SnoozeStorageTest {
     val oneOff = Alarm(ring.id, ring.taskId, ring.title, ring.body, ring.at, ring.mode)
     Alarms.replace(context, listOf(oneOff.markFired()))
     assertEquals(SnoozeResult.SCHEDULED, Alarms.snooze(context, oneOff, SnoozeOption.ONE_HOUR))
-    val deadline = Alarms.take(context).getJSONObject(0).getLong("deadline")
+    val deadline = acknowledgeAlarmActions(context).getJSONObject(0).getLong("deadline")
     val durable = rows().single()
     assertNull(durable.snoozePressedAt)
 
@@ -133,7 +135,7 @@ class SnoozeStorageTest {
     assertEquals(next.occurrence, rows().single().occurrence)
     assertEquals(next.at, rows().single().at)
     assertFalse(rows().single().snoozed)
-    assertEquals(0, Alarms.take(context).length())
+    assertEquals(0, acknowledgeAlarmActions(context).length())
   }
 
   @Test
@@ -147,7 +149,7 @@ class SnoozeStorageTest {
 
     assertEquals(next.at, rows().single().at)
     assertFalse(rows().single().snoozed)
-    val queue = Alarms.take(context)
+    val queue = acknowledgeAlarmActions(context)
     assertEquals(1, queue.length())
     val receipt = queue.getJSONObject(0)
     assertEquals(ring.occurrence, receipt.getString("occurrence"))

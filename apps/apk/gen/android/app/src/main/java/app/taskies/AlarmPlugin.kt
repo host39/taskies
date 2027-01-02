@@ -79,8 +79,14 @@ class AlarmPlugin(private val activity: Activity) : Plugin(activity) {
   @Command
   fun pending(invoke: Invoke) {
     val result = JSObject()
-    result.put("actions", Alarms.take(activity))
+    result.put("actions", Alarms.pending(activity))
     invoke.resolve(result)
+  }
+
+  @Command
+  fun ack(invoke: Invoke) {
+    Alarms.acknowledge(activity, invoke.parseArgs(QueueAckArgs::class.java).ids.toSet())
+    invoke.resolve()
   }
 
   @Command

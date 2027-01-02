@@ -10,6 +10,8 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import java.io.IOException
+import org.json.JSONException
 
 /**
  * Quick capture (docs/widgets.md): one focused field over whatever is on screen, opened by the
@@ -49,7 +51,15 @@ class CaptureActivity : AppCompatActivity() {
   private fun save(text: String): Boolean {
     val title = text.trim()
     if (title.isNotEmpty()) {
-      WidgetData.capture(this, title, System.currentTimeMillis())
+      try {
+        WidgetData.capture(this, title, System.currentTimeMillis())
+      } catch (_: IOException) {
+        Toast.makeText(this, R.string.capture_failed, Toast.LENGTH_SHORT).show()
+        return true
+      } catch (_: JSONException) {
+        Toast.makeText(this, R.string.capture_failed, Toast.LENGTH_SHORT).show()
+        return true
+      }
       Toast.makeText(this, R.string.capture_saved, Toast.LENGTH_SHORT).show()
     }
     finish()

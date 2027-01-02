@@ -26,15 +26,38 @@ function bridge(workspace: Workspace, actions: unknown[]) {
   };
   rstest.stubGlobal("localStorage", memory);
   const schedules: { taskIds: string[]; alarms: string; occurrences: string }[] = [];
-  const invoke = async (command: string, args: (typeof schedules)[number]) => {
-    if (command === "plugin:alarms|pending") return { actions };
+  let nextId = 0;
+  let failAck = false;
+  const ids = new Map<unknown, string>();
+  const actionId = (item: unknown) => {
+    const id = ids.get(item) ?? `action-${++nextId}`;
+    ids.set(item, id);
+    return id;
+  };
+  const acknowledge = (ackIds: string[]) => {
+    if (failAck) throw new Error("App disconnected");
+    const remaining = actions.filter((item) => !ackIds.includes(actionId(item)));
+    actions.splice(0, actions.length, ...remaining);
+  };
+  const invoke = async (command: string, args: (typeof schedules)[number] & { ids: string[] }) => {
+    if (command === "plugin:alarms|pending") {
+      return { actions: actions.map((item) => ({ ...(item as object), id: actionId(item) })) };
+    }
+    if (command === "plugin:alarms|ack") return acknowledge(args.ids);
     if (command === "plugin:alarms|schedule") return schedules.push(args);
     throw new Error("Unexpected command");
   };
   rstest.stubGlobal("window", { __TAURI_INTERNALS__: { invoke } });
   const reminders = new Reminders(workspace, notifier);
   const schedule = new MobileSchedule(workspace, reminders, notifier);
-  return { schedule, reminders, schedules };
+  return {
+    schedule,
+    reminders,
+    schedules,
+    disconnectAck: () => {
+      failAck = true;
+    },
+  };
 }
 
 test("a queued Android snooze cannot return after sync advances a recurring task beyond the schedule", async () => {
@@ -125,10 +148,11 @@ test("a rejected Android completion does not discard the next queued action", as
     reminders: [{ kind: "atDue" }],
   });
   const at = Date.now();
-  const { schedule, schedules } = bridge(workspace, [
+  const actions = [
     { taskId: parent.id, action: "complete", at },
     { taskId: other.id, action: "complete", at },
-  ]);
+  ];
+  const { schedule, schedules } = bridge(workspace, actions);
 
   await schedule.drain();
   expect(workspace.task(parent.id)?.completedAt).toBeNull();
@@ -140,4 +164,29 @@ test("a rejected Android completion does not discard the next queued action", as
 
   await schedule.schedule();
   expect(schedules.at(-1)?.taskIds).toEqual([parent.id]);
+  expect(actions.map(({ taskId }) => taskId)).toEqual([parent.id]);
+});
+
+test("reopening after a lost alarm acknowledgement never completes the next recurrence", async () => {
+  const store = new MemoryStore();
+  const clock = () => new Date(2026, 11, 10, 10).getTime();
+  const workspace = await Workspace.open(store, clock);
+  const task = await workspace.addTask({
+    title: "Water the plants",
+    due: { date: "2026-12-10", time: "09:00:00" },
+    recurrence: { rule: "FREQ=DAILY", fromCompletion: false },
+  });
+  const actions = [
+    { taskId: task.id, action: "complete", at: clock(), occurrence: "2026-12-10T09:00:00" },
+  ];
+  const first = bridge(workspace, actions);
+  first.disconnectAck();
+  await first.schedule.drain();
+  expect(actions).toHaveLength(1);
+  expect(workspace.task(task.id)?.due?.date).toBe("2026-12-11");
+
+  const reopened = await Workspace.open(store, clock);
+  await bridge(reopened, actions).schedule.drain();
+  expect(actions).toHaveLength(0);
+  expect(reopened.task(task.id)?.due?.date).toBe("2026-12-11");
 });

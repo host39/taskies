@@ -21,7 +21,7 @@ Each list carries at most 50 tasks, with `id`, `title`, `date`, `time`, `priorit
 
 ## Completing From a Widget
 
-Ticking a task on a widget queues its id in `widget-pending.json` and hides it on every task list widget at once. The next time the app runs (on start, or when it comes back to the front), the web app takes the queue through the plugin's `pending` command and completes each task that still exists and is still open with the normal completion (`Workspace.toggleTask`), which uses the domain. A recurring task therefore moves to its next date and is never copied or crossed out. The app then publishes the lists again.
+Ticking a task on a widget queues a completion in `widget-pending.json` and hides the task on every list widget. The queue entry has its own ID and carries the recurring due date and time shown when it was tapped, including seconds. The app uses the normal completion rules for that occurrence. If sync or another action has advanced the task to its next occurrence, the old tap leaves that occurrence open. The app republishes the lists after processing the queue.
 
 Until the app runs, a ticked task stays hidden on the widgets but is not completed: sync, reminders, and the app's other devices see it open. A recurring task shows its next date only after the app ran.
 
@@ -29,7 +29,7 @@ Until the app runs, a ticked task stays hidden on the widgets but is not complet
 
 The quick add widget and the Quick Settings tile (Add task) open quick capture: one text field over the current screen, focused with the keyboard up, without starting the app. Enter (or the keyboard's done key) saves and closes it with a "Task saved" note; a tap outside or back closes it without saving. On a locked phone the tile asks to unlock first.
 
-`CaptureActivity` cannot run the task rules either, so it only queues the text with the time it was typed in `widget-captured.json`. The web app takes the queue through the plugin's `captured` command and adds each text with the normal quick add (`apps/web/src/capture/capture.ts`): quick add syntax (`#Project @label p1 tomorrow`) is read as of when it was typed, and the rest comes from the normal defaults, so a plain title lands in the Inbox. It does so right away when the app is running in the background (the plugin's `captured` event), else on its next start or return to the front. The task then syncs like any other.
+`CaptureActivity` queues the typed text, its timestamp and a task ID in `widget-captured.json`. The app uses normal quick add syntax (`#Project @label p1 tomorrow`) and defaults, with relative dates read from when the text was typed. A plain title lands in the Inbox. The task then syncs like any other. The app acknowledges individual entries after successful local processing. If the app stops before acknowledgement, it can read the action again. A repeated capture uses the same task ID, and other entries can succeed while a failed entry waits for retry.
 
 Until the app runs, captured text exists only on this phone and in no list.
 

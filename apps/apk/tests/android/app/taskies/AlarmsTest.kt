@@ -77,7 +77,7 @@ class AlarmsTest {
       assertNotNull(fire(old.id))
       assertNotNull(fire(other.id))
 
-      val actions = Alarms.take(context)
+      val actions = acknowledgeAlarmActions(context)
       assertEquals(1, actions.length())
       val action = actions.getJSONObject(0)
       assertEquals("snooze", action.getString("action"))
@@ -254,7 +254,7 @@ class AlarmsTest {
       assertEquals(quietEnd, ReminderQuietHours(options).wakeTime(deadline, now.toEpochMilli()))
       assertEquals(deadline, Alarm.list(saved.readText()).single().at)
       assertEquals(options.toString(), JSONObject(saved.readText()).getJSONObject("quietHours").toString())
-      assertEquals(deadline, Alarms.take(context).getJSONObject(0).getLong("at") +
+      assertEquals(deadline, acknowledgeAlarmActions(context).getJSONObject(0).getLong("at") +
         15 * 60_000L)
     } finally {
       TimeZone.setDefault(original)
@@ -322,7 +322,7 @@ class AlarmsTest {
       val retry = Alarm.list(saved.readText()).single().inZone(TimeZone.getTimeZone("GMT-04:00"))
       assertEquals(deadline, retry.at)
       assertEquals(occurrence, retry.json().optString("occurrence"))
-      assertEquals(occurrence, Alarms.take(context).getJSONObject(0).optString("occurrence"))
+      assertEquals(occurrence, acknowledgeAlarmActions(context).getJSONObject(0).optString("occurrence"))
     } finally {
       Alarms.replace(context, emptyList())
       fire(alarm.id)?.cancel()
@@ -353,7 +353,7 @@ class AlarmsTest {
       val rows = Alarm.list(saved.readText())
       assertEquals(setOf(next.id, otherRetry.id), rows.map { it.id }.toSet())
       assertEquals(otherRetry.at, rows.single { it.id == otherRetry.id }.at)
-      assertEquals(1, Alarms.take(context).length())
+      assertEquals(1, acknowledgeAlarmActions(context).length())
       assertEquals(false, Alarm.list(saved.readText()).single { it.id == nextId }.snoozed)
     } finally {
       Alarms.replace(context, emptyList())
@@ -381,11 +381,11 @@ class AlarmsTest {
 
       // Pressing a notification button after the replacement must not enqueue it again.
       Alarms.act(context, old, "complete")
-      val queued = Alarms.take(context)
+      val queued = acknowledgeAlarmActions(context)
       assertEquals(1, queued.length())
       assertEquals(old.occurrence, queued.getJSONObject(0).getString("occurrence"))
       Alarms.act(context, savedNext, "complete")
-      assertEquals(next.occurrence, Alarms.take(context).getJSONObject(0).getString("occurrence"))
+      assertEquals(next.occurrence, acknowledgeAlarmActions(context).getJSONObject(0).getString("occurrence"))
     } finally {
       Alarms.replace(context, emptyList())
       fire(old.id)?.cancel()
@@ -418,7 +418,7 @@ class AlarmsTest {
       assertEquals(next.at, deferred.at)
       assertTrue(deferred.quietDeferred && !deferred.fired)
       assertNotNull(fire(next.id))
-      assertEquals(old.occurrence, Alarms.take(context).getJSONObject(0).getString("occurrence"))
+      assertEquals(old.occurrence, acknowledgeAlarmActions(context).getJSONObject(0).getString("occurrence"))
     } finally {
       TimeZone.setDefault(original)
       Alarms.replace(context, emptyList())
@@ -451,7 +451,7 @@ class AlarmsTest {
         assertNull(fire(duplicate.id))
         assertNull(fire(ordinary.id))
       }
-      assertEquals(1, Alarms.take(context).length())
+      assertEquals(1, acknowledgeAlarmActions(context).length())
     } finally {
       Alarms.replace(context, emptyList())
       fire(native.id)?.cancel()

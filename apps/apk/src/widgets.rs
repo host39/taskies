@@ -1,5 +1,5 @@
 //! Android home screen widgets and quick capture (`docs/widgets.md`). The widgets and the
-//! commands the web app calls (`publish`, `pending`, `captured`, `launch`) are Kotlin, in
+//! commands the web app calls are Kotlin, in
 //! `gen/android` (`WidgetPlugin.kt`); this plugin only registers that class, so
 //! `plugin:widgets|<command>` reaches it.
 

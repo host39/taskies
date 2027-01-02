@@ -44,8 +44,7 @@ class SyncPage @MainThread constructor(private val context: Context, private val
   /** Completes when the page is closed. */
   val ended = CompletableDeferred<Unit>()
 
-  /** Puts back what the page took from the widget and alarm queues but has not stored yet. */
-  private val taken = mutableListOf<() -> Unit>()
+  private val pageLock = Any()
   @Volatile private var closed = false
 
   init {
@@ -85,32 +84,26 @@ class SyncPage @MainThread constructor(private val context: Context, private val
       WidgetData.publish(context, JSONObject(args).getString("snapshot"))
       "+null"
     }
-    "plugin:widgets|pending" -> take {
-      val ids = WidgetData.takePending(context)
-      taken += { for (id in ids) WidgetData.queue(context, id) }
-      JSONObject().put("ids", JSONArray(ids))
+    "plugin:widgets|pending" -> active {
+      JSONObject().put("items", WidgetData.pendingActions(context))
     }
-    "plugin:widgets|captured" -> take {
-      val items = WidgetData.takeCaptured(context)
-      taken += {
-        val list = JSONArray(items)
-        for (index in 0 until list.length()) {
-          val item = list.getJSONObject(index)
-          WidgetData.capture(context, item.getString("text"), item.getLong("at"))
-        }
-      }
-      JSONObject().put("items", items)
+    "plugin:widgets|captured" -> active {
+      JSONObject().put("items", WidgetData.captured(context))
     }
-    "plugin:alarms|pending" -> take {
-      val actions = Alarms.take(context)
-      taken += { Alarms.putBack(context, actions) }
-      JSONObject().put("actions", actions)
-    }
-    "queues_stored" -> take {
-      taken.clear()
+    "plugin:widgets|ack_pending" -> active {
+      WidgetData.acknowledgePending(context, actionIds(args))
       null
     }
-    "plugin:alarms|schedule" -> take {
+    "plugin:widgets|ack_captured" -> active {
+      WidgetData.acknowledgeCaptured(context, actionIds(args))
+      null
+    }
+    "plugin:alarms|pending" -> active { JSONObject().put("actions", Alarms.pending(context)) }
+    "plugin:alarms|ack" -> active {
+      Alarms.acknowledge(context, actionIds(args).toSet())
+      null
+    }
+    "plugin:alarms|schedule" -> active {
       check(current === this) { "The background page no longer owns reminder scheduling." }
       val payload = JSONObject(args)
       val tasks = payload.getJSONArray("taskIds")
@@ -127,23 +120,27 @@ class SyncPage @MainThread constructor(private val context: Context, private val
     }
     "plugin:notification|is_permission_granted" ->
       "+${NotificationManagerCompat.from(context).areNotificationsEnabled()}"
-    "store_load" -> synchronized(taken) {
+    "store_load" -> synchronized(pageLock) {
       if (closed) "-The background page has ended." else SyncNative.invoke(command, args)
     }
     else -> SyncNative.invoke(command, args)
   }
 
-  private fun take(queue: () -> JSONObject?): String = synchronized(taken) {
-    if (closed) "-The background sync has ended." else "+${queue()}"
+  private fun actionIds(args: String): List<String> {
+    val ids = JSONObject(args).getJSONArray("ids")
+    return (0 until ids.length()).map(ids::getString)
   }
 
-  /** Ends the page; what it had not stored yet stays for the next run. */
+  private fun active(command: () -> JSONObject?): String = synchronized(pageLock) {
+    if (closed) "-The background sync has ended." else "+${command()}"
+  }
+
+  /** Ends the page. Unacknowledged actions stay queued. */
   @MainThread
   fun close() {
-    synchronized(taken) {
+    synchronized(pageLock) {
       if (closed) return
       closed = true
-      for (putBack in taken) putBack()
     }
     current = null
     SyncNative.close()

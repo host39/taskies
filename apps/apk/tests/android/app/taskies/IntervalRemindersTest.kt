@@ -104,11 +104,11 @@ class IntervalRemindersTest {
     assertTrue(retry.snoozed && !retry.fired)
     assertTrue(retry.at in beforeSnooze + Alarms.SNOOZE_MINUTES * 60_000L..
       System.currentTimeMillis() + Alarms.SNOOZE_MINUTES * 60_000L)
-    assertEquals("snooze", Alarms.take(context).getJSONObject(0).getString("action"))
+    assertEquals("snooze", acknowledgeAlarmActions(context).getJSONObject(0).getString("action"))
     assertNull(wake())
 
     Alarms.act(context, ring, "complete")
-    assertEquals("complete", Alarms.take(context).getJSONObject(0).getString("action"))
+    assertEquals("complete", acknowledgeAlarmActions(context).getJSONObject(0).getString("action"))
     Alarms.update(context, emptyList(), setOf(TASK), intervals = JSONArray().put(rule()).toString())
     assertTrue(intervalRows().getJSONObject(0).getBoolean("completed"))
     assertEquals(retry.at, Alarm.list(saved.readText()).single().at)
@@ -134,7 +134,7 @@ class IntervalRemindersTest {
     Alarms.act(context, delivered, "complete")
     refresh()
     assertNull(wake())
-    assertEquals("complete", Alarms.take(context).getJSONObject(0).getString("action"))
+    assertEquals("complete", acknowledgeAlarmActions(context).getJSONObject(0).getString("action"))
     Alarms.restore(context)
     assertNull(wake())
 
@@ -146,7 +146,7 @@ class IntervalRemindersTest {
     assertEquals(delivered.at, Alarm.list(saved.readText()).single().at)
     Alarms.ringIntervals(context)
     assertEquals(before, intervalRows().getJSONObject(0).getString("cursor"))
-    assertEquals(0, Alarms.take(context).length())
+    assertEquals(0, acknowledgeAlarmActions(context).length())
   }
 
   @Test
@@ -157,7 +157,7 @@ class IntervalRemindersTest {
       JSONObject().put("taskId", TASK).put("action", "complete").put("at", System.currentTimeMillis()),
     ).toString())
 
-    assertEquals("complete", Alarms.take(context).getJSONObject(0).getString("action"))
+    assertEquals("complete", acknowledgeAlarmActions(context).getJSONObject(0).getString("action"))
     Alarms.update(context, emptyList(), setOf(TASK), intervals = payload)
 
     assertTrue(intervalRows().getJSONObject(0).getBoolean("completed"))
@@ -178,7 +178,7 @@ class IntervalRemindersTest {
     val old = Alarm.list(saved.readText()).single()
     update(current)
     Alarms.act(context, old, "complete")
-    assertEquals(0, Alarms.take(context).length())
+    assertEquals(0, acknowledgeAlarmActions(context).length())
     assertEquals(current, intervalRows().getJSONObject(0).getString("occurrence"))
     assertNotNull(wake())
   }

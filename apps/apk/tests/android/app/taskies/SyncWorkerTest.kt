@@ -43,7 +43,7 @@ class SyncWorkerTest {
   fun connectAnAccount() {
     System.loadLibrary("taskies_apk")
     for (suffix in listOf("", "-wal", "-shm")) File(data, "$STORE$suffix").delete()
-    WidgetData.takePending(context)
+    File(context.filesDir, "widget-pending.json").delete()
     assertEquals("no-accounts", SyncNative.open(data))
     SQLiteDatabase.openDatabase(File(data, STORE).path, null, SQLiteDatabase.OPEN_READWRITE).use { store ->
       val account = JSONObject()

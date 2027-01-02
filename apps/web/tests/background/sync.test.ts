@@ -55,19 +55,16 @@ test("sends what waited on widgets and alarms, then shows what came in", async (
   const step = (name: string) => async () => {
     steps.push(name);
   };
-  await backgroundSync(
-    {
-      sync: {
-        runAll: step("sync"),
-        idle: async (id) => {
-          steps.push(`idle ${id}`);
-        },
-        getState: () => ({ accounts: [{ id: "a" }] as never, status: {} }),
+  await backgroundSync({
+    sync: {
+      runAll: step("sync"),
+      idle: async (id) => {
+        steps.push(`idle ${id}`);
       },
-      widgets: { drain: step("ticks"), publish: step("widgets") },
-      schedule: { drain: step("actions"), schedule: step("reminders") },
+      getState: () => ({ accounts: [{ id: "a" }] as never, status: {} }),
     },
-    step("stored")
-  );
-  expect(steps).toEqual(["ticks", "actions", "stored", "sync", "idle a", "widgets", "reminders"]);
+    widgets: { drain: step("ticks"), publish: step("widgets") },
+    schedule: { drain: step("actions"), schedule: step("reminders") },
+  });
+  expect(steps).toEqual(["ticks", "actions", "sync", "idle a", "widgets", "reminders"]);
 });
