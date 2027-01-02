@@ -9,7 +9,7 @@ import type { ToolCall, ToolResult, ToolSpec } from "@web/assistant/types";
 import { newId } from "@web/ids";
 import { type Change, KINDS, type Kind, type Snapshot } from "@web/store/types";
 import { joinedProjects } from "@web/sync/shares";
-import { apply, type Workspace } from "@web/workspace/workspace";
+import { apply, MoveRefused, type Workspace } from "@web/workspace/workspace";
 
 /** What the tools answer: the JSON-RPC reply (`null` for a notification) and the writes. */
 export type ToolAnswer = {
@@ -116,12 +116,31 @@ export class Toolbox {
         isError: true,
       },
     };
-    const change = stage(before, scope, puts);
-    if (!change || isError) return refused;
-    const destinations = review(before, scope, puts, change);
+    const staged = stage(before, scope, puts);
+    if (!staged || isError) return refused;
+    try {
+      return await this.confirmEdit(call, confirm, before, scope, puts, staged, text, refused);
+    } catch (error) {
+      if (!(error instanceof MoveRefused)) throw error;
+      return { result: { id: call.id, text: error.message, isError: true } };
+    }
+  }
+
+  private async confirmEdit(
+    call: ToolCall,
+    confirm: Confirm,
+    before: Snapshot,
+    scope: Scope,
+    puts: ToolAnswer["puts"],
+    staged: Change,
+    text: string,
+    refused: { result: ToolResult }
+  ): Promise<{ result: ToolResult; action?: Action }> {
+    const plan = this.workspace.planTools(staged);
+    const destinations = review(before, scope, puts, plan.change);
     if (destinations === null) return refused;
     const summary = text.split("\n")[0] ?? call.name;
-    const changes = preview(before, apply(before, change), change, scope);
+    const changes = preview(before, apply(before, plan.change), plan.change, scope);
     if (!(await confirm({ tool: call.name, destinations, records: changes }))) {
       return {
         result: { id: call.id, text: "The person declined this change.", isError: true },
@@ -130,11 +149,13 @@ export class Toolbox {
     }
     const latest = this.workspace.snapshot();
     if (KINDS.some((kind) => before[kind] !== latest[kind])) return refused;
-    const checked = review(latest, this.access(), puts, change);
-    if (JSON.stringify(checked) !== JSON.stringify(destinations)) return refused;
-    await this.workspace.applyTools(HELPER_LABEL, change);
+    const stillAllowed = () =>
+      JSON.stringify(review(latest, this.access(), puts, plan.change)) ===
+      JSON.stringify(destinations);
+    if (!stillAllowed()) return refused;
+    await this.workspace.applyTools(HELPER_LABEL, plan, stillAllowed);
     return {
-      result: { id: call.id, text, isError, applied: true },
+      result: { id: call.id, text, isError: false, applied: true },
       action: { at: this.now(), tool: call.name, summary, applied: true },
     };
   }

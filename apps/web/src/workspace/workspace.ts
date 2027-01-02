@@ -165,8 +165,12 @@ type WriteOptions = {
   revision?: number;
   parent?: Task;
 };
+type MoveCheck = { target: DeletionTarget; destination?: string | null };
+type PlannedEdit = { change: Change; moves: MoveCheck[]; files: Attachment[] };
 
 const CHANGED_DURING_MOVE = "The records changed. Try moving them again.";
+
+export class MoveRefused extends Error {}
 
 /**
  * Watches local writes for sync (`docs/sync.md`, "Client Engine"): `record` returns the outbox
@@ -426,27 +430,9 @@ export class Workspace {
   /** Moves a task, with its subtasks, to a project, section, parent, or position. */
   async moveTask(id: string, target: TaskPlacement): Promise<void> {
     const before = this.state;
-    const task = this.require(id);
-    const changed = placeTask(before.tasks, id, target, this.now());
-    const destination = changed.find((row) => row.id === id)?.projectId;
-    const change: Change = { tasks: { put: changed } };
-    if (!destination || destination === task.projectId) {
-      await this.commit("Task moved", change);
-      return;
-    }
-    const projects = projectAccounts(before.projects);
-    const revision = await this.moveRevision(before, { kind: "task", id }, destination);
-    const changedIds = new Set(changed.map((row) => row.id));
-    const dependent =
-      projects.get(task.projectId) !== projects.get(destination)
-        ? filesAndTimeFor(
-            before,
-            before.tasks.filter((row) => row.projectId === task.projectId && changedIds.has(row.id))
-          )
-        : undefined;
-    const blobs = dependent ? await this.verifiedFiles(dependent.attachments.put) : undefined;
-    if (before !== this.state) throw new Error(CHANGED_DURING_MOVE);
-    await this.commit("Task moved", { ...change, ...dependent }, { blobs, revision });
+    this.require(id);
+    const change = { tasks: { put: placeTask(before.tasks, id, target, this.now()) } };
+    await this.commitPlanned("Task moved", planTaskMoves(before, change));
   }
 
   /**
@@ -770,14 +756,10 @@ export class Workspace {
     if (patch.parentId) checkProjectParent(before.projects, id, patch.parentId);
     const after = updateProject(project, patch, this.now());
     let revision: number | undefined;
-    if (after.parentId !== project.parentId) {
-      const owners = projectAccounts(before.projects);
-      const destination = after.parentId ? owners.get(after.parentId) : (after.account ?? null);
-      if (owners.get(id) !== destination) {
-        throw new Error("Move the project to the other account before changing its parent.");
-      }
-      revision = await this.moveRevision(before, { kind: "project", id }, after.parentId);
-      if (before !== this.state) throw new Error(CHANGED_DURING_MOVE);
+    const move = projectParentMove(before, project, after);
+    if (move) {
+      revision = await this.moveRevision(before, [move]);
+      if (before !== this.state) throw new MoveRefused(CHANGED_DURING_MOVE);
     }
     await this.commit("Project updated", { projects: { put: [after] } }, { revision });
     return after;
@@ -806,7 +788,7 @@ export class Workspace {
     const moved = moveToAccount(before.projects, id, account, this.now());
     if (!moved.length) return id;
     const source = this.project(id)?.account;
-    const revision = await this.moveRevision(before, { kind: "project", id });
+    const revision = await this.moveRevision(before, [{ target: { kind: "project", id } }]);
     if (source && account) {
       const plan = copyProject(before, moved, id, source, account, this.id);
       const blobs = await this.verifiedFiles(
@@ -836,24 +818,22 @@ export class Workspace {
     return id;
   }
 
-  private async moveRevision(
-    before: Snapshot,
-    target: DeletionTarget,
-    destination?: string | null
-  ): Promise<number> {
+  private async moveRevision(before: Snapshot, moves: MoveCheck[]): Promise<number> {
     const { snapshot, revision } = await this.store.readSync();
     reviewStored(snapshot);
-    const reviewed = planDeletion(before, target);
-    const current = planDeletion(snapshot, target);
     const owners = projectAccounts(snapshot.projects);
-    if (
-      current.account !== reviewed.account ||
-      JSON.stringify(current.change) !== JSON.stringify(reviewed.change) ||
-      (destination &&
-        (!owners.has(destination) ||
-          owners.get(destination) !== projectAccounts(before.projects).get(destination)))
-    ) {
-      throw new Error(CHANGED_DURING_MOVE);
+    const previousOwners = projectAccounts(before.projects);
+    for (const { target, destination } of moves) {
+      const reviewed = planDeletion(before, target);
+      const current = planDeletion(snapshot, target);
+      if (
+        current.account !== reviewed.account ||
+        JSON.stringify(current.change) !== JSON.stringify(reviewed.change) ||
+        (destination &&
+          (!owners.has(destination) || owners.get(destination) !== previousOwners.get(destination)))
+      ) {
+        throw new MoveRefused(CHANGED_DURING_MOVE);
+      }
     }
     return revision;
   }
@@ -865,7 +845,7 @@ export class Workspace {
         (await this.blob(row.id)) ??
         (await this.recorder?.download?.(row.id).catch(() => undefined));
       if (!bytes || bytes.size !== row.size || (await digest(bytes)) !== row.sha256.toLowerCase()) {
-        throw new Error(
+        throw new MoveRefused(
           "An attachment could not be downloaded or verified. The move was canceled."
         );
       }
@@ -1208,9 +1188,36 @@ export class Workspace {
 
   // AI helper (`docs/assistant.md`)
 
-  /** Apply exactly the helper changes the person reviewed, as one synced undo step. */
-  async applyTools(label: string, change: Change): Promise<void> {
-    if (!isEmpty(change)) await this.commit(label, change);
+  planTools(change: Change): PlannedEdit {
+    const plan = planTaskMoves(this.state, change);
+    const projects = new Map(this.state.projects.map((project) => [project.id, project]));
+    for (const updated of change.projects?.put ?? []) {
+      const previous = projects.get(updated.id);
+      const move = previous && projectParentMove(this.state, previous, updated);
+      if (move) plan.moves.push(move);
+    }
+    return plan;
+  }
+
+  async applyTools(label: string, plan: PlannedEdit, stillAllowed: () => boolean): Promise<void> {
+    if (!isEmpty(plan.change)) await this.commitPlanned(label, plan, stillAllowed);
+  }
+
+  private async commitPlanned(
+    label: string,
+    { change, moves, files }: PlannedEdit,
+    stillAllowed?: () => boolean
+  ): Promise<void> {
+    const before = this.state;
+    const revision = moves.length ? await this.moveRevision(before, moves) : undefined;
+    const blobs = files.length ? await this.verifiedFiles(files) : undefined;
+    if (before !== this.state) throw new MoveRefused(CHANGED_DURING_MOVE);
+    if (stillAllowed && !stillAllowed()) {
+      throw new MoveRefused(
+        "That change is outside the permitted lists or the data changed. Ask the person to review it."
+      );
+    }
+    await this.commit(label, change, { blobs, revision });
   }
 
   // Undo and messages
@@ -1390,13 +1397,13 @@ export class Workspace {
     if (!recorded?.outbox?.put?.length) {
       const device = secrets ? { ...recorded, secrets } : recorded;
       const saved = await this.store.write(input.change, device, expected, blobs, expectedRevision);
-      if (saved === null) throw new Error(CHANGED_DURING_MOVE);
+      if (saved === null) throw new MoveRefused(CHANGED_DURING_MOVE);
       return device;
     }
     for (let attempt = 0; attempt < 5; attempt++) {
       const { outbox, revision } = await this.store.readQueue();
       if (expectedRevision !== undefined && expectedRevision !== revision) {
-        throw new Error(CHANGED_DURING_MOVE);
+        throw new MoveRefused(CHANGED_DURING_MOVE);
       }
       const draft = this.recorder?.record({ ...input, pending: outbox });
       const device = secrets ? { ...draft, secrets } : draft;
@@ -1414,6 +1421,42 @@ export class Workspace {
       listener();
     }
   }
+}
+
+function projectParentMove(
+  before: Snapshot,
+  project: Project,
+  after: Project
+): MoveCheck | undefined {
+  if (after.parentId === project.parentId) return;
+  const owners = projectAccounts(before.projects);
+  const destination = after.parentId ? owners.get(after.parentId) : (after.account ?? null);
+  if (owners.get(project.id) !== destination) {
+    throw new MoveRefused("Move the project to the other account before changing its parent.");
+  }
+  return { target: { kind: "project", id: project.id }, destination: after.parentId };
+}
+
+function planTaskMoves(before: Snapshot, change: Change): PlannedEdit {
+  const tasks = change.tasks?.put ?? [];
+  const moves: MoveCheck[] = [];
+  const files: Attachment[] = [];
+  if (!tasks.length) return { change, moves, files };
+
+  const updated = new Map(tasks.map((task) => [task.id, task.projectId]));
+  const owners = projectAccounts(before.projects);
+  const transferred: Task[] = [];
+  for (const task of before.tasks) {
+    const destination = updated.get(task.id);
+    if (!destination || destination === task.projectId) continue;
+    if (owners.get(task.projectId) !== owners.get(destination)) transferred.push(task);
+    if (!task.parentId || updated.get(task.parentId) !== destination) {
+      moves.push({ target: { kind: "task", id: task.id }, destination });
+    }
+  }
+  if (!transferred.length) return { change, moves, files };
+  const carried = filesAndTimeFor(before, transferred);
+  return { change: { ...change, ...carried }, moves, files: carried.attachments.put };
 }
 
 /** Lowercase hexadecimal. */
