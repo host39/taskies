@@ -274,6 +274,18 @@ pub fn place_task(tasks: JsValue, id: &str, target: JsValue, now: f64) -> Result
     write(&tree::place(&tasks, id, target, millis(now)).map_err(reject)?)
 }
 
+#[wasm_bindgen(js_name = placeTaskNear)]
+pub fn place_task_near(
+    tasks: JsValue,
+    id: &str,
+    neighbor: &str,
+    after: bool,
+    now: f64,
+) -> Result<JsValue, JsError> {
+    let tasks: Vec<Task> = read(tasks)?;
+    write(&tree::place_near(&tasks, id, neighbor, after, millis(now)).map_err(reject)?)
+}
+
 fn parse_local(value: &str) -> Result<jiff::civil::DateTime, JsError> {
     value
         .parse()

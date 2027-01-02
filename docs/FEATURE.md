@@ -239,7 +239,7 @@ Organize work in a project, or keep unfiled work in the Inbox. Project organizat
 
 Status: **Supported**.
 
-Create, rename, reorder, and delete sections in a project. A task can be moved to a project without a section, or into a specific section of that project. Moving a task or its subtree between accounts carries its time entries and verified attachments. If a file cannot be downloaded or verified, the move stops before changing the source. A project can be reparented only within its current account. In manual ordering, drop a task relative to its neighbors to keep that position. In sorted views, a supported drop can update the grouping field while the selected sort still controls order. Use explicit move actions where dragging is unavailable.
+Create, rename, reorder, and delete sections in a project. A task can be moved to a project without a section, or into a specific section of that project. Moving a task or its subtree between accounts carries its time entries and verified attachments. If a file cannot be downloaded or verified, the move stops before changing the source. A project can be reparented only within its current account. In manual ordering, drop a task relative to its neighbors to keep that position. If the drop is between tied positions, renumber just the destination sibling group in the same undoable action. In sorted views, a supported drop can update the grouping field while the selected sort still controls order. Use explicit move actions where dragging is unavailable.
 
 ### F-013 Copy Projects and Review Conflicts
 
@@ -645,7 +645,7 @@ Discover task calendars and connect a selected collection as a project. A CalDAV
 
 Status: **Supported**.
 
-Map a VTODO `UID` to a task within its own account and calendar. Map title, notes, due and start to `SUMMARY`, `DESCRIPTION`, `DUE` and `DTSTART`. Reference a parent in the same calendar by `RELATED-TO;RELTYPE=PARENT` and its UID. Use `CREATED`, `LAST-MODIFIED` and `COMPLETED` for the corresponding timestamps. Write `X-APPLE-SORT-ORDER` for a Taskies-created resource or when the resource already has it. Sections, files, estimates, time tracking and completion-relative recurrence stay on the device.
+Map a VTODO `UID` to a task within its own account and calendar. Map title, notes, due and start to `SUMMARY`, `DESCRIPTION`, `DUE` and `DTSTART`. Reference a parent in the same calendar by `RELATED-TO;RELTYPE=PARENT` and its UID. Use `CREATED`, `LAST-MODIFIED` and `COMPLETED` for the corresponding timestamps. Keep `X-APPLE-SORT-ORDER` as an integer for a Taskies-created resource or when the resource already has it. Preserve exact order across Taskies devices with `X-TASKIES-SORT-ORDER` when needed. Honor a newer integer position from another CalDAV client when its integer differs from the rounded Taskies position. Sections, files, estimates, time tracking and completion-relative recurrence stay on the device.
 
 | Field | Observable CalDAV behavior |
 | --- | --- |

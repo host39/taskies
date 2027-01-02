@@ -33,7 +33,6 @@ import {
   type NewEntry,
   type NewProject,
   type NewTask,
-  type Placement,
   type Project,
   type ProjectPatch,
   pauseTimer,
@@ -56,6 +55,7 @@ import {
   type Task,
   type TaskDefaults,
   type TaskPatch,
+  type TaskPlacement,
   type TimeEntry,
   type Typed,
   updateEntry,
@@ -417,7 +417,7 @@ export class Workspace {
   }
 
   /** Moves a task, with its subtasks, to a project, section, parent, or position. */
-  async moveTask(id: string, target: Placement): Promise<void> {
+  async moveTask(id: string, target: TaskPlacement): Promise<void> {
     const before = this.state;
     const task = this.require(id);
     const changed = placeTask(before.tasks, id, target, this.now());
@@ -429,9 +429,13 @@ export class Workspace {
     }
     const projects = projectAccounts(before.projects);
     const revision = await this.moveRevision(before, { kind: "task", id }, destination);
+    const changedIds = new Set(changed.map((row) => row.id));
     const dependent =
       projects.get(task.projectId) !== projects.get(destination)
-        ? filesAndTimeFor(before, changed)
+        ? filesAndTimeFor(
+            before,
+            before.tasks.filter((row) => row.projectId === task.projectId && changedIds.has(row.id))
+          )
         : undefined;
     const blobs = dependent ? await this.verifiedFiles(dependent.attachments.put) : undefined;
     if (before !== this.state) throw new Error(CHANGED_DURING_MOVE);

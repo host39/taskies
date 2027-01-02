@@ -2,7 +2,13 @@
 // come from the domain's `orderBetween`; moves are saved with `Workspace.moveTask`,
 // `reorderSection`, and `updateProject`.
 
-import { orderBetween, type Placement, type Project, type Task } from "@taskies/wasm";
+import {
+  orderBetween,
+  type Placement,
+  type Project,
+  type RelativeTaskPlacement,
+  type Task,
+} from "@taskies/wasm";
 
 type Ordered = { id: string; order: number };
 
@@ -59,10 +65,9 @@ export function dropOnTask(
   id: string,
   targetId: string,
   after: boolean
-): Placement | null {
-  const target = tasks.find((task) => task.id === targetId);
-  if (!target || targetId === id) return null;
-  return placement(target, orderNear(siblings(tasks, target), id, targetId, after));
+): RelativeTaskPlacement | null {
+  if (targetId === id || !tasks.some((task) => task.id === targetId)) return null;
+  return { beside: targetId, after };
 }
 
 /** A task dropped on a section's header or an empty group: the top of that group. */

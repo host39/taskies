@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, test } from "@rstest/core";
-import { createProject, createTask, type Task } from "@taskies/wasm";
+import { createProject, createTask, placeTask, type Task } from "@taskies/wasm";
 import { loadTestDomain } from "@test/domain";
 import {
   dropInSection,
@@ -43,16 +43,19 @@ describe("dropping tasks", () => {
       task("s", 0, { sectionId: "s1" }),
       task("s1x", 0, { sectionId: "s1", parentId: "s" }),
     ];
-    expect(dropOnTask(tasks, "a", "s1x", true)).toEqual({
+    const besideSubtask = dropOnTask(tasks, "a", "s1x", true);
+    const beforeTask = dropOnTask(tasks, "b", "a", false);
+    if (!besideSubtask || !beforeTask) throw new Error("Missing task drop");
+    expect(placeTask(tasks, "a", besideSubtask, 2)[0]).toMatchObject({
       projectId: "p",
       sectionId: "s1",
       parentId: "s",
       order: 1,
     });
-    expect(dropOnTask(tasks, "b", "a", false)).toEqual({
+    expect(placeTask(tasks, "b", beforeTask, 2)[0]).toMatchObject({
       projectId: "p",
-      sectionId: undefined,
-      parentId: undefined,
+      sectionId: null,
+      parentId: null,
       order: -1,
     });
     expect(dropOnTask(tasks, "a", "a", true)).toBeNull();

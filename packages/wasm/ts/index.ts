@@ -321,9 +321,14 @@ export function renameSection(section: Section, name: string, now: number): Sect
   return wasm.renameSection(section, name, now);
 }
 
+export type RelativeTaskPlacement = { beside: string; after: boolean };
+export type TaskPlacement = Placement | RelativeTaskPlacement;
+
 /** Moves a task with its subtasks. Returns every changed task. */
-export function placeTask(tasks: Task[], id: string, target: Placement, now: number): Task[] {
-  return wasm.placeTask(tasks, id, defined(target), now);
+export function placeTask(tasks: Task[], id: string, target: TaskPlacement, now: number): Task[] {
+  return "beside" in target
+    ? wasm.placeTaskNear(tasks, id, target.beside, target.after, now)
+    : wasm.placeTask(tasks, id, defined(target), now);
 }
 
 /**

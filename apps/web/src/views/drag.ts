@@ -2,7 +2,7 @@
 // use, and what a drop does. The drag provider (`components/Drag/DragProvider`) runs the result
 // through the workspace.
 
-import type { Placement, ProjectPatch } from "@taskies/wasm";
+import type { ProjectPatch, TaskPlacement } from "@taskies/wasm";
 import type { Snapshot } from "@web/store/types";
 import { dropInSection, dropOnProject, dropOnTask, dropProject, orderNear } from "@web/views/order";
 
@@ -36,7 +36,7 @@ export function accepts(active: DragData | undefined, target: DragData | undefin
 }
 
 export type Drop =
-  | { kind: "task"; id: string; placement: Placement }
+  | { kind: "task"; id: string; placement: TaskPlacement }
   | { kind: "section"; id: string; order: number }
   | { kind: "project"; id: string; patch: ProjectPatch }
   | { kind: "filter"; id: string; order: number }
@@ -47,7 +47,7 @@ function taskPlacement(
   id: string,
   target: DragData,
   after: boolean
-): Placement | null {
+): TaskPlacement | null {
   switch (target.type) {
     case "task":
       return dropOnTask(state.tasks, id, target.id, after);
