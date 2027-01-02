@@ -36,6 +36,8 @@ Both new fields use `#[serde(default)]`, so stored tasks keep loading. The canon
 
 Anything else (`SECONDLY`, `BYMONTH`, `BYSETPOS`, `BYHOUR`, `RSCALE`, unknown parts, `COUNT` together with `UNTIL`) is rejected with a `DomainError` on the `recurrence` field that names the part. `BYDAY` on a daily or yearly rule is kept in the text but ignored.
 
+Custom Repeat preserves an imported week start and day restrictions as long as the recurrence unit stays the same and the relevant day choices are unchanged. Changing only the end date retains the imported end time. Choosing Never or After a number of occurrences removes the date and time limit.
+
 ## Behaviour
 
 | Topic | Behaviour |

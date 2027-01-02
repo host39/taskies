@@ -62,6 +62,34 @@ describe("repeat form", () => {
     ).toEqual(["MO", "TH"]);
   });
 
+  test.each([
+    "FREQ=DAILY;WKST=SU;UNTIL=20270131T190000Z;BYDAY=MO,FR",
+    "FREQ=YEARLY;BYDAY=TU",
+    "FREQ=HOURLY;UNTIL=20270131T190000;BYDAY=FR",
+    "FREQ=WEEKLY;WKST=SU;BYDAY=FR",
+    "FREQ=MONTHLY;BYMONTHDAY=4;BYDAY=1FR",
+  ])("round-trips an imported rule: %s", (rule) => {
+    const original = parseRrule(rule);
+    const saved = toRecurrence(toForm(original, DUE), DUE, original);
+    expect(parseRrule(saved.rule)).toEqual(original);
+  });
+
+  test("preserves the unshown parts while the interval or end date changes", () => {
+    const original = parseRrule("FREQ=DAILY;WKST=SU;UNTIL=20270131T190000Z;BYDAY=MO");
+    const form = { ...toForm(original, DUE), interval: 2, until: "2027-02-01" };
+    const saved = toRecurrence(form, DUE, original);
+    expect(parseRrule(saved.rule).rule).toBe(
+      "FREQ=DAILY;WKST=SU;UNTIL=20270201T190000Z;INTERVAL=2;BYDAY=MO"
+    );
+  });
+
+  test("changing the interval unit or ending replaces the corresponding imported fields", () => {
+    const original = parseRrule("FREQ=DAILY;WKST=SU;UNTIL=20270131T190000Z;BYDAY=MO");
+    const form = { ...toForm(original, DUE), frequency: "YEARLY" as const, ends: "count" as const };
+    const saved = toRecurrence(form, DUE, original);
+    expect(parseRrule(saved.rule).rule).toBe("FREQ=YEARLY;COUNT=10");
+  });
+
   test("monthly choices come from the presets", () => {
     const choices = monthlyChoices(recurrencePresets({ date: "2026-12-31", time: null }));
     expect(choices.map((choice) => choice.value)).toEqual([

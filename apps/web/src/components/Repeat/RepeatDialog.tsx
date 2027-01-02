@@ -55,13 +55,13 @@ function Fields({ value, due, onSave, onClose }: Omit<RepeatDialogProps, "open">
 
   const checked = useMemo((): { recurrence: Recurrence; summary: string } | { error: string } => {
     try {
-      const draft = toRecurrence(form, due);
+      const draft = toRecurrence(form, due, value);
       const recurrence = { ...parseRrule(draft.rule), fromCompletion: form.fromCompletion };
       return { recurrence, summary: describeRecurrence(recurrence, { date: due, time: null }) };
     } catch (error) {
       return { error: message(error) };
     }
-  }, [form, due]);
+  }, [form, due, value]);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
