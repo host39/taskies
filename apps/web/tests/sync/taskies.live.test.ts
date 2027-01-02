@@ -545,6 +545,69 @@ async function serverTasks(token: string) {
     ).toMatchObject({ title: milk.title, sourceId: milk.id });
   }, 45_000);
 
+  test("enabling E2EE keeps an accepted shared list through an interrupted sync", async () => {
+    const { owner, member, list, milk, people, group } = await sharing("editor");
+    await owner.synced();
+    const before = readState(owner.row.state);
+    const members = await people.members(list.id);
+    expect(members).toContainEqual(expect.objectContaining({ role: "editor" }));
+    expect(before.ring).toBeDefined();
+    const replacement = await owner.sync.prepareKey(owner.account, PASSPHRASE);
+    expect(readState(owner.row.state).ring).toBe(before.ring);
+
+    let rejectRotation = true;
+    let rotated = false;
+    owner.network.lie = async (url, init, honest) => {
+      const { pathname } = new URL(url);
+      if (rejectRotation && pathname === "/api/auth/vault/rotate") {
+        return Response.json(
+          { code: "STEP_UP_REQUIRED", message: "Confirm your sign-in." },
+          {
+            status: 403,
+          }
+        );
+      }
+      if (rotated && pathname === "/api/auth/sharing/groups") {
+        throw new TypeError("Connection interrupted");
+      }
+      const response = await honest(url, init);
+      if (pathname === "/api/auth/vault/rotate" && response.ok) rotated = true;
+      return response;
+    };
+    try {
+      await expect(owner.sync.replaceKey(owner.account, replacement)).rejects.toThrow();
+      expect(readState(owner.row.state).ring).toBe(before.ring);
+      expect(await people.members(list.id)).toEqual(members);
+
+      rejectRotation = false;
+      await owner.sync.replaceKey(owner.account, replacement);
+      expect(rotated).toBe(true);
+      const pending = readState(owner.row.state);
+      expect(pending.vault).not.toBe(before.vault);
+      expect(pending.ring).toBeDefined();
+      expect(pending.ring).not.toBe(before.ring);
+      expect(pending.form).not.toBe(pending.vault);
+    } finally {
+      owner.network.lie = undefined;
+    }
+
+    await owner.restart();
+    await owner.synced();
+    expect((await owner.sync.groups(owner.account)).group(group)?.accepted).toBe(true);
+    expect(await people.members(list.id)).toEqual(members);
+    await member.synced();
+    await member.workspace.updateTask(milk.id, { title: "Editor changed it" });
+    await member.synced();
+    await owner.synced();
+    expect(owner.task(milk.id)?.title).toBe("Editor changed it");
+    await owner.workspace.updateTask(milk.id, { title: "Owner changed it" });
+    await owner.synced();
+    await member.synced();
+    expect(member.task(milk.id)?.title).toBe("Owner changed it");
+    owner.sync.stop();
+    member.sync.stop();
+  }, 45_000);
+
   test("an encrypted list works before comparison and after a member replaces their key", async () => {
     const [ownerToken, name] = [await user(), newName()];
     const memberToken = await user(NO_SETUP, name);
