@@ -89,11 +89,10 @@ async fn unlock_and_after_restore_keep_the_admin_account_usable(pool: PgPool) {
         );
     }
     let (_, request) = Login::start(PASSWORD).expect("starts login");
-    let locked = opaque.login_start(USERNAME, &request, &client).await;
-    assert_eq!(
-        locked.err().expect("administrator locked").code(),
-        "ACCOUNT_LOCKED"
-    );
+    match opaque.login_start(USERNAME, &request, &client).await {
+        Err(error) => assert_eq!(error.code(), "ACCOUNT_LOCKED"),
+        Ok(_) => panic!("administrator should be locked"),
+    }
 
     run_server(&pool, &["unlock", USERNAME]);
     let sign_in = async || {
