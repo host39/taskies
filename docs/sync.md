@@ -108,7 +108,7 @@ The server stores each record as JSON, the same shape the web store holds (the c
 
 rsauth, mounted at `/api/auth` through its axum adapter, with the methods `AUTH_METHODS` enables ([env.md](./env.md#authentication)): passwords, OpenID Connect (Authelia and other providers), and email codes and links. The web app's sign-in screen shows the methods `GET /api/auth/setup` reports, and every method ends in the same RsAuth session token, which the web app keeps in the account's secret and sends as `Authorization: Bearer <token>` on every call. Every `/api/v1` route is behind the rsauth guard, and every query is scoped to the caller's user id.
 
-A request body has to arrive within 60 seconds, or the answer is `408`. Files are the exception: they stream for up to 10 minutes, and the API checks the session again before it stores one.
+The API normally has 30 seconds to read the request and produce a response. Attachment transfers, manual backups, and restores get 10 minutes to produce response headers. The app allows 11 minutes for those requests and their responses. The API checks the session again before storing an attachment.
 
 Every sign-in is made for one server (rsauth ADR-027), so a dishonest server cannot pass it on to another one. The client binds the password's proof, the OpenID Connect nonce and each WebAuthn challenge to the origin it sends its requests to (`apps/web/src/sync/bind.ts`, `packages/client/src/signin.rs`), and the API compares that with `AUTH_PUBLIC_URL`. When the two differ, the sign-in is refused, and the app names the address.
 

@@ -17,35 +17,46 @@ import {
   restoreResultSchema,
 } from "@taskies/contracts";
 import { baseUrl } from "@web/sync/auth";
-import { accountRequest } from "@web/sync/request";
+import { accountRequest, TRANSFER_REQUEST_TIMEOUT_MS } from "@web/sync/request";
 import type { z } from "zod";
 
 export type { BackupInfo, BackupOverview, BackupPreview, BackupSettings, RestoreResult };
 
 type Fetch = typeof fetch;
 
+const RESTORE_UNCONFIRMED =
+  "The restore result could not be confirmed. Reopen Server Backups and sync the account before trying again.";
+
 async function request<T>(
   url: string,
   token: string,
   path: string,
   schema: z.ZodType<T>,
-  init: { method?: string; body?: unknown } = {},
+  init: { method?: string; body?: unknown; timeout?: number; unconfirmed?: string } = {},
   fetcher: Fetch = fetch
 ): Promise<T> {
   let response: Response;
   try {
-    response = await accountRequest(fetcher, `${baseUrl(url)}${path}`, {
-      method: init.method ?? "GET",
-      headers: {
-        authorization: `Bearer ${token}`,
-        ...(init.body === undefined ? {} : { "content-type": "application/json" }),
+    response = await accountRequest(
+      fetcher,
+      `${baseUrl(url)}${path}`,
+      {
+        method: init.method ?? "GET",
+        headers: {
+          authorization: `Bearer ${token}`,
+          ...(init.body === undefined ? {} : { "content-type": "application/json" }),
+        },
+        body: init.body === undefined ? undefined : JSON.stringify(init.body),
       },
-      body: init.body === undefined ? undefined : JSON.stringify(init.body),
-    });
+      init.timeout
+    );
   } catch {
-    throw new Error("The server cannot be reached.");
+    throw new Error(init.unconfirmed ?? "The server cannot be reached.");
   }
   const json: unknown = await response.json().catch(() => undefined);
+  if (init.unconfirmed && (response.status === 408 || (response.ok && json === undefined))) {
+    throw new Error(init.unconfirmed);
+  }
   if (!response.ok) {
     const body = errorResponseSchema.safeParse(json).data;
     throw new Error(body?.error ?? `The server answered ${response.status}.`);
@@ -82,7 +93,7 @@ export class ServerBackups {
       this.token,
       apiRoutes.backups,
       backupInfoSchema,
-      { method: "POST" },
+      { method: "POST", timeout: TRANSFER_REQUEST_TIMEOUT_MS },
       this.fetcher
     );
   }
@@ -104,7 +115,12 @@ export class ServerBackups {
       this.token,
       `${apiRoutes.backups}/${encodeURIComponent(id)}/restore`,
       restoreResultSchema,
-      { method: "POST", body: { confirm: true } },
+      {
+        method: "POST",
+        body: { confirm: true },
+        timeout: TRANSFER_REQUEST_TIMEOUT_MS,
+        unconfirmed: RESTORE_UNCONFIRMED,
+      },
       this.fetcher
     );
   }

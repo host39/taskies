@@ -70,7 +70,7 @@ import {
   sharingSeenSchema,
 } from "@web/sync/groups";
 import { projectAccounts } from "@web/sync/outbox";
-import { accountRequest } from "@web/sync/request";
+import { accountRequest, TRANSFER_REQUEST_TIMEOUT_MS } from "@web/sync/request";
 import {
   joinedRestoreRecords,
   missingAfterRestore,
@@ -318,7 +318,7 @@ class TaskiesFiles implements Files {
 
   private async send(input: string, init: RequestInit): Promise<Response> {
     try {
-      return await accountRequest(this.fetcher, input, init);
+      return await accountRequest(this.fetcher, input, init, TRANSFER_REQUEST_TIMEOUT_MS);
     } catch {
       throw new SyncError("The server cannot be reached.", "offline");
     }

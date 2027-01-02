@@ -1,5 +1,6 @@
 //! Request deadline: a request whose handler, including reading its body, takes longer than
-//! [`REQUEST_TIMEOUT`] ([`TRANSFER_TIMEOUT`] for attachment transfers and restores) gets `408 Request Timeout` and its work is dropped.
+//! [`REQUEST_TIMEOUT`] ([`TRANSFER_TIMEOUT`] for attachment transfers, backups and restores)
+//! gets `408 Request Timeout` and its handler is cancelled.
 //!
 //! The deadline ends when the response head is ready, so a streamed response body is not cut off.
 //! The server bounds the time to send headers itself (`apps/api` `helpers::serve`).
@@ -15,7 +16,7 @@ use crate::error_handler::HttpError;
 
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Allow more time to transfer a file or restore a backup.
+/// Allow more time for transfers and backup work.
 pub const TRANSFER_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
 fn limit(request: &Request) -> Duration {
@@ -25,7 +26,7 @@ fn limit(request: &Request) -> Duration {
     let parts: Vec<_> = path.split('/').collect();
     match (request.method(), parts.as_slice()) {
         (&Method::GET | &Method::PUT, ["attachments", _])
-        | (&Method::POST, ["backups", _, "restore"]) => TRANSFER_TIMEOUT,
+        | (&Method::POST, ["backups"] | ["backups", _, "restore"]) => TRANSFER_TIMEOUT,
         _ => REQUEST_TIMEOUT,
     }
 }

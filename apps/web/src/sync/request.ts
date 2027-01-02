@@ -1,5 +1,8 @@
 import type { Fetch } from "@web/sync/types";
 
+// The API can spend ten minutes on a transfer before sending its response.
+export const TRANSFER_REQUEST_TIMEOUT_MS = 11 * 60_000;
+
 /** A credential-bearing account request never follows a redirect, including in Tauri. */
 export async function accountRequest(
   fetcher: Fetch,
