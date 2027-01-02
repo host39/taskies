@@ -1,4 +1,5 @@
 import type { Account, Project } from "@taskies/wasm";
+import { ConfirmDialog } from "@web/components/Dialog/ConfirmDialog";
 import { Dialog } from "@web/components/Dialog/Dialog";
 import { KeyCheck, KeyCode } from "@web/components/Sharing/KeyCheck";
 import { RoleSelect } from "@web/components/Sharing/RoleSelect";
@@ -222,8 +223,9 @@ function People({ account, project, onClose, onLeft }: Omit<ShareDialogProps, "o
     });
 
   const leave = async (you: ListMember) => {
+    if (!client) return;
     const left = await attempt(async () => {
-      await client?.remove(project.id, you.id);
+      await client.remove(project.id, you.id);
     });
     if (!left) return;
     onLeft();
@@ -361,20 +363,43 @@ function People({ account, project, onClose, onLeft }: Omit<ShareDialogProps, "o
       )}
       <div className="sheet-actions">
         {joined && you && (
-          <button
-            type="button"
-            className="secondary-button"
-            disabled={busy}
-            onClick={() => leave(you)}
-          >
-            Leave List
-          </button>
+          <LeaveList name={project.name} busy={busy} onLeave={() => void leave(you)} />
         )}
         <button type="button" className="primary-button" onClick={onClose}>
           Done
         </button>
       </div>
     </div>
+  );
+}
+
+function LeaveList({ name, busy, onLeave }: { name: string; busy: boolean; onLeave: () => void }) {
+  const [confirm, setConfirm] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        className="secondary-button"
+        disabled={busy}
+        onClick={() => setConfirm(true)}
+      >
+        Leave List
+      </button>
+      <ConfirmDialog
+        open={confirm}
+        title={`Leave ${name}?`}
+        confirm="Leave List"
+        onCancel={() => setConfirm(false)}
+        onConfirm={() => {
+          setConfirm(false);
+          onLeave();
+        }}
+      >
+        You’ll lose access to this list and its sections and tasks. Any time entries and attachments
+        you added to those tasks will no longer be visible here. Unsent changes to this list can be
+        lost.
+      </ConfirmDialog>
+    </>
   );
 }
 
