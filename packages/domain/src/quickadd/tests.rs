@@ -393,6 +393,17 @@ fn punctuation_is_tidied() {
 }
 
 #[test]
+fn punctuation_outside_a_removed_token_keeps_its_spacing() {
+    assert_eq!(title(&run("Install .NET 8")), "Install .NET 8");
+    assert_eq!(title(&run("Edit the ;cron file")), "Edit the ;cron file");
+    assert_eq!(
+        title(&run("Install .NET 8 tomorrow, then edit the ;cron file")),
+        "Install .NET 8, then edit the ;cron file"
+    );
+    assert_eq!(title(&run("tomorrow .NET setup")), ".NET setup");
+}
+
+#[test]
 fn offsets_count_characters() {
     let text = "Café ☕ tomorrow";
     let found = run(text);

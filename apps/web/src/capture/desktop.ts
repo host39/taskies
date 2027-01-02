@@ -21,11 +21,23 @@ export const OPEN_EVENT = "capture-open";
 export type CaptureRequest = Captured & { id: string };
 export type CaptureAnswer = { id: string; saved: boolean };
 
-/** Adds the text from the capture window as a task and says whether it did. */
-export async function answerCapture(
+const pending = new WeakMap<Workspace, Map<string, Promise<CaptureAnswer>>>();
+
+export function answerCapture(
   workspace: Workspace,
   request: CaptureRequest
 ): Promise<CaptureAnswer> {
+  const requests = pending.get(workspace) ?? new Map<string, Promise<CaptureAnswer>>();
+  pending.set(workspace, requests);
+  const existing = requests.get(request.id);
+  if (existing) return existing;
+  const answer = saveCapture(workspace, request).finally(() => requests.delete(request.id));
+  requests.set(request.id, answer);
+  return answer;
+}
+
+/** Adds the text from the capture window as a task and says whether it did. */
+async function saveCapture(workspace: Workspace, request: CaptureRequest): Promise<CaptureAnswer> {
   try {
     const added = await addCaptured(workspace, [request]);
     return { id: request.id, saved: added > 0 };

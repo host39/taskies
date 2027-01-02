@@ -197,7 +197,7 @@ Resolve each field separately. Explicit input wins, followed by recognized title
 
 Status: **Supported**.
 
-English, case-insensitive title parsing can recognize #project, /section, @label, P1–P4, dates and times, a start, and an `every` or `every!` recurrence. A named project or label can span words when it matches a known name. An unknown project token remains in the title. A new single-token label can be created as part of saving. A relative phrase is interpreted relative to the time the capture was made. For example, `Call Pat tomorrow 5pm #Work @calls p1` can file the title Call Pat with a due time, project, label and priority. The author can choose to keep highlighted words literally in the title. An isolated word such as May in Call May should stay in the title.
+English, case-insensitive title parsing can recognize #project, /section, @label, P1–P4, dates and times, a start, and an `every` or `every!` recurrence. A named project or label can span words when it matches a known name. An unknown project token remains in the title. A new single-token label can be created as part of saving. A relative phrase is interpreted relative to the time the capture was made. For example, `Call Pat tomorrow 5pm #Work @calls p1` can file the title Call Pat with a due time, project, label and priority. The author can choose to keep highlighted words literally in the title. An isolated word such as May in Call May should stay in the title. Punctuation in ordinary title text keeps its original spacing. Android and desktop capture use the original text as the title when parsing consumes the entire input.
 
 ### F-006 Task Status and Recovery
 

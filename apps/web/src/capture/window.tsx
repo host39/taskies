@@ -17,18 +17,16 @@ import ReactDOM from "react-dom/client";
 /** How long to wait for the main window, which may still be starting. */
 const ANSWER_WAIT = 5_000;
 
-/** Sends the text to the main window; resolves to whether it became a task. */
-async function send(text: string): Promise<boolean> {
+async function send(request: CaptureRequest): Promise<boolean | undefined> {
   const { emitTo, listen } = await import("@tauri-apps/api/event");
-  const request: CaptureRequest = { id: newId(), text, at: Date.now() };
-  let answer: (saved: boolean) => void = () => undefined;
-  const answered = new Promise<boolean>((resolve) => {
+  let answer: (saved?: boolean) => void = () => undefined;
+  const answered = new Promise<boolean | undefined>((resolve) => {
     answer = resolve;
   });
   const unlisten = await listen<CaptureAnswer>(CAPTURED_EVENT, ({ payload }) => {
     if (payload.id === request.id) answer(payload.saved);
   });
-  const timer = setTimeout(() => answer(false), ANSWER_WAIT);
+  const timer = setTimeout(() => answer(), ANSWER_WAIT);
   try {
     await emitTo(MAIN_WINDOW, CAPTURE_EVENT, request);
     return await answered;
@@ -47,7 +45,8 @@ async function hide(): Promise<void> {
 export function CaptureWindow() {
   const [text, setText] = useState("");
   const [saving, setSaving] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failure, setFailure] = useState<"unsaved" | "unconfirmed" | null>(null);
+  const request = useRef<CaptureRequest | null>(null);
   const input = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -55,7 +54,7 @@ export function CaptureWindow() {
     import("@tauri-apps/api/event")
       .then(({ listen }) =>
         listen(OPEN_EVENT, () => {
-          setFailed(false);
+          setFailure(null);
           input.current?.focus();
           input.current?.select();
         })
@@ -80,16 +79,20 @@ export function CaptureWindow() {
     const title = text.trim();
     if (!title || saving) return;
     setSaving(true);
-    setFailed(false);
-    const saved = await send(title).catch((error: unknown) => {
+    setFailure(null);
+    if (request.current?.text !== title) {
+      request.current = { id: newId(), text: title, at: Date.now() };
+    }
+    const saved = await send(request.current).catch((error: unknown) => {
       log("warn", "web.capture.send.failed", { error: String(error) });
-      return false;
+      return undefined;
     });
     setSaving(false);
     if (!saved) {
-      setFailed(true);
+      setFailure(saved === false ? "unsaved" : "unconfirmed");
       return;
     }
+    request.current = null;
     setText("");
     close();
   };
@@ -110,9 +113,11 @@ export function CaptureWindow() {
         autoFocus
         readOnly={saving}
       />
-      {failed && (
+      {failure && (
         <p className="capture-error" role="alert">
-          The task was not saved. Try again, or open Taskies.
+          {failure === "unconfirmed"
+            ? "Taskies has not confirmed the save. Try again, or open Taskies."
+            : "The task was not saved. Try again, or open Taskies."}
         </p>
       )}
     </form>
