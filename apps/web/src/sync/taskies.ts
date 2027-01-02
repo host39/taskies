@@ -49,6 +49,7 @@ import {
   standing,
   type VaultHeader,
 } from "@taskies/wasm/crypto";
+import { same } from "@web/store/json";
 import {
   type Change,
   INBOX,
@@ -93,6 +94,8 @@ import {
 } from "@web/sync/types";
 import { refused, TaskiesVault } from "@web/sync/vault";
 import { z } from "zod";
+
+export { same } from "@web/store/json";
 
 /**
  * What a Taskies account keeps in `state`: the cursor; `vault`, the key id of the account's key
@@ -198,19 +201,6 @@ export function usableKey(state: unknown, key: DataKey | undefined): DataKey | u
 /** What `standing` compares an older vault with: only while only the person's devices can open. */
 export function seenEpoch(memory: Memory): number | null {
   return memory?.access === "end_to_end" ? memory.epoch : null;
-}
-
-/** Deep equality of JSON values, ignoring key order (the server stores `jsonb`). */
-export function same(a: unknown, b: unknown): boolean {
-  if (a === b) return true;
-  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
-  if (Array.isArray(a) !== Array.isArray(b)) return false;
-  const left = Object.entries(a).filter(([, value]) => value !== undefined);
-  const right = new Map(Object.entries(b).filter(([, value]) => value !== undefined));
-  return (
-    left.length === right.size &&
-    left.every(([key, value]) => right.has(key) && same(value, right.get(key)))
-  );
 }
 
 /** Seconds from a `Retry-After` header or the error body, as milliseconds. */

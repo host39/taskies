@@ -91,6 +91,7 @@ import { dueDateTime, localDate, localDateTime, rescheduledLabel } from "@web/vi
 import { type DeletionPlan, type DeletionTarget, planDeletion } from "@web/workspace/deletion";
 import { pendingGuard, reviewStored } from "@web/workspace/recovery";
 import { copyProject } from "@web/workspace/transfer";
+import { prepareUndo, UndoConflict } from "@web/workspace/undo";
 
 export { INBOX } from "@web/store/types";
 
@@ -101,6 +102,7 @@ export type Undo = {
   /** What the action did, for the undo toast ("Task completed"). */
   label: string;
   change: Change;
+  applied?: Change;
   reverse?: () => Promise<void>;
 };
 
@@ -567,6 +569,7 @@ export class Workspace {
         this.rememberUndo({
           label: DELETION_LABELS[current.target.kind],
           change: inverse(snapshot, change),
+          applied: change,
         });
         return;
       }
@@ -1192,12 +1195,18 @@ export class Workspace {
     }
     try {
       if (last.reverse) await last.reverse();
-      else await this.write(last.change);
+      else {
+        const change = last.applied
+          ? prepareUndo(this.state, last.change, last.applied, this.now())
+          : last.change;
+        if (!isEmpty(change)) await this.write(change);
+      }
     } catch (error) {
-      this.history.push(last);
+      if (!(error instanceof UndoConflict)) this.history.push(last);
+      else if (this.state.undo === last) this.dismissUndo();
       throw error;
     }
-    this.set({ undo: null });
+    if (this.state.undo === last) this.dismissUndo();
   }
 
   dismissError(): void {
@@ -1253,7 +1262,7 @@ export class Workspace {
     change: Change,
     options?: Pick<WriteOptions, "blobs" | "revision" | "parent">
   ): Promise<void> {
-    const undo: Undo = { label, change: inverse(this.state, change) };
+    const undo: Undo = { label, change: inverse(this.state, change), applied: change };
     await this.write(change, options);
     this.rememberUndo(undo);
   }
