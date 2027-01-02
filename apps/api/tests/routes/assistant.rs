@@ -1,3 +1,5 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use super::*;
 use axum::extract::Json;
 use axum::http::{HeaderMap, Request};
@@ -16,6 +18,30 @@ fn provider_kinds_use_the_wire_names() {
         assert_eq!(json!(kind), name);
     }
     assert!(serde_json::from_value::<AssistantKind>(json!("openai")).is_err());
+}
+
+#[test]
+fn passes_only_tools_that_the_app_runs() {
+    let passes = |kind, tool: &Value| {
+        request_body(json!({"messages": [], "tools": [tool]}), "model", kind).is_some()
+    };
+    let named = json!({"name": "get_today", "input_schema": {"type": "object"}});
+    let custom = json!({"type": "custom", "name": "get_today"});
+    let function = json!({"type": "function", "function": {"name": "get_today"}});
+    let other = json!({"type": "other", "name": "get_today"});
+    for (tool, anthropic, compatible) in [
+        (named, true, false),
+        (custom, true, false),
+        (function, false, true),
+        (other, false, false),
+    ] {
+        assert_eq!(passes(AssistantKind::Anthropic, &tool), anthropic, "{tool}");
+        assert_eq!(
+            passes(AssistantKind::Compatible, &tool),
+            compatible,
+            "{tool}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -41,7 +67,7 @@ async fn requires_a_session_and_is_off_until_configured() {
     assert!(response.body["requestId"].is_string());
 }
 
-async fn assistant_app(provider: Router) -> (Router, tokio::task::JoinHandle<()>) {
+async fn assistant_app(provider: Router, requests: u32) -> (Router, tokio::task::JoinHandle<()>) {
     let socket = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("test server");
@@ -63,11 +89,60 @@ async fn assistant_app(provider: Router) -> (Router, tokio::task::JoinHandle<()>
             model: "operator-model".to_owned(),
             endpoint: endpoint.parse().expect("URL"),
             key: Some(key),
+            requests,
         }),
         ..config()
     })
     .await;
     (app, peer)
+}
+
+#[tokio::test]
+async fn an_account_has_a_limited_number_of_requests_in_an_hour() {
+    async fn upstream(State(answers): State<Arc<AtomicUsize>>) -> impl IntoResponse {
+        answers.fetch_add(1, Ordering::Relaxed);
+        (
+            [(header::CONTENT_TYPE, "text/event-stream")],
+            "data: [DONE]\n\n",
+        )
+    }
+    let answers = Arc::new(AtomicUsize::new(0));
+    let provider = Router::new()
+        .route("/chat/completions", routing::post(upstream))
+        .with_state(answers.clone());
+    let (app, peer) = assistant_app(provider, 2).await;
+    let token = sign_up(&app, "assistant_user").await;
+    let other = sign_up(&app, "other_user").await;
+    let ask = |token: String, body: Value| {
+        let app = app.clone();
+        async move { call(&app, "POST", "/api/v1/assistant", Some(&token), Some(body)).await }
+    };
+    let messages = |content: &str| json!({"messages": [{"role": "user", "content": content}]});
+
+    // A refused request does not count.
+    let invalid = ask(token.clone(), json!({})).await;
+    assert_eq!(invalid.status, StatusCode::BAD_REQUEST);
+    let large = ask(token.clone(), messages(&"a".repeat(BODY_LIMIT))).await;
+    assert_eq!(large.status, StatusCode::PAYLOAD_TOO_LARGE);
+
+    let long = messages(&"a".repeat(BODY_LIMIT - 1024));
+    for body in [long, messages("Hello")] {
+        assert_eq!(ask(token.clone(), body).await.status, StatusCode::OK);
+    }
+    let refused = ask(token.clone(), messages("Hello")).await;
+    assert_eq!(refused.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(refused.body["code"], "ASSISTANT_RATE_LIMITED");
+    assert_eq!(
+        refused.body["error"],
+        "You have reached the hourly limit of the AI helper. Try again in 60 min."
+    );
+    let wait = refused.body["details"]["retryAfterSecs"].as_u64();
+    assert!(wait.is_some_and(|wait| (3_500..=3_600).contains(&wait)));
+
+    let independent = ask(other, messages("Hello")).await;
+    assert_eq!(independent.status, StatusCode::OK);
+    assert_eq!(answers.load(Ordering::Relaxed), 3);
+    peer.abort();
 }
 
 #[tokio::test]
@@ -84,7 +159,7 @@ async fn relays_the_stream_with_the_operator_model_and_key() {
         )
     }
     let provider = Router::new().route("/chat/completions", routing::post(upstream));
-    let (app, peer) = assistant_app(provider).await;
+    let (app, peer) = assistant_app(provider, 10).await;
     let token = sign_up(&app, "assistant_user").await;
     let metadata = call(&app, "GET", "/api/v1/assistant", Some(&token), None).await;
     assert_eq!(
@@ -143,7 +218,7 @@ async fn signing_out_ends_a_pending_assistant_stream_before_the_next_event() {
     let provider = Router::new()
         .route("/chat/completions", routing::post(upstream))
         .with_state(release.clone());
-    let (app, peer) = assistant_app(provider).await;
+    let (app, peer) = assistant_app(provider, 10).await;
     let token = sign_up(&app, "assistant_user").await;
     let request = Request::post("/api/v1/assistant")
         .header(header::AUTHORIZATION, format!("Bearer {token}"))

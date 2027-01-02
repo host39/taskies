@@ -2,7 +2,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use rsauth::RsAuth;
-use taskies_core::{AttachmentService, BackupService, SharingService, SyncService};
+use taskies_core::{AttachmentService, BackupService, SharingService, SyncService, UsageLimit};
 use taskies_database::DbPool;
 
 use crate::config::AppConfig;
@@ -20,6 +20,8 @@ pub struct AppState {
     pub(crate) list_writes: Arc<dyn ListWrites>,
     pub attachments: Arc<AttachmentService>,
     pub backups: Arc<BackupService>,
+    /// What each account asks of the AI provider in an hour.
+    pub answers: Arc<UsageLimit>,
 }
 
 impl fmt::Debug for AppState {

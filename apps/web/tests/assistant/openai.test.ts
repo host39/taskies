@@ -10,39 +10,33 @@ function sse(chunks: unknown[]): Response {
 describe("OpenAI-compatible provider", () => {
   test("streams text and joins tool call fragments", async () => {
     let sent: { url: string; body: Record<string, unknown>; auth: string | null } | undefined;
-    const provider = new OpenAiProvider(
-      "k",
-      "m",
-      "http://local/v1/",
-      "Local",
-      async (input, init) => {
-        expect(init?.redirect).toBe("error");
-        sent = {
-          url: String(input),
-          body: JSON.parse(String(init?.body)),
-          auth: new Headers(init?.headers).get("authorization"),
-        };
-        return sse([
-          { choices: [{ delta: { content: "Look" } }] },
-          { choices: [{ delta: { content: "ing" } }] },
-          {
-            choices: [
-              {
-                delta: {
-                  tool_calls: [
-                    { index: 0, id: "c1", function: { name: "get_task", arguments: '{"id":' } },
-                  ],
-                },
+    const provider = new OpenAiProvider("k", "m", "http://local/v1/", async (input, init) => {
+      expect(init?.redirect).toBe("error");
+      sent = {
+        url: String(input),
+        body: JSON.parse(String(init?.body)),
+        auth: new Headers(init?.headers).get("authorization"),
+      };
+      return sse([
+        { choices: [{ delta: { content: "Look" } }] },
+        { choices: [{ delta: { content: "ing" } }] },
+        {
+          choices: [
+            {
+              delta: {
+                tool_calls: [
+                  { index: 0, id: "c1", function: { name: "get_task", arguments: '{"id":' } },
+                ],
               },
-            ],
-          },
-          {
-            choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '"t1"}' } }] } }],
-          },
-          { choices: [{ delta: {}, finish_reason: "tool_calls" }] },
-        ]);
-      }
-    );
+            },
+          ],
+        },
+        {
+          choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '"t1"}' } }] } }],
+        },
+        { choices: [{ delta: {}, finish_reason: "tool_calls" }] },
+      ]);
+    });
     let streamed = "";
     const reply = await provider.reply({
       system: "s",
@@ -71,22 +65,16 @@ describe("OpenAI-compatible provider", () => {
     });
   });
 
-  test("a self-hosted server needs no key, and errors say what to fix", async () => {
-    const provider = new OpenAiProvider(
-      "",
-      "m",
-      "http://local/v1",
-      "Local",
-      async (_input, init) => {
-        expect(new Headers(init?.headers).has("authorization")).toBe(false);
-        return new Response(JSON.stringify({ error: { message: "model not found" } }), {
-          status: 404,
-        });
-      }
-    );
+  test("a self-hosted server needs no key, and a refusal is an error", async () => {
+    const provider = new OpenAiProvider("", "m", "http://local/v1", async (_input, init) => {
+      expect(new Headers(init?.headers).has("authorization")).toBe(false);
+      return new Response(JSON.stringify({ error: { message: "model not found" } }), {
+        status: 404,
+      });
+    });
     const failure = provider.reply({ system: "s", turns: [], tools: [] });
     await expect(failure).rejects.toBeInstanceOf(ProviderError);
-    await expect(failure).rejects.toThrow("does not know this model or URL");
+    await expect(failure).rejects.toThrow("The Taskies server answered with 404.");
   });
 
   test("does not reflect the provider's error body in chat", async () => {
@@ -94,12 +82,11 @@ describe("OpenAI-compatible provider", () => {
       "fixture-key",
       "m",
       "https://provider.example/v1",
-      "Provider",
       async () =>
         Response.json({ error: { message: "unexpected header fixture-key" } }, { status: 500 })
     );
     await expect(provider.reply({ system: "s", turns: [], tools: [] })).rejects.toThrow(
-      /^Provider answered with 500\.$/
+      /^The Taskies server answered with 500\.$/
     );
   });
 
@@ -122,7 +109,6 @@ describe("OpenAI-compatible provider", () => {
       "",
       "m",
       "http://local/v1",
-      "Local",
       async () =>
         new Response("<html><title>Server home</title></html>", {
           headers: { "content-type": "text/html" },
@@ -151,7 +137,6 @@ describe("OpenAI-compatible provider", () => {
       "",
       "m",
       "http://local/v1",
-      "Local",
       async () =>
         new Response(`data: ${JSON.stringify(chunk)}\n\n`, {
           headers: { "content-type": "text/event-stream" },

@@ -37,3 +37,4 @@ pub use crate::ports::logger::LogLevel;
 // Shared errors and types
 pub use crate::shared::errors::{BoxError, Context, DomainError, DomainResult};
 pub use crate::shared::types::Environment;
+pub use crate::shared::usage::UsageLimit;

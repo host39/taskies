@@ -126,7 +126,7 @@ export class Providers {
         120_000
       );
     if (config.kind === "compatible") {
-      return new OpenAiProvider("", config.model, server, config.name, relay);
+      return new OpenAiProvider("", config.model, server, relay);
     }
     let provider: Promise<Provider> | undefined;
     return {

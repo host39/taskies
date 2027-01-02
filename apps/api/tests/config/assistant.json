@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "kind": "compatible",
+  "name": "Team model",
+  "model": "llama3.3",
+  "baseUrl": "http://localhost:11434/v1"
+}
