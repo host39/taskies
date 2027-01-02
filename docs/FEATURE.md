@@ -609,6 +609,8 @@ Exchange sealed records, version checks and tombstones through the authenticated
 
 An authenticated caller can ask for the highest owned sequence and counts of live records by kind. A separate API operation permanently clears the caller's records and tombstones only with explicit Boolean confirmation. Missing or false confirmation leaves data intact and returns a validation error. On success it returns an empty success response (204), and status reports sequence zero and empty counts. Clearing these records keeps the account and its vault. **Acceptance.** With two live labels, check the count, submit a false confirmation, and check the same count. Submit a true confirmation and check the empty status. No other account changes. A server that enables RSAuth read credentials lets an account monitor its highest owned sequence and per-kind counts through a revocable read credential. Data, vault, sharing and write routes require a session.
 
+Taskies clients split large pending queues by both record count and encoded request size. A set of edits larger than the server’s request limit is sent as multiple requests, each no larger than 16 MiB. A record above the 256 KiB encoded limit stays on the device with a sync warning. A server-refused change stays queued and its warning persists until the change is resolved.
+
 ### F-126 — Conflicts and Validated Deletions
 
 Status: **Supported**.

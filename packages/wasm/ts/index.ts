@@ -201,6 +201,14 @@ export function planHabit(
   return wasm.planHabit(schedules, completed, today);
 }
 
+export function syncPushBodyLimit(): number {
+  return wasm.syncPushBodyLimit();
+}
+
+export function syncRecordDataLimit(): number {
+  return wasm.syncRecordDataLimit();
+}
+
 export function createTask(input: NewTask, id: string, now: number): Task {
   return wasm.createTask(defined(input), id, now);
 }

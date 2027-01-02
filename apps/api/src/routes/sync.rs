@@ -33,7 +33,7 @@ use crate::routes::sync::action::Action;
 
 /// Largest sync request body. 500 changes of the largest size (256 KiB) would not fit: a device
 /// with large records pushes them in smaller batches.
-pub const BODY_LIMIT: usize = 16 * 1024 * 1024;
+pub const BODY_LIMIT: usize = taskies_domain::sync::PUSH_BODY_LIMIT;
 
 pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new().routes(routes!(clear))

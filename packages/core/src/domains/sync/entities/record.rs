@@ -17,7 +17,7 @@ pub const MAX_PUSH: usize = 500;
 /// Most records one sync response pulls.
 pub const PULL_LIMIT: usize = 1000;
 /// Largest `data` of one record, in bytes of its JSON.
-pub const MAX_DATA: usize = 256 * 1024;
+pub const MAX_DATA: usize = taskies_domain::sync::RECORD_DATA_LIMIT;
 /// Longest record id, in characters.
 pub const MAX_ID: usize = 200;
 /// Latest `updatedAt` a change may carry, in Unix milliseconds (the end of the year 9999). A
