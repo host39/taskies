@@ -101,7 +101,7 @@ async fn old_attachment_survives_a_recent_server_side_deletion(
 
     let now = i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis())?;
     let grace = 24 * 60 * 60 * 1_000;
-    assert_eq!(service.clean(now, grace).await?, 1);
+    assert_eq!(service.clean(now, grace).await?.deleted, 1);
     assert!(blobs.get(&key).await?.is_some());
     assert!(blobs.get(&orphan).await?.is_none());
 
@@ -117,14 +117,14 @@ async fn old_attachment_survives_a_recent_server_side_deletion(
     tx.write(&[write(None)]).await?;
     tx.commit().await?;
 
-    assert_eq!(service.clean(now + grace + 60_000, grace).await?, 1);
+    assert_eq!(service.clean(now + grace + 60_000, grace).await?.deleted, 1);
     assert!(blobs.get(&key).await?.is_none());
 
     blobs.set_now(now + 2 * grace);
     blobs
         .put(&key, file(id, b"newer than the database").into())
         .await?;
-    assert_eq!(service.clean(now + 4 * grace, grace).await?, 0);
+    assert_eq!(service.clean(now + 4 * grace, grace).await?.deleted, 0);
     assert!(blobs.get(&key).await?.is_some());
     Ok(())
 }
@@ -167,7 +167,12 @@ async fn old_database_with_matching_storage_id_cannot_delete_most_files(
     .await?;
 
     assert_eq!(
-        service.clean(200, 100).await.unwrap_err().code(),
+        service
+            .clean(200, 100)
+            .await?
+            .blocked
+            .expect("over budget")
+            .code(),
         "STORAGE_CLEANUP_LIMIT"
     );
     for key in &keys {
@@ -185,7 +190,7 @@ async fn old_database_with_matching_storage_id_cannot_delete_most_files(
     .await?;
     tx.commit().await?;
     blobs.put(&keep, file("d", b"kept").into()).await?;
-    assert_eq!(service.clean(200, 100).await?, 2);
+    assert_eq!(service.clean(200, 100).await?.deleted, 2);
     assert!(blobs.get(&keys[0]).await?.is_some());
     assert!(blobs.get(&keep).await?.is_some());
     for key in &keys[1..] {

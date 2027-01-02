@@ -533,7 +533,9 @@ async fn backup_sweep_refuses_a_large_unindexed_batch_before_deleting_any_file()
             .service
             .clean(NOON + HOUR, HOUR)
             .await
-            .unwrap_err()
+            .unwrap()
+            .blocked
+            .expect("over budget")
             .code(),
         "STORAGE_CLEANUP_LIMIT"
     );
@@ -542,7 +544,15 @@ async fn backup_sweep_refuses_a_large_unindexed_batch_before_deleting_any_file()
     }
 
     let second = setup.service.run(user(), NOON + HOUR).await.unwrap();
-    assert_eq!(setup.service.clean(NOON + HOUR, HOUR).await.unwrap(), 2);
+    assert_eq!(
+        setup
+            .service
+            .clean(NOON + HOUR, HOUR)
+            .await
+            .unwrap()
+            .deleted,
+        2
+    );
     for key in &unknown {
         assert!(setup.files.get(key).await.unwrap().is_none());
     }

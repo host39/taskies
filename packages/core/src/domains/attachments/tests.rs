@@ -248,9 +248,19 @@ async fn cleans_files_of_deleted_or_missing_records_after_the_grace_period() {
         .await
         .expect("no record");
 
-    let deleted = setup.service.clean(1_000, 600).await.expect("cleaned");
+    let deleted = setup
+        .service
+        .clean(1_000, 600)
+        .await
+        .expect("cleaned")
+        .deleted;
     assert_eq!(deleted, 1, "only the old file of a tombstone");
-    let deleted = setup.service.clean(1_100, 600).await.expect("cleaned");
+    let deleted = setup
+        .service
+        .clean(1_100, 600)
+        .await
+        .expect("cleaned")
+        .deleted;
     assert_eq!(
         deleted, 2,
         "the young tombstone and the file without a record"
