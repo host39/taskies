@@ -10,7 +10,7 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 for sample in "$@"; do
     awk -F= '
         FNR == NR {
-            if ($1 ~ /^AUTH_(SETUP_TOKEN|ENCRYPTION_KEY|OPAQUE_SETUP|EMAIL_SECRET)$/ && NF > 1) {
+            if ($1 ~ /^AUTH_(SETUP_TOKEN|ENCRYPTION_KEY|OPAQUE_KEY(_PREVIOUS)?|EMAIL_SECRET)$/ && NF > 1) {
                 local_secret[substr($0, index($0, "=") + 1)] = 1
             }
             next
@@ -25,7 +25,7 @@ for sample in "$@"; do
             if ($2 != "production" || NF != 2) failed = 1
         }
         $1 == "AUTH_REGISTRATION" && ($2 != "off" || NF != 2) { failed = 1 }
-        $1 ~ /^(AUTH_(SETUP_TOKEN|ENCRYPTION_KEY|OPAQUE_SETUP(_PREVIOUS)?|EMAIL_SECRET)|DB_(READONLY_)?PASSWORD|DATABASE_URL)$/ {
+        $1 ~ /^(AUTH_(SETUP_TOKEN|ENCRYPTION_KEY|OPAQUE_KEY(_PREVIOUS)?|EMAIL_SECRET)|DB_(READONLY_)?PASSWORD|DATABASE_URL)$/ {
             if (NF > 1 && substr($0, index($0, "=") + 1) ~ /[^[:space:]]/) failed = 1
         }
         END { exit(failed || environments != 1) }
