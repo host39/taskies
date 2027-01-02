@@ -22,7 +22,15 @@ import {
   sharedListSchema,
   syncResponseSchema,
 } from "@taskies/contracts";
-import { type Attachment, checkSyncRecord, joinShared, listOf, splitShared, syncPushBodyLimit, syncRecordDataLimit } from "@taskies/wasm";
+import {
+  type Attachment,
+  checkSyncRecord,
+  joinShared,
+  listOf,
+  splitShared,
+  syncPushBodyLimit,
+  syncRecordDataLimit,
+} from "@taskies/wasm";
 import {
   type Access,
   createVault,
@@ -883,10 +891,11 @@ class Run {
       // Refused because the vault changed since this run read it: the change goes out again, in
       // the new form, next time.
       if (rejected.code && FORM_CODES.has(rejected.code)) this.formChanged = true;
-      else this.invalid.set(
-        key,
-        `A change to ${rejected.kind} was refused: ${rejected.message ?? rejected.reason}.`
-      );
+      else
+        this.invalid.set(
+          key,
+          `A change to ${rejected.kind} was refused: ${rejected.message ?? rejected.reason}.`
+        );
       return;
     }
     // The server's copy is newer, or the role in a shared list does not allow the change (then

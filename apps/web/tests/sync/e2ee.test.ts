@@ -506,14 +506,15 @@ describe("end-to-end encryption", () => {
 
   test("keeps an oversized note queued without sending an oversized record", async () => {
     const server = new Server();
-    const phone = await device(server);
+    const keys = testKeys();
+    const phone = await device(server, keys);
     const task = await phone.workspace.addTask({ title: "Article", projectId: "shared" });
     await phone.sync.run(phone.id);
     server.pushes.length = 0;
     const notes = "漢".repeat(70_000);
     await phone.workspace.updateTask(task.id, { notes });
     await phone.sync.run(phone.id);
-    const reopened = await restart(phone, server);
+    const reopened = await restart(phone, server, keys);
     expect(server.pushes.some(({ id }) => id === task.id)).toBe(false);
     expect(reopened.sync.pending(phone.id)).toBe(1);
     expect(reopened.workspace.task(task.id)?.notes).toBe(notes);
@@ -548,7 +549,8 @@ describe("end-to-end encryption", () => {
         more: false,
       });
     };
-    const phone = await device(server);
+    const keys = testKeys();
+    const phone = await device(server, keys);
     const task = await phone.workspace.addTask({ title: "Article", projectId: "shared" });
     await phone.sync.run(phone.id);
     saved = server.record("tasks", task.id);
@@ -558,7 +560,7 @@ describe("end-to-end encryption", () => {
     await phone.sync.run(phone.id);
     expect(phone.sync.getState().status[phone.id]?.message).toContain("Invalid record");
     includeRefusal = false;
-    const reopened = await restart(phone, server);
+    const reopened = await restart(phone, server, keys);
     expect(reopened.sync.pending(phone.id)).toBe(1);
     expect(reopened.workspace.task(task.id)?.notes).toBe("Keep my unsent note");
     expect(reopened.sync.getState().status[phone.id]?.message).toContain("Invalid record");
