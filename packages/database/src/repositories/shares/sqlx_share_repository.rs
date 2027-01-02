@@ -1,6 +1,8 @@
 //! `sqlx` implementation of the core [`ShareRepository`]. Changes take the sync locks of the
 //! accounts they touch, so a device sees a list and its records change in one step.
 
+mod inventory;
+
 use async_trait::async_trait;
 use serde_json::Value;
 use sqlx::{Postgres, Transaction};

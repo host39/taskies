@@ -143,6 +143,15 @@ Public routes (no token required): `/`, `/health`, `/health/ready`, `/api/health
 
 New OpenID Connect and email accounts wait for an administrator's approval by default (`pending`): they can sign in, and the web app keeps their session, but sync answers `403` until an administrator approves them, from the mailed link ([Signup Approval](#signup-approval)) or `POST /api/admin/users/{id}/approve`. On a first run without passwords, the web app asks for the setup token and, after the person signs in with the provider or an email code, calls `POST /api/auth/oidc/setup` or `/api/auth/email/setup`, which makes that account the approved administrator.
 
+### Read Credentials for Sync Monitoring
+
+Set `AUTH_READ_CREDENTIALS=true` to let a monitoring client read its account's sync status using its own credential. The option defaults to `false` and works with `AUTH_ACCESS_TOKENS` off. A read credential can use `GET /api/v1/sync/status` to see the account's highest record sequence and live record counts by type. This endpoint also accepts sessions. Record exchange, attachments, sharing, vault access and mutations require an interactive session.
+
+1. Sign in interactively as the account to monitor. Complete any required second factor.
+2. With the fresh session bearer, send `POST /api/auth/read-credentials` with `{"name":"Sync monitor","scopes":["read"],"expiresInDays":7}`. Choose a lifetime within `AUTH_ACCESS_TOKEN_MAX_DAYS`. Store the returned `data.token` privately. It is shown once.
+3. End the temporary session with `POST /api/auth/logout`. Send the read credential as the bearer to the sync status endpoint.
+4. To end access, send `DELETE /api/auth/read-credentials/current` with the credential itself and discard it. It also stops working on expiry, account disablement or other RSAuth access cutoffs, including password recovery. A stopped credential gets `401`.
+
 ### Passwords
 
 Password sign-in is OPAQUE only (RFC 9807, rsauth ADR-011): the password never leaves the device. The web app (and the Tauri apps, which run it) and `taskies-mcp login` run rsauth's OPAQUE client, the web app as WebAssembly from `@taskies/wasm/crypto`; the server stores a record it cannot open. Sign-in, sign-up, and a password change take two round trips each (`/api/auth/opaque/{login,register,password}/start`, then `/finish`). There is no classic sign-in that sends the password, and no move from it: accounts from before OPAQUE must be enrolled again (an administrator's `POST /api/admin/users/{id}/enroll` hands out a one-time enrollment token), or registered anew.

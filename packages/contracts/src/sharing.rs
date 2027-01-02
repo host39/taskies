@@ -199,3 +199,27 @@ pub struct ListInvitation {
     /// `editor` or `viewer`.
     pub role: String,
 }
+
+/// Records of one visible list as read together at a Taskies record boundary.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase")]
+pub struct ListInventory {
+    pub group: String,
+    pub list: String,
+    pub feed: String,
+    pub boundary: String,
+    pub records: Vec<ListInventoryRecord>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase")]
+pub struct ListInventoryRecord {
+    pub kind: String,
+    pub id: String,
+    pub version: String,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub updated_at: i64,
+    pub data: Value,
+}

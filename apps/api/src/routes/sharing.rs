@@ -1,6 +1,8 @@
 //! Who is in a shared list (`docs/sync.md`, "Shared Lists"), mounted under `/api` behind rsauth's
 //! guard. The records of a shared list travel with sync; these routes only change its people.
 
+mod inventory;
+
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 
@@ -37,6 +39,7 @@ const MAX_LIST_SEEDS: usize = 2_000;
 
 pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
+        .merge(inventory::router())
         .routes(routes!(members, invite))
         .routes(routes!(find_person))
         .routes(routes!(set_role))

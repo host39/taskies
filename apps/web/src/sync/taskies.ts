@@ -113,6 +113,7 @@ export type TaskiesState = {
   unread?: string[];
   sharing?: SharingSeen;
   ring?: string;
+  listEvidence?: Record<string, ListEvidence>;
   restored?: boolean;
   databaseRestore?: string[];
   databaseRestoreFiles?: string[];
@@ -124,6 +125,18 @@ export type Share = z.infer<typeof shareSchema>;
 
 const shareSchema = sharedListSchema.omit({ id: true });
 const groupsSchema = z.record(z.string(), z.string());
+const listEvidenceSchema = z.object({
+  group: z.uuid(),
+  feed: z.string().min(1).max(128),
+  boundary: z.string().regex(/^\d{1,20}$/),
+  sealed: z
+    .string()
+    .min(1)
+    .max(1024 * 1024),
+  kid: z.string().min(1),
+});
+export type ListEvidence = z.infer<typeof listEvidenceSchema>;
+
 const restoreReviewSchema = z.object({
   list: z.string(),
   name: z.string(),
@@ -148,6 +161,8 @@ export function readState(state: unknown): TaskiesState {
   const sharing = sharingSeenSchema.safeParse(value.sharing).data;
   if (sharing) result.sharing = sharing;
   if (typeof value.ring === "string" && value.ring) result.ring = value.ring;
+  const evidence = z.record(z.string(), listEvidenceSchema).safeParse(value.listEvidence).data;
+  if (evidence) result.listEvidence = evidence;
   if (value.restored === true) result.restored = true;
   const databaseRestore = z.array(z.string()).safeParse(value.databaseRestore).data;
   if (databaseRestore) result.databaseRestore = databaseRestore;

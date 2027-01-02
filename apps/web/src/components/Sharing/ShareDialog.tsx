@@ -7,6 +7,7 @@ import { message } from "@web/components/Shell/ui";
 import { StatusNotice } from "@web/components/Status/StatusNotice";
 import { canRemoveWithoutKeys, GroupError, type Groups, type PersonKey } from "@web/sync/groups";
 import { useRole, useSync } from "@web/sync/hooks";
+import type { ListCacheAction } from "@web/sync/list-cache";
 import {
   type FoundPerson,
   groupOf,
@@ -341,6 +342,18 @@ function People({ account, project, onClose, onLeft }: Omit<ShareDialogProps, "o
           )}
         </>
       )}
+      {you &&
+        encrypted &&
+        !locked &&
+        sync &&
+        (joined || (encryption?.access === "end_to_end" && (members?.length ?? 0) > 1)) && (
+          <ListCacheControls
+            key={`${account.id}|${project.id}`}
+            joined={joined}
+            endToEnd={encryption?.access === "end_to_end"}
+            check={(action) => sync.checkListCache(account.id, project.id, action)}
+          />
+        )}
       {problem && (
         <p role="alert" className="text-sm text-overdue">
           {problem}
@@ -362,6 +375,131 @@ function People({ account, project, onClose, onLeft }: Omit<ShareDialogProps, "o
         </button>
       </div>
     </div>
+  );
+}
+
+function cacheMessage(action: ListCacheAction["kind"], count: number): string {
+  if (action === "save") return "Verified copy saved on this device.";
+  if (!count) return "This device already has every record in the verified copy.";
+  return `Restored ${count} missing ${count === 1 ? "record" : "records"} on this device.`;
+}
+
+function ListCacheControls({
+  check,
+  joined,
+  endToEnd,
+}: {
+  check: (action: ListCacheAction) => Promise<{ count: number; checkpoint?: string }>;
+  joined: boolean;
+  endToEnd: boolean;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [input, setInput] = useState("");
+  const [checkpoint, setCheckpoint] = useState("");
+  const [result, setResult] = useState<{ text: string; error?: boolean }>();
+
+  const run = async (action: ListCacheAction) => {
+    setBusy(true);
+    setResult(undefined);
+    try {
+      const { count, checkpoint: approved } = await check(action);
+      if (approved) {
+        setCheckpoint(approved);
+        return;
+      }
+      if (action.kind === "apply") setInput("");
+      setResult({ text: cacheMessage(action.kind, count) });
+    } catch (error) {
+      setResult({ text: message(error), error: true });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <details className="space-y-2 border-t border-line pt-3">
+      <summary className="cursor-pointer text-sm font-medium">List Cache</summary>
+      {joined ? (
+        <>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={busy}
+              onClick={() => run({ kind: "save" })}
+            >
+              Save Verified Copy
+            </button>
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={busy}
+              onClick={() => run({ kind: "repair" })}
+            >
+              Repair Local Cache
+            </button>
+          </div>
+          {endToEnd && (
+            <details className="space-y-2">
+              <summary className="cursor-pointer text-sm">Use an Approved Checkpoint</summary>
+              <p className="text-sm text-muted">
+                Paste the current checkpoint you received directly from the list owner after
+                comparing sharing codes.
+              </p>
+              <textarea
+                aria-label="Approved Checkpoint"
+                className="w-full resize-y rounded-md border border-line bg-canvas p-2 font-mono text-sm"
+                maxLength={1024 * 1024}
+                value={input}
+                onChange={(event) => setInput(event.target.value)}
+              />
+              <button
+                type="button"
+                className="secondary-button"
+                disabled={busy || !input.trim()}
+                onClick={() => run({ kind: "apply", text: input })}
+              >
+                Verify and Restore
+              </button>
+            </details>
+          )}
+        </>
+      ) : (
+        <>
+          <button
+            type="button"
+            className="secondary-button"
+            disabled={busy}
+            onClick={() => run({ kind: "approve" })}
+          >
+            Prepare Approved Checkpoint
+          </button>
+          {checkpoint && (
+            <>
+              <p className="text-sm text-muted">
+                Send this checkpoint directly to the member after comparing sharing codes.
+              </p>
+              <textarea
+                aria-label="Approved Checkpoint"
+                className="w-full resize-y rounded-md border border-line bg-canvas p-2 font-mono text-sm"
+                readOnly
+                value={checkpoint}
+                onFocus={(event) => event.target.select()}
+              />
+            </>
+          )}
+        </>
+      )}
+      {busy && <StatusNotice tone="loading">Checking List…</StatusNotice>}
+      {result && (
+        <p
+          role={result.error ? "alert" : "status"}
+          className={result.error ? "text-sm text-overdue" : "text-sm"}
+        >
+          {result.text}
+        </p>
+      )}
+    </details>
   );
 }
 

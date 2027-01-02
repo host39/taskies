@@ -310,11 +310,33 @@ async fn a_list_is_shared_from_invitation_to_leaving(pool: PgPool) {
         opaque_sign_up(&app, "Mara", PASSWORD).await,
         opaque_sign_up(&app, "zoe", PASSWORD).await,
     ];
-    let (app, [owner, member, _], list) = encrypted_list(app, users).await;
+    let (app, [owner, member, stranger], list) = encrypted_list(app, users).await;
     let group = &list.group.id;
+    let inventory = format!("/api/v1/list-inventories/{group}");
+    let owned = get(&app, &owner, &inventory).await;
+    assert_eq!(owned.status, StatusCode::OK, "{}", owned.body);
+    let initial = &owned.body["data"];
+    assert_eq!(initial["group"], *group);
+    assert_eq!(initial["list"], "home");
+    assert_eq!(initial["records"].as_array().expect("inventory").len(), 1);
+    assert_eq!(initial["records"][0]["data"], list.project);
+    assert!(
+        initial["feed"]
+            .as_str()
+            .expect("feed")
+            .starts_with("taskies-list-v1:")
+    );
+    assert_eq!(
+        get(&app, &stranger, &inventory).await.status,
+        StatusCode::NOT_FOUND
+    );
     let invited = invite(&app, &owner, " mara ", "editor").await;
     assert_eq!(invited.status, StatusCode::CREATED, "{}", invited.body);
     let mara = invited.body["member"]["id"].clone();
+    assert_eq!(
+        get(&app, &member, &inventory).await.status,
+        StatusCode::NOT_FOUND
+    );
     assert_eq!(
         invited.body["member"]["name"], "mara",
         "what the owner typed"
@@ -414,6 +436,30 @@ async fn a_list_is_shared_from_invitation_to_leaving(pool: PgPool) {
         .find(|row| row["id"] == "milk")
         .expect("member task");
     assert_eq!(opened(&list.group, "tasks", "milk", &milk["data"]), task);
+    let reading = get(&app, &member, &inventory).await;
+    assert_eq!(reading.status, StatusCode::OK, "{}", reading.body);
+    let snapshot = &reading.body["data"];
+    assert_eq!(snapshot["feed"], initial["feed"]);
+    assert!(
+        snapshot["boundary"]
+            .as_str()
+            .unwrap()
+            .parse::<i64>()
+            .unwrap()
+            > initial["boundary"]
+                .as_str()
+                .unwrap()
+                .parse::<i64>()
+                .unwrap()
+    );
+    let records = snapshot["records"].as_array().expect("complete inventory");
+    assert_eq!(records.len(), 2);
+    let saved = records
+        .iter()
+        .find(|row| row["id"] == "milk")
+        .expect("task");
+    assert_eq!(saved["version"], milk["seq"].to_string());
+    assert_eq!(saved["data"], milk["data"]);
 
     // The member sees who is in the list, and leaves it.
     let members = get(&app, &member, MEMBERS).await.body;
@@ -441,6 +487,10 @@ async fn a_list_is_shared_from_invitation_to_leaving(pool: PgPool) {
         StatusCode::NOT_FOUND
     );
     assert_eq!(sync(&app, &member, json!([])).await["shares"], json!([]));
+    assert_eq!(
+        get(&app, &member, &inventory).await.status,
+        StatusCode::NOT_FOUND
+    );
 
     // A stale group request cannot recreate the membership.
     let conflict = invite_with_keys(&app, &owner, "mara", "editor", &mara, keys).await;
@@ -517,6 +567,34 @@ async fn a_list_is_shared_from_invitation_to_leaving(pool: PgPool) {
             "{synced}"
         );
     }
+
+    let large = (0..8)
+        .map(|index| {
+            let id = format!("large-{index}");
+            let record = json!({
+                "id": id, "projectId": "home", "title": "Large note",
+                "notes": "x".repeat(100_000), "createdAt": 4, "updatedAt": 4,
+            });
+            json!({
+                "kind": "tasks", "id": id, "updatedAt": 4,
+                "data": sealed(&rotated, "tasks", &id, &record),
+            })
+        })
+        .collect::<Vec<_>>();
+    let saved = sync(&app, &owner, json!(large)).await;
+    assert_eq!(
+        saved["accepted"].as_array().expect("large records").len(),
+        8
+    );
+    let refused = get(&app, &owner, &inventory).await;
+    assert_eq!(
+        refused.status,
+        StatusCode::PAYLOAD_TOO_LARGE,
+        "{}",
+        refused.body
+    );
+    assert_eq!(refused.body["code"], "LIST_INVENTORY_TOO_LARGE");
+    assert!(refused.body.get("data").is_none());
 }
 
 #[tokio::test]

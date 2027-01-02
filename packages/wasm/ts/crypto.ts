@@ -147,7 +147,21 @@ export type ListGroup = {
 
 export type ListProblem = { group: string; name: string; account?: string };
 
-type Rotated = { rotation: VaultRotation; header: VaultHeader };
+export type RecordSnapshotScope = { group: string; feed: string; boundary: string };
+export type RecordEvidence = { boundary: string; sealed: string };
+export type SnapshotRow = {
+  kind: string;
+  id: string;
+  version: string;
+  data: SharedEnvelope;
+};
+
+export type ApprovedRecordCheckpoint = {
+  sealed: string;
+  approval: { publisher: string; fingerprint: string; position: number; signature: string };
+};
+
+type Rotated = { rotation: VaultRotation; header: VaultHeader; ring?: string };
 
 export type ListKeys = {
   begin(): string;
@@ -174,6 +188,22 @@ export type ListKeys = {
   admit(id: string, kid: string): VaultKeys;
   beforeRecords(): void;
   afterRecords(completed: string[]): void;
+  saveRecordSnapshot(
+    scope: RecordSnapshotScope,
+    previous: RecordEvidence | undefined,
+    records: SnapshotRow[]
+  ): string;
+  verifyRecordRepair(
+    scope: RecordSnapshotScope,
+    sealed: string,
+    records: SnapshotRow[]
+  ): VaultKeys[];
+  approveRecordCheckpoint(scope: RecordSnapshotScope, sealed: string): ApprovedRecordCheckpoint;
+  verifyApprovedRecordCheckpoint(
+    scope: RecordSnapshotScope,
+    checkpoint: ApprovedRecordCheckpoint,
+    records: SnapshotRow[]
+  ): { sealed: string; keys: VaultKeys[] };
 
   code(): string;
   codeOf(account: string, key: PublicKey): string;

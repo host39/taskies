@@ -14,6 +14,8 @@ import type { FoundPerson } from "@contracts/generated/FoundPerson";
 import type { HealthResponse } from "@contracts/generated/HealthResponse";
 import type { InvitedMember } from "@contracts/generated/InvitedMember";
 import type { InviteMemberRequest } from "@contracts/generated/InviteMemberRequest";
+import type { ListInventory } from "@contracts/generated/ListInventory";
+import type { ListInventoryRecord } from "@contracts/generated/ListInventoryRecord";
 import type { ListInvitation } from "@contracts/generated/ListInvitation";
 import type { ListMember } from "@contracts/generated/ListMember";
 import type { MemberRoleRequest } from "@contracts/generated/MemberRoleRequest";
@@ -60,6 +62,8 @@ export type { FoundPerson } from "@contracts/generated/FoundPerson";
 export type { HealthResponse } from "@contracts/generated/HealthResponse";
 export type { InvitedMember } from "@contracts/generated/InvitedMember";
 export type { InviteMemberRequest } from "@contracts/generated/InviteMemberRequest";
+export type { ListInventory } from "@contracts/generated/ListInventory";
+export type { ListInventoryRecord } from "@contracts/generated/ListInventoryRecord";
 export type { ListInvitation } from "@contracts/generated/ListInvitation";
 export type { ListMember } from "@contracts/generated/ListMember";
 export type { ListResponse } from "@contracts/generated/ListResponse";
@@ -199,6 +203,7 @@ export const apiRoutes = {
   /** People in shared lists (`docs/sync.md`, "Shared Lists"): `{lists}/{listId}/members`. */
   lists: "/api/v1/lists",
   listKeys: "/api/v1/lists/keys",
+  listInventory: (group: string) => `/api/v1/list-inventories/${encodeURIComponent(group)}`,
   cleanListKeys: "/api/v1/lists/cleanup-keys",
   invitations: "/api/v1/invitations",
   attachments: "/api/v1/attachments",
@@ -395,6 +400,30 @@ export const sharedListSchema = z.object({
   group: z.string().optional(),
   people: z.array(z.string()).optional(),
 }) satisfies z.ZodType<SharedList>;
+
+const inventoryVersionSchema = z.string().regex(/^[1-9]\d{0,18}$/);
+
+const listInventoryRecordSchema = z.strictObject({
+  kind: z.enum(["projects", "sections", "tasks"]),
+  id: z.string().min(1),
+  version: inventoryVersionSchema,
+  updatedAt: z.number().int().nonnegative(),
+  data: z.strictObject({
+    list: z.string().min(1),
+    group: z.uuid(),
+    shared: z.strictObject({ kid: z.string().min(1), sealed: z.string().min(1) }),
+  }),
+}) satisfies z.ZodType<ListInventoryRecord>;
+
+export const listInventoryBodySchema = detailsResponseSchema(
+  z.strictObject({
+    group: z.uuid(),
+    list: z.string().min(1),
+    feed: z.templateLiteral(["taskies-list-v1:", z.uuid()]),
+    boundary: inventoryVersionSchema,
+    records: z.array(listInventoryRecordSchema).min(1).max(1000),
+  }) satisfies z.ZodType<ListInventory>
+);
 
 /** `GET /api/v1/lists/{listId}/members` item. */
 export const listMemberSchema = z.object({

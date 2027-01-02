@@ -611,6 +611,56 @@ async function serverTasks(token: string) {
     if (inviter) await reader.accept(inviter, true);
     expect((await keys.person(joining.id))?.familiarity).toBe("verified");
     expect((await reader.person(invitation.owner))?.familiarity).toBe("verified");
+
+    const repairDevice = await Device.open(memberToken);
+    repairDevice.network.lie = async (url, init, honest) => {
+      const response = await honest(url, init);
+      if (!url.endsWith(apiRoutes.sync)) return response;
+      const body = syncResponseSchema.parse(await response.json());
+      body.pull = body.pull.filter(({ id }) => id !== milk.id && id !== eggs.id);
+      return Response.json(body);
+    };
+    await repairDevice.sync.unlock(repairDevice.account, PASSPHRASE);
+    expect(repairDevice.workspace.project(list.id)?.name).toBe("Home");
+    expect(repairDevice.task(milk.id)).toBeUndefined();
+    expect(repairDevice.task(eggs.id)).toBeUndefined();
+    const approved = await owner.sync.checkListCache(owner.account, list.id, { kind: "approve" });
+    if (!approved.checkpoint) throw new Error("Missing approved checkpoint");
+
+    repairDevice.network.lie = async (url, init, honest) => {
+      const response = await honest(url, init);
+      if (!url.endsWith(apiRoutes.listInventory(group))) return response;
+      const body = await response.json();
+      body.data.records = body.data.records.filter(({ id }: { id: string }) => id !== eggs.id);
+      return Response.json(body);
+    };
+    try {
+      await expect(
+        repairDevice.sync.checkListCache(repairDevice.account, list.id, {
+          kind: "apply",
+          text: approved.checkpoint,
+        })
+      ).rejects.toThrow();
+      expect(repairDevice.task(milk.id)).toBeUndefined();
+      expect(repairDevice.task(eggs.id)).toBeUndefined();
+    } finally {
+      repairDevice.network.lie = undefined;
+    }
+    await expect(
+      repairDevice.sync.checkListCache(repairDevice.account, list.id, {
+        kind: "apply",
+        text: approved.checkpoint,
+      })
+    ).resolves.toMatchObject({ count: 2 });
+    expect(repairDevice.task(milk.id)).toMatchObject({ title: "Oat milk", labels: [] });
+    expect(repairDevice.task(eggs.id)?.title).toBe("Eggs");
+    await repairDevice.workspace.applyRemote({ tasks: { delete: [eggs.id] } });
+    await expect(
+      repairDevice.sync.checkListCache(repairDevice.account, list.id, { kind: "repair" })
+    ).resolves.toMatchObject({ count: 1 });
+    expect(repairDevice.task(eggs.id)?.title).toBe("Eggs");
+    expect(repairDevice.sync.pending(repairDevice.account)).toBe(0);
+    repairDevice.sync.stop();
     const next = await member.sync.prepareKey(member.account, "another passphrase for all");
     await member.sync.replaceKey(member.account, next);
     await owner.synced();

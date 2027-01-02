@@ -90,9 +90,10 @@ import { digest } from "@web/sync/digest";
 import type { Groups } from "@web/sync/groups";
 import { cachedKey, exportedKey, type KeyStore } from "@web/sync/keys";
 import { Links } from "@web/sync/links";
+import { inspectListCache, type ListCacheAction } from "@web/sync/list-cache";
 import { accountsFor, outboxEntries, sharedOrigin } from "@web/sync/outbox";
 import { changeVault, newKeys, unlockPassphrase } from "@web/sync/passphrase/stretch";
-import { isJoined, refusals, roleOf, without } from "@web/sync/shares";
+import { groupOf, isJoined, refusals, roleOf, without } from "@web/sync/shares";
 import {
   encrypted,
   joinedLists,
@@ -2190,6 +2191,53 @@ export class Sync {
     }
   }
 
+  async checkListCache(id: string, list: string, action: ListCacheAction) {
+    await this.idle(id);
+    const saved = await this.persistedRun(id);
+    if (!saved) throw new Error("This account is no longer connected.");
+    const { account, snapshot, revision, metadata, pending } = saved;
+    const state = readState(account.state);
+    const group = await groupOf(account, list);
+    const role = state.shares?.[list]?.role;
+    if (
+      account.kind !== "taskies" ||
+      !group ||
+      (action.kind === "approve" ? role !== "owner" : !isJoined(role)) ||
+      !snapshot.projects.some((project) => project.id === list && project.account === id)
+    ) {
+      throw new Error("This device does not have access to the shared list.");
+    }
+    const groups = await this.groups(id);
+    const result = await inspectListCache(
+      groups,
+      { account: id, list, group, cursor: state.cursor, snapshot, metadata, pending },
+      state.listEvidence?.[list],
+      action
+    );
+    const next = result.evidence
+      ? {
+          ...account,
+          state: { ...state, listEvidence: { ...state.listEvidence, [list]: result.evidence } },
+          updatedAt: Math.max(this.now(), account.updatedAt + 1),
+        }
+      : undefined;
+    if (!next && !result.meta.length) return { count: 0 };
+    await this.commitRemote(async () => {
+      const committed = await this.workspace.applySync(
+        result.records,
+        {
+          ...(next ? { accounts: { put: [next] } } : {}),
+          ...(result.meta.length ? { meta: { put: result.meta } } : {}),
+        },
+        revision
+      );
+      if (committed === null) throw new Error("The shared list changed. Try again.");
+      if (next) this.replaceAccount(next);
+      for (const row of result.meta) this.rememberMeta(row);
+    });
+    return { count: result.meta.length, checkpoint: result.checkpoint };
+  }
+
   /**
    * An account that only the person's devices can open is not mirrored to a server that reads it.
    */
@@ -2508,7 +2556,11 @@ export class Sync {
     if (!groups) throw new Error("This account has no shared lists.");
     const rotate = async () => {
       const made = await groups.rotation(header, replacement, this.seen(account), closing);
-      return { stored: await client.rotate(input, made.rotation), epoch: made.header.epoch };
+      return {
+        stored: await client.rotate(input, made.rotation),
+        epoch: made.header.epoch,
+        ring: made.ring,
+      };
     };
     let result: Awaited<ReturnType<typeof rotate>>;
     try {
@@ -2519,7 +2571,7 @@ export class Sync {
     } catch (error) {
       throw await this.vaultProblem(account, input, error);
     }
-    const { stored, epoch } = result;
+    const { stored, epoch, ring } = result;
     checkVault(stored, replacement.keys, epoch);
     // Remembered before anything else is read: from now on the server cannot claim to open it.
     await this.recall(account, {
@@ -2531,7 +2583,9 @@ export class Sync {
     this.adapters[account.kind]?.forget?.(id);
     this.remember(id, stored);
     this.stale.delete(id);
-    await this.saveKeys(account, this.changed(state, stored), replacement.keys);
+    const next = this.changed(state, stored);
+    if (ring !== undefined) next.ring = ring;
+    await this.saveKeys(account, next, replacement.keys);
   }
 
   /**

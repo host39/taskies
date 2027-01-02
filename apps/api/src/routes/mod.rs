@@ -37,13 +37,15 @@ pub mod sync;
 #[path = "../../tests/routes/vault.rs"]
 mod vault;
 
-use axum::extract::{DefaultBodyLimit, Request};
+use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::Method;
-use axum::middleware::Next;
+use axum::http::header::AUTHORIZATION;
+use axum::middleware::{Next, from_fn_with_state};
 use axum::response::Response;
-use rsauth::{Guard, RsAuth};
+use rsauth::{Guard, RsAuth, Scope, bearer};
 use taskies_contracts::ErrorResponse;
 use taskies_middleware::{method_not_allowed, not_found};
+use tower::{ServiceBuilder, ServiceExt};
 use utoipa::OpenApi;
 use utoipa_axum::router::OpenApiRouter;
 
@@ -87,6 +89,7 @@ pub fn router(auth: &RsAuth) -> OpenApiRouter<AppState> {
         behind(&limits, auth.guard(), sync::large()).layer(DefaultBodyLimit::max(sync::BODY_LIMIT));
     let sharing_keys = behind(&limits, auth.guard(), sharing::key_routes())
         .layer(DefaultBodyLimit::max(sharing::KEY_BODY_LIMIT));
+    let status = sync_status(&limits, auth);
     let (auth_routes, mut auth_docs) = auth.router().split_for_parts();
     auth_docs.paths.paths.remove("/auth/sharing/changes");
     auth_docs.paths.paths.remove("/auth/sharing/invitations");
@@ -95,6 +98,7 @@ pub fn router(auth: &RsAuth) -> OpenApiRouter<AppState> {
             auth_routes.layer(axum::middleware::from_fn(require_list_transaction)),
         ))
         .merge(behind(&limits, auth.guard(), usual))
+        .merge(status)
         .merge(large)
         .merge(sharing_keys)
         .merge(behind(
@@ -108,6 +112,51 @@ pub fn router(auth: &RsAuth) -> OpenApiRouter<AppState> {
         .merge(oidc::router())
         .merge(assetlinks::router())
         .nest("/api", api)
+}
+
+fn sync_status(limits: &fairness::Limits, auth: &RsAuth) -> OpenApiRouter<AppState> {
+    let status = sync::status_route();
+    let guard = auth.guard();
+    if auth.read_credentials().is_none() {
+        return behind(limits, guard, status);
+    }
+
+    let (routes, docs) = status.split_for_parts();
+    let routes = routes
+        .method_not_allowed_fallback(method_not_allowed)
+        .layer(from_fn_with_state((limits.clone(), guard), status_guard));
+    OpenApiRouter::with_openapi(docs).merge(OpenApiRouter::from(routes))
+}
+
+async fn status_guard(
+    State((limits, session)): State<(fairness::Limits, Guard)>,
+    request: Request,
+    next: Next,
+) -> Response {
+    // RSAuth validates the bearer. This prefix only selects the credential guard.
+    let read = request.method() == Method::GET
+        && request
+            .headers()
+            .get(AUTHORIZATION)
+            .and_then(|value| value.to_str().ok())
+            .and_then(bearer)
+            .is_some_and(|token| token.starts_with("rsauth_read_"));
+    let guard = if read {
+        session.scope(Scope::Read)
+    } else {
+        session
+    };
+    match ServiceBuilder::new()
+        .layer(guard.clone().stream())
+        .layer(from_fn_with_state(limits, fairness::admit))
+        .layer(guard)
+        .service(next)
+        .oneshot(request)
+        .await
+    {
+        Ok(response) => response,
+        Err(never) => match never {},
+    }
 }
 
 async fn require_list_transaction(request: Request, next: Next) -> Response {
@@ -133,10 +182,7 @@ fn behind(
         // The outer guard authenticates the headers. The inner guard reuses the
         // caller and rechecks the session after receiving a non-streaming body.
         .layer(guard.clone())
-        .layer(axum::middleware::from_fn_with_state(
-            limits.clone(),
-            fairness::admit,
-        ))
+        .layer(from_fn_with_state(limits.clone(), fairness::admit))
         .layer(guard.stream());
     OpenApiRouter::with_openapi(docs).merge(OpenApiRouter::from(routes))
 }
