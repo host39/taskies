@@ -374,10 +374,10 @@ fn append_title(title: &mut String, text: &[char], after_token: bool) {
         while title.ends_with([',', ';']) {
             title.pop();
         }
-        if !title.is_empty() {
-            title.push_str(content);
-        } else {
+        if title.is_empty() {
             title.push_str(content.trim_start_matches([',', ';', '.']).trim_start());
+        } else {
+            title.push_str(content);
         }
     } else {
         if !title.is_empty() {
