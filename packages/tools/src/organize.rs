@@ -3,12 +3,13 @@
 //! container takes what it holds with it, as the apps do.
 
 use serde_json::{Value, json};
+use taskies_domain::deletion::DeletionKind;
 use taskies_domain::{
     FilterInput, NewLabel, NewProject, NewSection, ProjectPatch, Timestamp, time, tree,
 };
 
 use crate::args;
-use crate::call::{Output, Run, gone, put, put_tasks, removals};
+use crate::call::{Output, Run, gone, put};
 use crate::error::ToolError;
 
 /// Most tasks `update_tasks` changes in one call.
@@ -88,47 +89,17 @@ impl Run<'_> {
     }
 
     pub(crate) fn delete_project(&mut self, input: args::Id) -> Result<Output, ToolError> {
-        let now = self.now;
-        let data = &self.data;
-        let project = data
-            .project(&input.id)
-            .ok_or_else(|| ToolError::not_found("Project", &input.id))?;
-        if project.inbox {
-            return Err(ToolError::rule("The Inbox cannot be deleted.", "INBOX"));
-        }
-        let mut projects = tree::subprojects(&data.projects, &input.id);
-        projects.insert(0, input.id.clone());
-        if projects.iter().any(|id| data.joined_projects.contains(id)) {
-            return Err(ToolError::rule(
-                "Only the owner can delete a shared project.",
-                "SHARED_PROJECT",
-            ));
-        }
-        let sections: Vec<String> = data
-            .sections
-            .iter()
-            .filter(|section| projects.contains(&section.project_id))
-            .map(|section| section.id.clone())
-            .collect();
-        let tasks: Vec<String> = data
-            .tasks
-            .iter()
-            .filter(|task| projects.contains(&task.project_id))
-            .map(|task| task.id.clone())
-            .collect();
-        let name = project.name.clone();
-        let mut puts = removals(&tasks, data, now);
-        puts.extend(sections.iter().map(|id| gone("sections", id.clone(), now)));
-        puts.extend(projects.iter().map(|id| gone("projects", id.clone(), now)));
-        self.puts.extend(puts);
+        let plan = self.delete_records(DeletionKind::Project, &input.id)?;
+        let deleted = plan.deleted;
         Ok(Output::new(
             format!(
-                "Deleted project {name} with {} sub-project(s), {} section(s) and {} task(s)",
-                projects.len() - 1,
-                sections.len(),
-                tasks.len()
+                "Deleted project {} with {} sub-project(s), {} section(s) and {} task(s)",
+                plan.name,
+                deleted.projects.len() - 1,
+                deleted.sections.len(),
+                deleted.tasks.len()
             ),
-            json!({ "deleted": { "projects": projects, "sections": sections, "tasks": tasks } }),
+            json!({ "deleted": { "projects": deleted.projects, "sections": deleted.sections, "tasks": deleted.tasks } }),
         ))
     }
 
@@ -183,26 +154,14 @@ impl Run<'_> {
     }
 
     pub(crate) fn delete_section(&mut self, input: args::Id) -> Result<Output, ToolError> {
-        let now = self.now;
-        let data = &self.data;
-        let section = data
-            .sections
-            .iter()
-            .find(|section| section.id == input.id)
-            .ok_or_else(|| ToolError::not_found("Section", &input.id))?;
-        let tasks: Vec<String> = data
-            .tasks
-            .iter()
-            .filter(|task| task.section_id.as_deref() == Some(input.id.as_str()))
-            .map(|task| task.id.clone())
-            .collect();
-        let name = section.name.clone();
-        let mut puts = removals(&tasks, data, now);
-        puts.push(gone("sections", input.id.clone(), now));
-        self.puts.extend(puts);
+        let plan = self.delete_records(DeletionKind::Section, &input.id)?;
         Ok(Output::new(
-            format!("Deleted section {name} with {} task(s)", tasks.len()),
-            json!({ "deleted": { "sections": [input.id], "tasks": tasks } }),
+            format!(
+                "Deleted section {} with {} task(s)",
+                plan.name,
+                plan.deleted.tasks.len()
+            ),
+            json!({ "deleted": { "sections": plan.deleted.sections, "tasks": plan.deleted.tasks } }),
         ))
     }
 
@@ -265,47 +224,14 @@ impl Run<'_> {
 
     /// Deletes a label and takes it off every task.
     pub(crate) fn delete_label(&mut self, input: args::Id) -> Result<Output, ToolError> {
-        let now = self.now;
-        let label = self
-            .data
-            .labels
-            .iter()
-            .find(|label| label.id == input.id)
-            .ok_or_else(|| ToolError::not_found("Label", &input.id))?
-            .clone();
-        let mut changed = Vec::new();
-        for task in self
-            .data
-            .tasks
-            .iter()
-            .filter(|task| task.labels.contains(&input.id))
-        {
-            let mut task = task.clone();
-            let labels = task
-                .labels
-                .iter()
-                .filter(|id| **id != input.id)
-                .cloned()
-                .collect();
-            task.apply(
-                taskies_domain::TaskPatch {
-                    labels: Some(labels),
-                    ..taskies_domain::TaskPatch::default()
-                },
-                now,
-            )?;
-            changed.push(task);
-        }
-        let mut puts = put_tasks(&changed, now)?;
-        puts.push(gone("labels", input.id.clone(), now));
-        self.puts.extend(puts);
+        let plan = self.delete_records(DeletionKind::Label, &input.id)?;
         Ok(Output::new(
             format!(
                 "Deleted label @{} and took it off {} task(s)",
-                label.name,
-                changed.len()
+                plan.name,
+                plan.changed_tasks.len()
             ),
-            json!({ "deleted": input.id, "changed": changed.iter().map(|task| &task.id).collect::<Vec<_>>() }),
+            json!({ "deleted": input.id, "changed": plan.changed_tasks.iter().map(|task| &task.id).collect::<Vec<_>>() }),
         ))
     }
 
@@ -368,19 +294,9 @@ impl Run<'_> {
 
     /// Deletes a saved filter with its view options.
     pub(crate) fn delete_filter(&mut self, input: args::Id) -> Result<Output, ToolError> {
-        let now = self.now;
-        let filter = self
-            .data
-            .filters
-            .iter()
-            .find(|filter| filter.id == input.id)
-            .ok_or_else(|| ToolError::not_found("Filter", &input.id))?;
-        let name = filter.name.clone();
-        self.puts.push(gone("filters", input.id.clone(), now));
-        self.puts
-            .push(gone("views", format!("filter:{}", input.id), now));
+        let plan = self.delete_records(DeletionKind::Filter, &input.id)?;
         Ok(Output::new(
-            format!("Deleted filter {name}"),
+            format!("Deleted filter {}", plan.name),
             json!({ "deleted": input.id }),
         ))
     }
