@@ -7,6 +7,7 @@ import {
   PrefTime,
 } from "@web/components/Settings/Pref";
 import { useUi } from "@web/components/Shell/ui";
+import { BrowserNotifier } from "@web/reminders/browser";
 import { DEFAULT_SUMMARY_TIME } from "@web/reminders/daily";
 import { useReminders } from "@web/reminders/hooks";
 import {
@@ -20,7 +21,7 @@ import { reminderOptions, summaryTime } from "@web/reminders/options";
 import { autostart } from "@web/reminders/tray";
 import { SETTINGS } from "@web/store/types";
 import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import {
   LuAlarmClock,
   LuBatteryMedium,
@@ -34,6 +35,9 @@ import {
   LuSmartphone,
   LuVolume2,
 } from "react-icons/lu";
+
+const noDeliveryUpdates = () => () => undefined;
+const noDeliveryFailure = () => false;
 
 /** The time all-day tasks ring, notification permission, start on login, and the next ring. */
 export function RemindersSettings() {
@@ -51,6 +55,12 @@ export function RemindersSettings() {
   const desktop = value?.platform === "desktop";
   const mobile = value?.platform === "mobile";
   const notifier = value?.notifier;
+  const browser = notifier instanceof BrowserNotifier ? notifier : undefined;
+  const unavailable = useSyncExternalStore(
+    browser?.subscribeDelivery ?? noDeliveryUpdates,
+    browser?.deliveryUnavailable ?? noDeliveryFailure,
+    noDeliveryFailure
+  );
 
   useEffect(() => {
     if (!notifier || desktop) return;
@@ -172,7 +182,14 @@ export function RemindersSettings() {
             onChange={(next) => run(() => workspace.setDailySummaryTime(`${next}:00`))}
           />
         )}
-        {!desktop && !mobile && permission === "default" && (
+        {unavailable && (
+          <PrefItem
+            icon={<LuBellOff aria-hidden size={24} />}
+            title="Notifications Unavailable"
+            summary="Taskies cannot deliver notifications in this browser right now. Reload Taskies or try another browser."
+          />
+        )}
+        {!desktop && !mobile && !unavailable && permission === "default" && (
           <PrefButton
             icon={<LuBellRing aria-hidden size={24} />}
             tone="accent"
@@ -181,10 +198,10 @@ export function RemindersSettings() {
             onClick={allow}
           />
         )}
-        {!desktop && !mobile && permission === "denied" && (
+        {!desktop && !mobile && !unavailable && permission === "denied" && (
           <PrefItem
             icon={<LuBellOff aria-hidden size={24} />}
-            title="Notifications are blocked"
+            title="Notifications Are Blocked"
             summary="Allow them for this site in your browser settings."
           />
         )}

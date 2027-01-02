@@ -361,7 +361,7 @@ An open task can remind at a start, due time, a lead time before due, one or mor
 
 Status: **Supported**.
 
-Native notifications support opening the task, completing it, dismissing it, or snoozing it. Standard snooze is 15 minutes. Native snooze options include one hour, tomorrow at the all-day time, and a custom future time. Snooze is per device and preserves its deadline across an Android restart or time-zone change. Acting on an obsolete notification does not complete a later occurrence. Browser alerts require the app to be open and do not expose native notification actions.
+Native notifications support opening the task, completing it, dismissing it, or snoozing it. Standard snooze is 15 minutes. Native snooze options include one hour, tomorrow at the all-day time, and a custom future time. Snooze is per device and preserves its deadline across an Android restart or time-zone change. Acting on an obsolete notification does not complete a later occurrence. Browser alerts are scheduled while the app is open. They use the service worker when available, with the browser Notification API as a fallback. Selecting an alert opens its task. Browser alerts offer no other task actions. Reminders Settings reports when the browser cannot deliver notifications.
 
 ### F-033 Reminder Platforms and Permissions
 
@@ -373,7 +373,7 @@ Android schedules eligible alerts with the OS, refreshes on reboot and clock cha
 
 Status: **Supported**.
 
-Choose device-local quiet hours to defer eligible notifications. Windows that pass midnight are supported. When the quiet window ends, the app issues eligible deferred reminders and uses the most recent missed occurrence for a task instead of replaying its entire backlog. Daily Summary can show open due and overdue work once per local device day and stays quiet when there is nothing to summarize. Snoozed notifications retain their own deadline.
+Choose device-local quiet hours to defer eligible notifications. Windows that pass midnight are supported. When the quiet window ends, the app issues eligible deferred reminders and uses the most recent missed occurrence for a task instead of replaying its entire backlog. Daily Summary can show open due and overdue work once per local device day and stays quiet when there is nothing to summarize. Selecting the browser summary opens Taskies. Snoozed notifications retain their own deadline.
 
 ### F-035 Linux Desktop Quick Capture
 

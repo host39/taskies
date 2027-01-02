@@ -15,7 +15,7 @@
     "check:fix": "biome check --write .",
     "type-check": "tsc --noEmit && tsc -p tsconfig.test.json",
     "format": "biome format --write .",
-    "test": "rstest run && node --test pwa/worker.check.mjs tests/scripts/precompress.check.mjs"
+    "test": "rstest run && node --test tests/pwa/worker.check.mjs tests/scripts/precompress.check.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.25.0",
