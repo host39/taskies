@@ -1,5 +1,6 @@
 import "@web/assets/styles/main.css";
 import { type Notices, Shell } from "@web/components/Shell/Shell";
+import { StatusNotice } from "@web/components/Status/StatusNotice";
 import AssistantPage from "@web/routes/assistant/page";
 import CallbackPage from "@web/routes/auth/callback";
 import CopilotCaptchaPage from "@web/routes/auth/captcha";
@@ -16,12 +17,14 @@ import NotFoundPage from "@web/routes/not-found/page";
 import path from "@web/routes/path";
 import ProjectPage from "@web/routes/project/page";
 import SearchPage from "@web/routes/search/page";
-import SettingsPage from "@web/routes/settings/page";
-import SettingsSectionPage from "@web/routes/settings/section";
 import TimePage from "@web/routes/time/page";
 import TodayPage from "@web/routes/today/page";
 import UpcomingPage from "@web/routes/upcoming/page";
+import { lazy, Suspense } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
+
+const SettingsPage = lazy(() => import("@web/routes/settings/page"));
+const SettingsSectionPage = lazy(() => import("@web/routes/settings/section"));
 
 export function AppRouter({ notices }: { notices: Notices }) {
   return (
@@ -40,8 +43,22 @@ export function AppRouter({ notices }: { notices: Notices }) {
         <Route path={path.all} element={<AllTasksPage />} />
         <Route path={path.noDate} element={<NoDatePage />} />
         <Route path={path.time} element={<TimePage />} />
-        <Route path={path.settings} element={<SettingsPage />} />
-        <Route path={path.settingsSection} element={<SettingsSectionPage />} />
+        <Route
+          path={path.settings}
+          element={
+            <Suspense fallback={<StatusNotice tone="loading" title="Loading Settings…" />}>
+              <SettingsPage />
+            </Suspense>
+          }
+        />
+        <Route
+          path={path.settingsSection}
+          element={
+            <Suspense fallback={<StatusNotice tone="loading" title="Loading Settings…" />}>
+              <SettingsSectionPage />
+            </Suspense>
+          }
+        />
         <Route path={path.assistant} element={<AssistantPage />} />
       </Route>
       <Route path={path.authCallback} element={<CallbackPage />} />

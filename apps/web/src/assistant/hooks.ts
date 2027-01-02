@@ -72,7 +72,7 @@ export function useSession(): Session | undefined {
 }
 
 export async function openAssistant(workspace: Workspace, session: Session): Promise<Assistant> {
-  const tools = await import("@taskies/wasm/tools");
+  const tools = await import(/* webpackChunkName: "assistant-tools" */ "@taskies/wasm/tools");
   await tools.loadTools();
   return new Assistant(
     new Toolbox(workspace, tools.answerMcp, session.read),

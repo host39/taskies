@@ -5,6 +5,7 @@ import type { RsbuildPlugin } from "@rsbuild/core";
 
 /** Files above this size are saved for offline use when the app first asks for them. */
 const PRECACHE_LIMIT = 4 * 1024 * 1024;
+const ONLINE_ONLY = new Set(["assistant-anthropic", "assistant-tools"]);
 
 type Options = {
   /** Paths the server answers itself. The worker never touches a request below them. */
@@ -36,9 +37,22 @@ export function pluginPwa({ serverPaths, publicFiles = [] }: Options): RsbuildPl
           if (!entries.length)
             throw new Error("index.html names no script or style of this build.");
 
+          const onlineFiles = new Set<string>();
+          for (const group of ONLINE_ONLY) {
+            for (const chunk of compilation.namedChunkGroups.get(group)?.chunks ?? []) {
+              if (
+                chunk.canBeInitial() ||
+                !chunk._groupsIterable.every(
+                  ({ name }) => name !== undefined && ONLINE_ONLY.has(name)
+                )
+              )
+                continue;
+              for (const file of [...chunk._files, ...chunk._auxiliaryFiles]) onlineFiles.add(file);
+            }
+          }
           const files = Object.entries(assets)
             .filter(([name]) => name.startsWith("static/") && !/\.(?:map|txt|gz|br)$/.test(name))
-            .filter(([, asset]) => asset.size() <= PRECACHE_LIMIT)
+            .filter(([name, asset]) => !onlineFiles.has(name) && asset.size() <= PRECACHE_LIMIT)
             .map(([name]) => `/${name}`)
             .sort();
           const worker = readFileSync(path.join(import.meta.dirname, "worker.js"), "utf8");

@@ -209,6 +209,17 @@ jobs:
       - name: Build web
         run: pnpm --filter @taskies/web build
 
+      - name: Check the initial JavaScript budget
+        run: |
+          node --test apps/web/tests/scripts/first-load-budget.check.mjs
+          node apps/web/scripts/check-first-load.mjs apps/web/dist
+          node apps/web/scripts/measure-precache.mjs apps/web/dist
+
+      - name: Verify offline use after the first visit in Chrome
+        env:
+          CHROME_BIN: google-chrome
+        run: node apps/web/tests/scripts/offline-first-visit.mjs
+
       - name: Verify password recovery link behavior in Chrome
         env:
           CHROME_BIN: google-chrome
