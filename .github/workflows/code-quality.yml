@@ -215,7 +215,9 @@ jobs:
         env:
           CHROME_BIN: google-chrome
           TASKIES_RECOVERY_SCREEN_DIR: ${{ inputs.password_recovery_conformance && format('{0}/taskies-recovery-screens', runner.temp) || '' }}
-        run: node apps/web/tests/routes/auth/recovery-browser.mjs
+        run: |
+          node apps/web/tests/routes/auth/recovery-browser.mjs
+          node apps/web/tests/scripts/recovery-screen.mjs
 
       - name: Verify the Copilot CAPTCHA handoff in Chrome
         env:

@@ -14,6 +14,8 @@ An administrator can set `AUTH_END_TO_END_BY_DEFAULT=true` to start new accounts
 
 With server access enabled, a signed-in device can open through `/api/auth/vault/open` without a separate passphrase. A new device with an **Only My Devices** vault needs an unlock method established on an open device. The client pauses if it cannot verify that the vault belongs to the account it remembers. **Start Over** deletes the account’s synced data, including lists it owns and shares with other people. Earlier data may still be available on a previously synced device or in a backup.
 
+On Android, the app blocks screenshots, screen recordings and recent-app previews while a recovery key is displayed.
+
 ### Open From Another Device
 
 For accounts with end-to-end encryption, sign in on both devices. On the new device, choose **Open From Another Device** in the account's encryption settings. On the unlocked device, choose **Approve Another Device** and scan the QR code or enter the transfer code. Confirm only a device you control. The server relays the encrypted approval. The displayed code stays on your devices and expires in four minutes. If you have no unlocked device, use your recovery key.

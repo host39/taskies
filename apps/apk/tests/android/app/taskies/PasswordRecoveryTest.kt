@@ -2,6 +2,7 @@ package app.taskies
 
 import android.os.Bundle
 import android.os.SystemClock
+import android.view.WindowManager.LayoutParams.FLAG_SECURE
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
@@ -9,6 +10,7 @@ import java.net.HttpURLConnection
 import java.net.URI
 import org.json.JSONArray
 import org.json.JSONObject
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -38,7 +40,7 @@ class PasswordRecoveryTest {
   }
 
   @Test
-  fun verifyAddressAndPublishTask() = inInstalledApp { fixture ->
+  fun verifyAddressAndPublishTask() = inInstalledApp { fixture, activity ->
     chooseServer()
     checkpoint("registration")
     fill("main input[autocomplete^=username]", fixture.username)
@@ -121,10 +123,11 @@ class PasswordRecoveryTest {
     menuItem("Accounts")
     waitForAccountList()
     waitForSync()
+    verifyRecoveryDisplay(fixture.replacement, activity)
   }
 
   @Test
-  fun recoverByCodeAndReadOriginalTask() = inInstalledApp { fixture ->
+  fun recoverByCodeAndReadOriginalTask() = inInstalledApp { fixture, _ ->
     chooseServer()
     checkpoint("recovery-request")
     tapNamed("main button", "Forgot password?")
@@ -173,11 +176,40 @@ class PasswordRecoveryTest {
     """)
   }
 
+  private fun verifyRecoveryDisplay(passphrase: String, activity: MainActivity) {
+    tapNamed("main button.pref-row", account)
+    val enable = """
+      [...document.querySelectorAll('main label.pref-row')].find(row =>
+        row.querySelector('.pref-label')?.textContent.trim() === 'Enable End-to-End Encryption'
+      )?.querySelector('input')
+    """
+    activate(enable, "enable end-to-end encryption")
+    val dialog = """dialog[open]:has(input[id$="-one"])"""
+    fill("""$dialog input[id$="-one"]""", passphrase)
+    fill("""$dialog input[id$="-two"]""", passphrase)
+    submit(named("$dialog button[type=submit]", "Continue"), "prepare the recovery key")
+    app.until("the recovery key display", """Boolean(document.querySelector('dialog[open] output[aria-label="Recovery Key"]'))""")
+    instrumentation.runOnMainSync {
+      assertTrue("A displayed recovery key must be protected", (activity.window.attributes.flags and FLAG_SECURE) != 0)
+    }
+
+    tapNamed("dialog[open]:has(output[aria-label='Recovery Key']) button", "Cancel")
+    app.until("the recovery key display to close", """!document.querySelector('dialog[open] output[aria-label="Recovery Key"]')""")
+    val deadline = SystemClock.elapsedRealtime() + 5_000
+    while (SystemClock.elapsedRealtime() < deadline) {
+      var secure = true
+      instrumentation.runOnMainSync { secure = (activity.window.attributes.flags and FLAG_SECURE) != 0 }
+      if (!secure) return
+      Thread.sleep(100)
+    }
+    throw AssertionError("The Android window is still protected after closing the recovery key")
+  }
+
   private fun checkpoint(step: String) {
     instrumentation.sendStatus(2, Bundle().apply { putString("recovery", step) })
   }
 
-  private fun inInstalledApp(exercise: (Fixture) -> Unit) {
+  private fun inInstalledApp(exercise: (Fixture, MainActivity) -> Unit) {
     checkpoint("fixture")
     val file = File(context.dataDir, "recovery-fixture")
     val values = file.readLines()
@@ -185,10 +217,10 @@ class PasswordRecoveryTest {
     val fixture = Fixture(values[0], values[1], values[2], values[3], values[4])
     checkpoint("launch")
     val intent = requireNotNull(context.packageManager.getLaunchIntentForPackage(context.packageName))
-    instrumentation.startActivitySync(intent)
+    val activity = instrumentation.startActivitySync(intent) as MainActivity
     // The launcher removes the fresh install after AndroidJUnitRunner has reported its result.
     app.until("the phone layout", "innerWidth < 768 && Boolean(document.querySelector('nav[aria-label=Phone]'))")
-    exercise(fixture)
+    exercise(fixture, activity)
   }
 
   private fun chooseServer() {

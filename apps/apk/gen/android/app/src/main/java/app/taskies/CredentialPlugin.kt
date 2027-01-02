@@ -3,6 +3,8 @@ package app.taskies
 import android.app.Activity
 import android.os.Build
 import android.os.CancellationSignal
+import android.view.WindowManager.LayoutParams.FLAG_SECURE
+import android.webkit.WebView
 import androidx.core.content.ContextCompat
 import androidx.credentials.CreateCredentialResponse
 import androidx.credentials.CreatePublicKeyCredentialRequest
@@ -35,6 +37,12 @@ class CeremonyArgs {
   lateinit var options: String
 }
 
+@InvokeArg
+class RecoveryScreenArgs {
+  lateinit var lease: String
+  var enabled = false
+}
+
 /**
  * The `credentials` plugin (src/credentials.rs registers it, docs/e2ee.md "Where Keys Work"):
  * security keys and passkeys that unlock end-to-end encryption, through Credential Manager, since
@@ -48,6 +56,44 @@ class CeremonyArgs {
 @TauriPlugin
 class CredentialPlugin(private val activity: Activity) : Plugin(activity) {
   private val manager by lazy { CredentialManager.create(activity) }
+
+  @Volatile private var ownerView: WebView? = null
+  private val protectedScreens = mutableSetOf<String>()
+  private val closedEarly = mutableSetOf<String>()
+
+  override fun load(webView: WebView) {
+    super.load(webView)
+    ownerView = webView
+  }
+
+  @Command
+  fun recoveryScreen(invoke: Invoke) {
+    val args = invoke.parseArgs(RecoveryScreenArgs::class.java)
+    val view = ownerView
+    activity.runOnUiThread {
+      if (view == null || view !== MainActivity.page) {
+        invoke.reject("The recovery key screen is no longer available.")
+      } else if (args.enabled) {
+        // A page can close before its enable request reaches this thread.
+        if (closedEarly.remove(args.lease)) {
+          invoke.reject("The recovery key screen has closed.")
+        } else {
+          protectedScreens.add(args.lease)
+          activity.window.addFlags(FLAG_SECURE)
+          view.postOnAnimation { invoke.resolve() }
+        }
+      } else {
+        // Keep the old frame protected until the WebView can draw the key's removal.
+        view.postVisualStateCallback(0, object : WebView.VisualStateCallback() {
+          override fun onComplete(requestId: Long) {
+            if (!protectedScreens.remove(args.lease)) closedEarly.add(args.lease)
+            if (protectedScreens.isEmpty()) activity.window.clearFlags(FLAG_SECURE)
+            invoke.resolve()
+          }
+        })
+      }
+    }
+  }
 
   /** Whether passkeys can work here: Credential Manager needs Android 9 or later. */
   @Command
