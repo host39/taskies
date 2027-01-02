@@ -19,6 +19,7 @@ use taskies_core::{
 };
 use taskies_database::repositories::groups::{GroupKeys, GroupStep};
 use taskies_database::{SqlxRecordRepository, SqlxShareRepository};
+use tracing::instrument::WithSubscriber;
 use uuid::Uuid;
 
 mod support;
@@ -127,6 +128,168 @@ async fn only_the_owner_manages_who_is_in_a_list(pool: PgPool) {
 #[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn editors_change_tasks_for_everyone(pool: PgPool) {
     world(pool).await.checks_editing().await;
+}
+
+#[derive(Clone, Default)]
+struct Statements(Arc<AtomicUsize>);
+
+impl tracing::Subscriber for Statements {
+    fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
+        metadata.target() == "sqlx::query"
+    }
+
+    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::Id {
+        tracing::Id::from_u64(1)
+    }
+
+    fn record(&self, _: &tracing::Id, _: &tracing::span::Record<'_>) {}
+    fn record_follows_from(&self, _: &tracing::Id, _: &tracing::Id) {}
+    fn enter(&self, _: &tracing::Id) {}
+    fn exit(&self, _: &tracing::Id) {}
+
+    fn event(&self, event: &tracing::Event<'_>) {
+        if self.enabled(event.metadata()) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires disposable PostgreSQL"]
+async fn shared_push_statement_count_is_constant_for_one_and_fifty_edits(pool: PgPool) {
+    let [owner, member, _, _] = accounts(&pool).await;
+    share(&pool, owner, "list", member).await;
+    let sync = SyncService::new(Arc::new(SqlxRecordRepository::new(pool)));
+    let original = sync
+        .sync(
+            owner,
+            0,
+            (0..51)
+                .map(|id| task(&format!("task-{id}"), "list"))
+                .collect(),
+        )
+        .await
+        .expect("seed tasks");
+    assert_eq!(original.accepted.len(), 51);
+    let mut edits = original
+        .accepted
+        .into_iter()
+        .map(|seeded| {
+            let mut change = task(&seeded.id, "list");
+            change.source_list = Some("list".to_owned());
+            change.base = Some(seeded.seq);
+            change.updated_at = 2;
+            change.data.as_mut().expect("task")["title"] = json!("Edited by a member");
+            change
+        })
+        .collect::<Vec<_>>();
+    let first = edits.remove(0);
+
+    let single = Statements::default();
+    let result = sync
+        .sync(member, 0, vec![first])
+        .with_subscriber(single.clone())
+        .await
+        .expect("single edit");
+    assert_eq!(result.accepted.len(), 1);
+    let batch = Statements::default();
+    let result = sync
+        .sync(member, result.cursor, edits)
+        .with_subscriber(batch.clone())
+        .await
+        .expect("batch edits");
+    assert_eq!(result.accepted.len(), 50);
+    let single = single.0.load(Ordering::Relaxed);
+    let batch = batch.0.load(Ordering::Relaxed);
+    assert!(single > 0);
+    assert_eq!(single, batch);
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn batched_moves_keep_hidden_conflicts_and_departure_order(pool: PgPool) {
+    let [first, second, member, _] = accounts(&pool).await;
+    share(&pool, first, "source", member).await;
+    share(&pool, second, "destination", member).await;
+    let records = Arc::new(SqlxRecordRepository::new(pool));
+    let sync = SyncService::new(records.clone());
+    let seeded = sync
+        .sync(
+            first,
+            0,
+            ["one", "hidden", "two"]
+                .map(|id| task(id, "source"))
+                .to_vec(),
+        )
+        .await
+        .expect("source records");
+    let hidden = sync
+        .sync(second, 0, vec![task("hidden", "private")])
+        .await
+        .expect("destination record");
+    let hidden_seq = hidden.accepted[0].seq;
+    let changes = seeded
+        .accepted
+        .into_iter()
+        .map(|seeded| {
+            let mut change = task(&seeded.id, "destination");
+            change.source_list = Some("source".to_owned());
+            change.base = Some(seeded.seq);
+            change.updated_at = 2;
+            change.data.as_mut().expect("task")["updatedAt"] = json!(2);
+            change
+        })
+        .collect();
+    let moved = sync.sync(member, 0, changes).await.expect("batch move");
+    assert_eq!(
+        moved
+            .accepted
+            .iter()
+            .map(|row| row.id.as_str())
+            .collect::<Vec<_>>(),
+        ["one", "two"]
+    );
+    assert_eq!(moved.rejected.len(), 1);
+    assert_eq!(moved.rejected[0].id, "hidden");
+    let current = moved.rejected[0].current.as_ref().expect("current source");
+    assert_eq!(
+        current.data.as_ref().expect("source data")["projectId"],
+        "source"
+    );
+    assert!(
+        records
+            .find(first, Kind::Tasks, "hidden")
+            .await
+            .expect("source lookup")
+            .expect("kept source")
+            .data
+            .is_some()
+    );
+    assert_eq!(
+        records
+            .find(second, Kind::Tasks, "hidden")
+            .await
+            .expect("destination lookup")
+            .expect("hidden task")
+            .seq,
+        hidden_seq
+    );
+    for accepted in moved.accepted {
+        let departure = records
+            .find(first, Kind::Tasks, &accepted.id)
+            .await
+            .expect("source lookup")
+            .expect("departure");
+        let arrival = records
+            .find(second, Kind::Tasks, &accepted.id)
+            .await
+            .expect("destination lookup")
+            .expect("arrival");
+        assert!(departure.data.is_none());
+        assert!(departure.seq < arrival.seq);
+        assert_eq!(arrival.seq, accepted.seq);
+        assert_eq!(arrival.data.expect("task")["projectId"], "destination");
+    }
 }
 
 #[sqlx::test(migrations = false)]
