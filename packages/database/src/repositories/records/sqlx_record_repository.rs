@@ -1,5 +1,5 @@
 //! `sqlx` implementation of the core [`RecordRepository`]: one transaction per sync request,
-//! serialized per user with a transaction-scoped advisory lock, `seq` from the global
+//! ordered against writes with transaction-scoped advisory locks. `seq` comes from the global
 //! `records_seq` sequence.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -23,6 +23,12 @@ use crate::types::DbPool;
 /// The first key of the two-key advisory locks that serialize one user's sync requests
 /// (`"task"` in ASCII). Two-key locks never collide with single-key ones such as rsauth's.
 const LOCK_CLASS: i32 = 0x7461_736b;
+
+#[derive(Clone, Copy)]
+enum AccountLock {
+    Shared,
+    Exclusive,
+}
 
 #[derive(Clone)]
 pub struct SqlxRecordRepository {
@@ -65,15 +71,22 @@ impl SqlxRecordRepository {
         user: Uuid,
         groups: &[String],
         users: &[Uuid],
+        lock: AccountLock,
         key: &'static str,
     ) -> DomainResult<(Transaction<'static, Postgres>, HashMap<String, VaultStatus>)> {
         let mut transaction = self.pool.begin().await.map_err(query_error(key))?;
+        if matches!(lock, AccountLock::Shared) {
+            sqlx::query("SET TRANSACTION READ ONLY")
+                .execute(&mut *transaction)
+                .await
+                .map_err(query_error(key))?;
+        }
         // Group changes and record writes must take these locks in the same order.
         let held = match &self.group_keys {
             Some(port) if !groups.is_empty() => port.hold(&mut transaction, user, groups).await?,
             _ => HashMap::new(),
         };
-        lock_users(&mut transaction, users)
+        lock_accounts(&mut transaction, users, lock)
             .await
             .map_err(|error| lock_error(key, error))?;
         Ok((transaction, held))
@@ -82,6 +95,7 @@ impl SqlxRecordRepository {
         &self,
         user: Uuid,
         groups: &[String],
+        lock: AccountLock,
     ) -> DomainResult<(Transaction<'static, Postgres>, HashMap<String, VaultStatus>)> {
         let failed = query_error("database.records.begin.failed");
         // Joining a list takes the user's lock, so the owners read under it are final. They are
@@ -93,7 +107,7 @@ impl SqlxRecordRepository {
             let mut users = known.clone();
             users.push(user);
             let (mut transaction, group_keys) = self
-                .start(user, groups, &users, "database.records.begin.failed")
+                .start(user, groups, &users, lock, "database.records.begin.failed")
                 .await?;
             let current = owners(&mut transaction, user).await.map_err(failed)?;
             if current.iter().all(|owner| known.contains(owner)) {
@@ -125,17 +139,27 @@ pub(crate) async fn lock_users(
     connection: &mut PgConnection,
     users: &[Uuid],
 ) -> Result<(), sqlx::Error> {
+    lock_accounts(connection, users, AccountLock::Exclusive).await
+}
+
+async fn lock_accounts(
+    connection: &mut PgConnection,
+    users: &[Uuid],
+    lock: AccountLock,
+) -> Result<(), sqlx::Error> {
     // Bound time waiting on this connection, then reset automatically at transaction end.
     sqlx::query("SET LOCAL lock_timeout = '2s'")
         .execute(&mut *connection)
         .await?;
     sqlx::query(
-        "SELECT pg_advisory_xact_lock($1, key) FROM (
+        "SELECT CASE WHEN $3 THEN pg_advisory_xact_lock_shared($1, key)
+                     ELSE pg_advisory_xact_lock($1, key) END FROM (
            SELECT DISTINCT hashtext(id::text) AS key FROM UNNEST($2::uuid[]) AS id ORDER BY key
          ) AS keys",
     )
     .bind(LOCK_CLASS)
     .bind(users)
+    .bind(matches!(lock, AccountLock::Shared))
     .execute(connection)
     .await?;
     Ok(())
@@ -216,7 +240,9 @@ impl RecordRepository for SqlxRecordRepository {
 
     async fn begin_restore(&self, user: Uuid) -> DomainResult<Box<dyn RecordTransaction>> {
         let key = "database.records.restore.failed";
-        let (mut transaction, _) = self.start(user, &[], &[user], key).await?;
+        let (mut transaction, _) = self
+            .start(user, &[], &[user], AccountLock::Exclusive, key)
+            .await?;
         sqlx::query("SET LOCAL statement_timeout = '2min'")
             .execute(&mut *transaction)
             .await
@@ -230,7 +256,13 @@ impl RecordRepository for SqlxRecordRepository {
 
     async fn begin_job(&self, user: Uuid, groups: &[String]) -> DomainResult<SharedTransaction> {
         let (transaction, held) = self
-            .start(user, groups, &[user], "database.records.begin.failed")
+            .start(
+                user,
+                groups,
+                &[user],
+                AccountLock::Exclusive,
+                "database.records.begin.failed",
+            )
             .await?;
         Ok((
             Box::new(SqlxRecordTransaction {
@@ -243,7 +275,9 @@ impl RecordRepository for SqlxRecordRepository {
     }
 
     async fn begin_shared(&self, user: Uuid, groups: &[String]) -> DomainResult<SharedTransaction> {
-        let (transaction, held) = self.start_shared(user, groups).await?;
+        let (transaction, held) = self
+            .start_shared(user, groups, AccountLock::Exclusive)
+            .await?;
         Ok((
             Box::new(SqlxRecordTransaction {
                 transaction,
@@ -252,6 +286,15 @@ impl RecordRepository for SqlxRecordRepository {
             }),
             held,
         ))
+    }
+
+    async fn begin_pull(&self, user: Uuid) -> DomainResult<Box<dyn RecordTransaction>> {
+        let (transaction, _) = self.start_shared(user, &[], AccountLock::Shared).await?;
+        Ok(Box::new(SqlxRecordTransaction {
+            transaction,
+            user,
+            quota: self.quota,
+        }))
     }
 
     async fn begin_vault_job(
@@ -271,10 +314,17 @@ impl RecordRepository for SqlxRecordRepository {
             )
         })?;
         let (mut transaction, held) = if shared {
-            self.start_shared(user, groups).await?
-        } else {
-            self.start(user, groups, &[user], "database.records.begin.failed")
+            self.start_shared(user, groups, AccountLock::Exclusive)
                 .await?
+        } else {
+            self.start(
+                user,
+                groups,
+                &[user],
+                AccountLock::Exclusive,
+                "database.records.begin.failed",
+            )
+            .await?
         };
         let Some(checked) = checker.check_job(&mut transaction, job).await? else {
             return Ok(None);
@@ -317,7 +367,9 @@ impl RecordRepository for SqlxRecordRepository {
 
     async fn clear(&self, user: Uuid) -> DomainResult<u64> {
         let key = "database.records.clear.failed";
-        let (mut transaction, _) = self.start(user, &[], &[user], key).await?;
+        let (mut transaction, _) = self
+            .start(user, &[], &[user], AccountLock::Exclusive, key)
+            .await?;
         let deleted = sqlx::query("DELETE FROM records WHERE user_id = $1")
             .bind(user)
             .execute(&mut *transaction)

@@ -45,6 +45,11 @@ pub trait RecordRepository: Send + Sync {
     /// user can access and stay current until the transaction ends.
     async fn begin_shared(&self, user: Uuid, groups: &[String]) -> DomainResult<SharedTransaction>;
 
+    /// Reads the same ordered view as `begin_shared`. Pulls can share locks with other pulls.
+    async fn begin_pull(&self, user: Uuid) -> DomainResult<Box<dyn RecordTransaction>> {
+        Ok(self.begin_shared(user, &[]).await?.0)
+    }
+
     /// Hold the named groups before locking only this owner for a Milestones job.
     /// The job must confirm both the key ID and private status (epoch zero) before
     /// using a list key. Sharing can change the epoch while keeping the same key.
