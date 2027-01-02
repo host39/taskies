@@ -236,7 +236,7 @@ fn reads_refusals() {
     assert!(account::read_refusal(b"not msgpack").is_none());
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CollectionInTest {
     collection_type: ByteBuf,
@@ -346,29 +346,54 @@ fn renames_task_lists() {
     let account_key = [3; KEY_SIZE];
     let (mut stored, key) = stored_list(&account_key);
     let mut fill = counter();
+    let account = account::account_keys(&account_key);
+    let list_keys =
+        crate::item::collection_keys(&account, &stored.collection_key, &stored.collection_type)
+            .unwrap();
+    let keys = crate::item::keys(&list_keys, &stored.item).unwrap();
+    let metadata = rmpv::Value::Map(vec![
+        (rmpv::Value::from("name"), rmpv::Value::from("Errands")),
+        (rmpv::Value::from("color"), rmpv::Value::from("#ff0000")),
+        (
+            rmpv::Value::from("description"),
+            rmpv::Value::from("Shared shopping list"),
+        ),
+        (
+            rmpv::Value::from("custom"),
+            rmpv::Value::Binary(vec![1, 2, 3]),
+        ),
+    ]);
+    stored.item.content =
+        crate::item::seal(&keys, &stored.item.uid, &metadata, &[], false, &mut fill).unwrap();
     let details = Details {
         name: "Shopping",
         color: None,
         mtime: 2,
     };
+    let source = collection::read_lists(&account_key, &listing(stored.clone(), 1))
+        .unwrap()
+        .lists[0]
+        .sealed_item
+        .clone()
+        .unwrap();
     let etag = stored.item.content.uid.clone();
-    let upload = collection::update_body(
-        &account_key,
-        &key,
-        &stored.item.uid,
-        &etag,
-        details,
-        &mut fill,
-    )
-    .unwrap();
+    let upload =
+        collection::update_body(&account_key, &key, &source, details, false, &mut fill).unwrap();
     let batch: BatchIn = wire::decode(&upload.body).unwrap();
     let item = batch.items.into_iter().next().unwrap();
     assert_eq!(item.etag.as_deref(), Some(etag.as_str()));
     assert_eq!(item.content.uid, upload.etag);
+    let updated = crate::item::meta(&keys, &item).unwrap();
+    let decoded: rmpv::Value = wire::decode(&updated).unwrap();
+    assert_eq!(
+        decoded["description"].as_str(),
+        Some("Shared shopping list")
+    );
+    assert_eq!(decoded["custom"], rmpv::Value::Binary(vec![1, 2, 3]));
     stored.item = item;
     let lists = collection::read_lists(&account_key, &listing(stored, 2)).unwrap();
     assert_eq!(lists.lists[0].name, "Shopping");
-    assert_eq!(lists.lists[0].color, None);
+    assert_eq!(lists.lists[0].color.as_deref(), Some("#ff0000"));
 }
 
 const TODO: &str =

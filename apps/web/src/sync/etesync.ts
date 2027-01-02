@@ -51,6 +51,7 @@ import { etesyncKey } from "@web/sync/passphrase/stretch";
 import { accountRequest } from "@web/sync/request";
 import {
   type Adapter,
+  type CurrentChange,
   type Fetch,
   type Outgoing,
   type RunInput,
@@ -82,16 +83,29 @@ export type EteList = {
   name: string;
   color?: string;
   readOnly?: boolean;
+  sealedItem?: string;
   state: SyncState;
 };
 
-/** What an EteSync account keeps in `state`: the lists and the `stoken` of the list listing. */
-export type EtesyncState = { stoken?: string; lists: EteList[] };
+type NewList = { list: EteList; body: number[] };
+
+export type EtesyncState = {
+  stoken?: string;
+  lists: EteList[];
+  creating?: NewList[];
+  moveConflicts?: Record<string, string>;
+};
 
 export function readState(state: unknown): EtesyncState {
   const read = state as Partial<EtesyncState> | null;
-  const lists = Array.isArray(read?.lists) ? read.lists : [];
-  return typeof read?.stoken === "string" ? { stoken: read.stoken, lists } : { lists };
+  return {
+    ...(typeof read?.stoken === "string" ? { stoken: read.stoken } : {}),
+    lists: Array.isArray(read?.lists) ? read.lists : [],
+    ...(Array.isArray(read?.creating) ? { creating: read.creating } : {}),
+    ...(read?.moveConflicts && typeof read.moveConflicts === "object"
+      ? { moveConflicts: read.moveConflicts }
+      : {}),
+  };
 }
 
 export function readSecret(secret: string | undefined): EtesyncSecret | undefined {
@@ -243,27 +257,11 @@ export async function connect(
   return login(client, url, username, (salt) => etesyncKey(salt, password));
 }
 
-/** The uploads for one list: tasks of its project, and deletions of tasks it holds. */
-function uploads(
-  pending: Outgoing[],
-  state: SyncState,
-  projectId: string
-): { entry: Outgoing["entry"]; change: { taskId: string; task?: Task } }[] {
-  const known = new Set(Object.values(state.items).map((item) => item.taskId));
-  return pending.flatMap(({ entry, data }) => {
-    const task = data as Task | null;
-    if (task && task.projectId === projectId) {
-      return [{ entry, change: { taskId: entry.record, task } }];
-    }
-    return known.has(entry.record) ? [{ entry, change: { taskId: entry.record } }] : [];
-  });
+function taskIds(state: SyncState): Set<string> {
+  return new Set(Object.values(state.items).map((item) => item.taskId));
 }
 
-/** A task change of a project whose list could not be made: it waits for the next run. */
-function held(kind: string, data: unknown, waiting: Set<string>): boolean {
-  const project = (data as Task | null)?.projectId;
-  return kind === "tasks" && project !== undefined && waiting.has(project);
-}
+type TaskChange = { taskId: string; task?: Task };
 
 /** An item as CalDAV's merge reads a resource. */
 function resource(item: EtesyncItem): DavResponse {
@@ -327,7 +325,10 @@ export class EtesyncAdapter implements Adapter {
     private readonly id: () => string = newId
   ) {}
 
-  async run({ account, secret, changes, snapshot, now }: RunInput): Promise<RunOutput> {
+  async run(
+    { account, secret, changes, snapshot, now }: RunInput,
+    current: CurrentChange = () => true
+  ): Promise<RunOutput> {
     const stored = readSecret(secret);
     if (!stored) throw new SyncError("Sign in to EteSync again to sync.", "signedOut");
     await Promise.all([loadEtesync(), loadCaldav()]);
@@ -342,39 +343,100 @@ export class EtesyncAdapter implements Adapter {
       now,
     };
     const start = readState(account.state);
-    const listed = await this.listing(context, account, start.stoken);
-    const lists = this.reconcile(start.lists, listed, snapshot, account.id, context);
-    const waiting = await this.prepare(context, lists, snapshot.projects, account.id);
-
-    const pending = changes.filter(({ entry }) => entry.kind === "tasks");
-    const uploading = new Set<string>();
+    const since = start.lists.some((list) => !list.sealedItem) ? undefined : start.stoken;
+    const listed = await this.listing(context, account, since);
+    const lists = this.reconcile(start, listed, snapshot, account.id, context);
+    const { waiting, creating, staged } = await this.prepare(
+      context,
+      lists,
+      snapshot.projects,
+      account.id,
+      start.creating ?? []
+    );
+    const pending = new Map(
+      changes
+        .filter(({ entry }) => entry.kind === "tasks")
+        .map(({ entry, data }) => [entry.record, { entry, task: data as Task | null }])
+    );
+    const pendingIds = [...pending.keys()];
+    const moveConflicts = new Map(
+      Object.entries(start.moveConflicts ?? {}).filter(([id, source]) => {
+        const task = pending.get(id)?.task;
+        return task && task.projectId !== source;
+      })
+    );
     const synced: EteList[] = [];
     for (const list of lists) {
-      const project = snapshot.projects.find((row) => row.id === list.projectId);
-      const added = context.remote.projects?.put?.some((row) => row.id === list.projectId);
-      // A project moved out of the account leaves its list on the server as it is.
-      if (project?.account !== account.id && !added) continue;
-      synced.push(
-        await this.syncList(context, list, project, {
-          pending,
-          done,
-          pendingIds: pending.map(({ entry }) => entry.record),
-          tasks: snapshot.tasks,
-          uploading,
-        })
+      const received = context.remote.projects?.put?.find((row) => row.id === list.projectId) as
+        | Project
+        | undefined;
+      const project = received ?? snapshot.projects.find((row) => row.id === list.projectId);
+      if (project?.account !== account.id) continue;
+      const patched = await this.patch(context, list, project);
+      const state = await this.pull(
+        {
+          ...context,
+          done: (id) => {
+            const change = pending.get(id);
+            if (change && (!change.task || change.task.projectId === list.projectId)) {
+              context.done(id);
+            }
+          },
+        },
+        patched,
+        {
+          mapping: () => this.mapping(context, list),
+          local: snapshot.tasks.filter((task) => task.projectId === list.projectId),
+          pending: pendingIds,
+          moved: (id) => {
+            const task = pending.get(id)?.task;
+            return task !== null && task !== undefined && task.projectId !== list.projectId;
+          },
+          conflict: (id) => moveConflicts.set(id, list.projectId),
+        }
       );
+      synced.push({ ...patched, state });
     }
 
-    // Other kinds have no EteSync form and stay on the device; a failed upload, and the tasks of
-    // a project whose list could not be made, wait for the next run.
-    for (const { entry, data } of changes) {
-      if (!uploading.has(entry.id) && !held(entry.kind, data, waiting)) done.add(entry.id);
+    const settled = new Set(done);
+    const result = await this.writeChanges(
+      context,
+      synced,
+      pending,
+      snapshot.tasks,
+      current,
+      settled,
+      moveConflicts
+    );
+    const destinations = new Set(synced.map((list) => list.projectId));
+    for (const { entry } of changes) {
+      if (entry.kind !== "tasks") {
+        done.add(entry.id);
+        continue;
+      }
+      const task = pending.get(entry.record)?.task;
+      if (result.remaining.has(entry.record) || (task && waiting.has(task.projectId))) {
+        done.delete(entry.id);
+      } else if (!task || !destinations.has(task.projectId) || result.written.has(entry.record)) {
+        done.add(entry.id);
+      } else {
+        done.delete(entry.id);
+      }
     }
-    const state: EtesyncState = listed.stoken
-      ? { stoken: listed.stoken, lists: synced }
-      : { lists: synced };
+    if (moveConflicts.size) {
+      context.warnings.push(
+        "A task changed in its original list during a move. Its server copy was kept. Review the original list before moving the task back."
+      );
+    }
+    const state: EtesyncState = {
+      ...(listed.stoken ? { stoken: listed.stoken } : {}),
+      lists: synced,
+      ...(creating.length ? { creating } : {}),
+      ...(moveConflicts.size ? { moveConflicts: Object.fromEntries(moveConflicts) } : {}),
+    };
     return {
       state,
+      followUp: staged,
       remote: context.remote,
       meta: [],
       done: [...done],
@@ -383,25 +445,29 @@ export class EtesyncAdapter implements Adapter {
     };
   }
 
-  /**
-   * Makes a list for each project that joined the account without one; returns the projects
-   * whose list could not be made.
-   */
   private async prepare(
     context: Run,
     lists: EteList[],
     projects: Project[],
-    account: string
-  ): Promise<Set<string>> {
+    account: string,
+    saved: NewList[]
+  ): Promise<{ waiting: Set<string>; creating: NewList[]; staged: boolean }> {
     const waiting = new Set<string>();
+    const creating: NewList[] = [];
+    let staged = false;
     for (const project of projects) {
       if (project.account !== account || project.inbox) continue;
       if (lists.some((list) => list.projectId === project.id)) continue;
-      const made = await this.create(context, project);
-      if (made) lists.push(made);
-      else waiting.add(project.id);
+      const previous = saved.find(({ list }) => list.projectId === project.id);
+      if (previous && (await this.create(context, previous, project.name))) {
+        lists.push(previous.list);
+        continue;
+      }
+      waiting.add(project.id);
+      creating.push(previous ?? this.stage(context, project));
+      staged ||= previous === undefined;
     }
-    return waiting;
+    return { waiting, creating, staged };
   }
 
   /** The lists changed since `stoken`; an expired token signs in again with the main key. */
@@ -423,50 +489,96 @@ export class EtesyncAdapter implements Adapter {
     }
   }
 
-  /** One list: its name and colour, then its tasks down and up. */
-  private async syncList(
+  private mapping(context: Run, list: EteList): Mapping {
+    return { projectId: list.projectId, zone: zone(), labels: context.labels, now: context.now };
+  }
+
+  private async writeChanges(
     context: Run,
-    start: EteList,
-    project: Project | undefined,
-    input: {
-      pending: Outgoing[];
-      done: Set<string>;
-      pendingIds: string[];
-      tasks: Task[];
-      uploading: Set<string>;
+    lists: EteList[],
+    pending: ReadonlyMap<string, { entry: Outgoing["entry"]; task: Task | null }>,
+    tasks: Task[],
+    current: CurrentChange,
+    settled: ReadonlySet<string>,
+    moveConflicts: Map<string, string>
+  ): Promise<{ written: Set<string>; remaining: Set<string> }> {
+    const written = new Set<string>();
+    const remaining = new Set(moveConflicts.keys());
+    const records = new Map(lists.map((list) => [list.uid, taskIds(list.state)]));
+    const copies = new Map<string, number>();
+    for (const ids of records.values()) {
+      for (const id of ids) copies.set(id, (copies.get(id) ?? 0) + 1);
     }
-  ): Promise<EteList> {
-    const list = project ? await this.patch(context, start, project) : start;
-    const mapping = (): Mapping => ({
-      projectId: list.projectId,
-      zone: zone(),
-      labels: context.labels,
-      now: context.now,
-    });
-    let state = await this.pull(context, list, {
-      mapping,
-      local: input.tasks.filter((task) => task.projectId === list.projectId),
-      pending: input.pendingIds,
-    });
-    // A change the pull settled (the server copy was newer) is done: it is not uploaded.
-    const open = input.pending.filter(({ entry }) => !input.done.has(entry.id));
-    const outgoing = uploads(open, state, list.projectId);
-    if (outgoing.length && list.readOnly) {
-      // Nothing can be written to it: the changes stay on this device only.
-      for (const { change } of outgoing) context.done(change.taskId);
-      context.warnings.push(
-        `The task list ${list.name} is read only on the server: changes to its tasks stay on this device.`
-      );
-      return { ...list, state };
+    const byProject = new Map<string, TaskChange[]>();
+    for (const { entry, task } of pending.values()) {
+      if (!task || moveConflicts.has(entry.record)) continue;
+      if (settled.has(entry.id)) {
+        written.add(entry.record);
+        continue;
+      }
+      const updates = byProject.get(task.projectId) ?? [];
+      updates.push({ taskId: entry.record, task });
+      byProject.set(task.projectId, updates);
     }
-    for (const { entry } of outgoing) input.uploading.add(entry.id);
-    state = await this.push(
-      context,
-      { ...list, state },
-      outgoing.map(({ change }) => change),
-      { mapping, tasks: input.tasks }
+
+    for (const list of lists) {
+      const outgoing = byProject.get(list.projectId) ?? [];
+      if (outgoing.length && list.readOnly) {
+        this.readOnly(context, list);
+        for (const { taskId } of outgoing) {
+          const here = records.get(list.uid)?.has(taskId) ? 1 : 0;
+          if ((copies.get(taskId) ?? 0) === here) written.add(taskId);
+        }
+        continue;
+      }
+      list.state = await this.push({ ...context, done: (id) => written.add(id) }, list, outgoing, {
+        mapping: () => this.mapping(context, list),
+        tasks,
+      });
+    }
+
+    // One outbox entry covers both halves of a move. Keep the original until the destination
+    // write succeeds, and keep the entry until every original is gone.
+    for (const list of lists) {
+      const outgoing: TaskChange[] = [];
+      for (const id of records.get(list.uid) ?? []) {
+        const change = pending.get(id);
+        if (!change || change.task?.projectId === list.projectId) continue;
+        if (!change.task && settled.has(change.entry.id)) continue;
+        if ((!change.task || written.has(id)) && current(change.entry)) {
+          outgoing.push({ taskId: id });
+        } else {
+          remaining.add(id);
+        }
+      }
+      if (outgoing.length && list.readOnly) {
+        this.readOnly(context, list);
+        for (const { taskId } of outgoing) {
+          if (pending.get(taskId)?.task) remaining.add(taskId);
+        }
+        continue;
+      }
+      const deleted = new Set<string>();
+      list.state = await this.push({ ...context, done: (id) => deleted.add(id) }, list, outgoing, {
+        mapping: () => this.mapping(context, list),
+        tasks,
+        moving: (id) => Boolean(pending.get(id)?.task),
+        onMoveConflict: (id) => moveConflicts.set(id, list.projectId),
+      });
+      const known = taskIds(list.state);
+      for (const { taskId } of outgoing) {
+        if (!deleted.has(taskId) || (pending.get(taskId)?.task && known.has(taskId))) {
+          remaining.add(taskId);
+        }
+      }
+    }
+    return { written, remaining };
+  }
+
+  private readOnly(context: Run, list: EteList): void {
+    context.warnings.push(
+      `The task list ${list.name} is read only on the server: changes to its tasks stay on this device.`
     );
-    return { ...list, state };
   }
 
   /** Every page of task lists changed since `stoken`. */
@@ -495,7 +607,7 @@ export class EtesyncAdapter implements Adapter {
    * device with its tasks.
    */
   private reconcile(
-    start: EteList[],
+    start: EtesyncState,
     listed: Listed,
     snapshot: RunInput["snapshot"],
     account: string,
@@ -507,11 +619,12 @@ export class EtesyncAdapter implements Adapter {
       ...listed.lists.filter((list) => list.deleted).map((list) => list.uid),
     ]);
     const lists: EteList[] = [];
-    for (const list of start) {
+    for (const list of start.lists) {
       if (gone.has(list.uid)) this.drop(list.projectId, snapshot, context);
       else lists.push(this.renamed(list, byUid.get(list.uid), snapshot, context));
     }
-    const known = new Set(start.map((list) => list.uid));
+    const known = new Set(start.lists.map((list) => list.uid));
+    const creating = new Map((start.creating ?? []).map(({ list }) => [list.uid, list]));
     let order = snapshot.projects.reduce((max, project) => Math.max(max, project.order + 1), 0);
     for (const list of listed.lists) {
       if (known.has(list.uid) || list.deleted) continue;
@@ -520,7 +633,17 @@ export class EtesyncAdapter implements Adapter {
         context.warnings.push(`A task list could not be read: ${list.error}.`);
         continue;
       }
-      lists.push(this.adopt(list, account, order++, context));
+      const saved = creating.get(list.uid);
+      if (saved && saved.key === list.key) {
+        lists.push({
+          ...saved,
+          etag: list.etag,
+          readOnly: list.readOnly,
+          sealedItem: list.sealedItem,
+        });
+      } else {
+        lists.push(this.adopt(list, account, order++, context));
+      }
     }
     return lists;
   }
@@ -532,9 +655,10 @@ export class EtesyncAdapter implements Adapter {
     snapshot: RunInput["snapshot"],
     context: Run
   ): EteList {
-    if (!changed || changed.error || changed.etag === list.etag) return list;
+    if (!changed || changed.error) return list;
+    if (changed.etag === list.etag) return { ...list, sealedItem: changed.sealedItem };
     const project = snapshot.projects.find((row) => row.id === list.projectId);
-    if (project && changed.name && changed.name !== list.name) {
+    if (project?.name === list.name && changed.name && changed.name !== list.name) {
       remoteRow(context.remote, "projects", project.id, {
         ...project,
         name: changed.name,
@@ -544,6 +668,7 @@ export class EtesyncAdapter implements Adapter {
     return {
       ...list,
       etag: changed.etag,
+      sealedItem: changed.sealedItem,
       name: changed.name || list.name,
       readOnly: changed.readOnly,
     };
@@ -559,8 +684,9 @@ export class EtesyncAdapter implements Adapter {
       etag: list.etag,
       key: list.key,
       name: list.name,
-      color: list.color,
+      color: project.color,
       readOnly: list.readOnly,
+      sealedItem: list.sealedItem,
       state: newSyncState(list.uid),
     };
   }
@@ -578,44 +704,65 @@ export class EtesyncAdapter implements Adapter {
     }
   }
 
-  /** Makes the list of a project that joined the account; `undefined` when it failed. */
-  private async create(context: Run, project: Project): Promise<EteList | undefined> {
+  private stage(context: Run, project: Project): NewList {
     const color = project.color ? colorHex(project.color) : undefined;
     const made = createList(context.secret.accountKey, project.name, color, context.now);
+    return {
+      body: Array.from(made.body),
+      list: {
+        projectId: project.id,
+        uid: made.uid,
+        etag: made.etag,
+        key: made.key,
+        name: project.name,
+        color: project.color,
+        state: newSyncState(made.uid),
+      },
+    };
+  }
+
+  private async create(context: Run, prepared: NewList, name: string): Promise<boolean> {
     try {
-      await context.client.call("POST", "collection/", made.body);
+      await context.client.call("POST", "collection/", Uint8Array.from(prepared.body));
+      return true;
     } catch (error) {
       if (error instanceof SyncError && error.status === "signedOut") throw error;
       context.warnings.push(
-        `The task list for ${project.name} could not be made on the server (${error instanceof Error ? error.message : error}). Its tasks stay on this device until it can.`
+        `The task list for ${name} could not be made on the server (${error instanceof Error ? error.message : error}). Its tasks stay on this device until it can.`
       );
-      return undefined;
+      return false;
     }
-    return {
-      projectId: project.id,
-      uid: made.uid,
-      etag: made.etag,
-      key: made.key,
-      name: project.name,
-      color: project.color,
-      state: newSyncState(made.uid),
-    };
   }
 
   /** Renames or recolours a list whose project changed since it was last written. */
   private async patch(context: Run, list: EteList, project: Project): Promise<EteList> {
     const rename = project.name !== list.name;
-    const recolor = list.color !== undefined && project.color !== list.color;
-    if ((!rename && !recolor) || list.readOnly) return list;
+    const localColor = list.color?.startsWith("#") ? undefined : list.color;
+    const recolor = project.color !== localColor;
+    if ((!rename && !recolor) || list.readOnly || !list.sealedItem) return list;
     const color = project.color ? colorHex(project.color) : undefined;
-    const upload = updateList(context.secret.accountKey, list, project.name, color, context.now);
+    const upload = updateList(
+      context.secret.accountKey,
+      list.key,
+      list.sealedItem,
+      project.name,
+      color,
+      context.now,
+      recolor
+    );
     const response = await context.client.send(
       "POST",
       `collection/${list.uid}/item/transaction/`,
       upload.body
     );
     if (response.ok) {
-      return { ...list, etag: upload.etag, name: project.name, color: project.color };
+      return {
+        ...list,
+        etag: upload.etag,
+        name: project.name,
+        color: project.color,
+        sealedItem: undefined,
+      };
     }
     if (response.status === 401) throw refused(401, new Uint8Array());
     log("warn", "web.sync.etesync.rename.failed", { status: response.status });
@@ -628,7 +775,13 @@ export class EtesyncAdapter implements Adapter {
   private async pull(
     context: Run,
     list: EteList,
-    input: { mapping: () => Mapping; local: Task[]; pending: string[] }
+    input: {
+      mapping: () => Mapping;
+      local: Task[];
+      pending: string[];
+      moved: (id: string) => boolean;
+      conflict: (id: string) => void;
+    }
   ): Promise<SyncState> {
     let state = list.state;
     for (;;) {
@@ -653,6 +806,13 @@ export class EtesyncAdapter implements Adapter {
         input.pending,
         input.mapping()
       );
+      for (const [href, entry] of Object.entries(pulled.state.items)) {
+        const previous = state.items[href];
+        if (input.moved(entry.taskId) && previous?.etag !== entry.etag) {
+          input.conflict(entry.taskId);
+        }
+      }
+      pulled.tasks = pulled.tasks.filter((task) => !input.moved(task.id));
       take(pulled, context);
       state = pulled.state;
       if (page.done) return state;
@@ -663,7 +823,12 @@ export class EtesyncAdapter implements Adapter {
     context: Run,
     list: EteList,
     outgoing: { taskId: string; task?: Task }[],
-    input: { mapping: () => Mapping; tasks: Task[] }
+    input: {
+      mapping: () => Mapping;
+      tasks: Task[];
+      moving?: (id: string) => boolean;
+      onMoveConflict?: (id: string) => void;
+    }
   ): Promise<SyncState> {
     let state = list.state;
     if (!outgoing.length) return state;
@@ -690,12 +855,22 @@ export class EtesyncAdapter implements Adapter {
     context: Run,
     list: EteList,
     request: DavRequest,
-    input: { mapping: () => Mapping; tasks: Task[] }
+    input: {
+      mapping: () => Mapping;
+      tasks: Task[];
+      moving?: (id: string) => boolean;
+      onMoveConflict?: (id: string) => void;
+    }
   ): Promise<SyncState> {
     const response = await context.client.send(
       "GET",
       `collection/${list.uid}/item/${encodeURIComponent(request.href)}/`
     );
+    if (response.status === 401) throw refused(401, new Uint8Array());
+    if (!response.ok && response.status !== 404) {
+      context.warnings.push(`A task conflict could not be checked (${response.status}).`);
+      return list.state;
+    }
     let current: DavResponse | null = null;
     if (response.ok) {
       const item = readItem(
@@ -703,7 +878,15 @@ export class EtesyncAdapter implements Adapter {
         list.key,
         new Uint8Array(await response.arrayBuffer())
       );
-      if (!item.deleted && !item.error) current = resource(item);
+      if (item.error || item.uid !== request.href) {
+        context.warnings.push("A task conflict could not be checked.");
+        return list.state;
+      }
+      if (!item.deleted) current = resource(item);
+    }
+    if (current && input.moving?.(request.taskId)) {
+      if (current.etag !== request.ifMatch) input.onMoveConflict?.(request.taskId);
+      return list.state;
     }
     const local = input.tasks.find((task) => task.id === request.taskId) ?? null;
     const resolved = resolveConflict(

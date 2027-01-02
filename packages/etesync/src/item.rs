@@ -8,7 +8,7 @@ use serde_bytes::ByteBuf;
 use crate::crypto::{COLLECTION, Fill, ITEM, Keys};
 use crate::error::EtesyncError;
 use crate::sodium::{self, Hasher};
-use crate::wire::{self, Meta, Revision};
+use crate::wire::{self, Revision};
 
 /// The item format this crate writes.
 pub const VERSION: u8 = 1;
@@ -97,10 +97,10 @@ pub(crate) fn content(keys: &Keys, item: &wire::Item) -> Result<Vec<u8>, Etesync
 }
 
 /// Seals a new revision of an item: the content as one chunk, then the metadata over it.
-pub(crate) fn seal(
+pub(crate) fn seal<T: Serialize>(
     keys: &Keys,
     uid: &str,
-    meta: &Meta,
+    meta: &T,
     content: &[u8],
     deleted: bool,
     fill: Fill,
@@ -117,7 +117,8 @@ pub(crate) fn seal(
             .push((mac, Some(ByteBuf::from(keys.encrypt(&padded, &[], fill)?))));
     }
     let hash = revision_hash(keys, uid, &revision)?;
-    let padded = sodium::pad(&wire::encode(meta), wire::encode(meta).len() + 1);
+    let encoded = wire::encode(meta);
+    let padded = sodium::pad(&encoded, encoded.len() + 1);
     let (tag, sealed) = keys.encrypt_detached(&padded, &hash, fill)?;
     revision.uid = sodium::base64(&tag);
     revision.meta = ByteBuf::from(sealed);

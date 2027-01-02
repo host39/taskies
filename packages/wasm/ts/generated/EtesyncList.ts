@@ -11,7 +11,7 @@ etag: string, deleted: boolean, name: string, color?: string,
 /**
  * The list's key sealed under the account key (Base64), to read and write its items.
  */
-key: string, 
+key: string, sealedItem?: string, 
 /**
  * The user may only read the list.
  */

@@ -673,6 +673,8 @@ Status: **Supported**.
 
 Connect an Etebase 2.0 account and synchronize its accessible task collections as VTODO projects. Account password derivation runs off the interface thread without storing the password, using the Etebase protocol’s 256 MiB Argon2id work. A saved main key and account key can renew an expired session. A changed server password requires signing in again. Pull list renames, removal and departure. Sections, time tracking and files stay local. An edit queued for a read-only collection remains pending with a warning.
 
+A task moved between EteSync projects is written to the destination before its old copy is removed. If a connection drops between the two writes, the move remains queued and the next sync finishes it without creating another destination copy. A concurrent change in the original list leaves the original in place and shows a warning. If a first upload is interrupted after the collection is created, retry uses the same collection and keeps the original project and its local sections. Renaming or recoloring a collection preserves its description and other metadata.
+
 ### F-135 — WebDAV Requirements and Record Format
 
 Status: **Supported**.

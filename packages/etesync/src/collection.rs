@@ -2,6 +2,7 @@
 //! rename and write them, and reading what the server answers. Keys are passed as the account
 //! key and each list's sealed key (`collectionKey`, Base64), as the caller stores them.
 
+use rmpv::Value;
 use serde::{Deserialize, Serialize};
 use serde_bytes::ByteBuf;
 
@@ -34,6 +35,9 @@ pub struct List {
     pub color: Option<String>,
     /// The list's key sealed under the account key (Base64), to read and write its items.
     pub key: String,
+    #[cfg_attr(feature = "ts", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sealed_item: Option<String>,
     /// The user may only read the list.
     pub read_only: bool,
     #[cfg_attr(feature = "ts", ts(optional))]
@@ -128,6 +132,7 @@ pub fn read_lists(account_key: &[u8; KEY_SIZE], bytes: &[u8]) -> Result<Lists, E
                 Ok(meta) => {
                     list.name = meta.name.unwrap_or_default();
                     list.color = meta.color;
+                    list.sealed_item = Some(sodium::base64(&wire::encode(&out.item)));
                 }
                 Err(error) => list.error = Some(error.to_string()),
             }
@@ -196,23 +201,40 @@ pub fn create_body(
 pub fn update_body(
     account_key: &[u8; KEY_SIZE],
     key: &str,
-    uid: &str,
-    etag: &str,
+    stored_item: &str,
     details: Details,
+    recolor: bool,
     fill: Fill,
 ) -> Result<Upload, EtesyncError> {
     let collection = list_keys(account_key, key)?;
+    let previous: wire::Item = wire::decode(&sodium::unbase64(stored_item)?)?;
+    let keys = item::keys(&collection, &previous)?;
+    let bytes = item::meta(&keys, &previous)?;
+    let Value::Map(mut metadata) = wire::decode::<Value>(&bytes)? else {
+        return Err(EtesyncError::format("collection metadata is not a map"));
+    };
+    metadata.retain(|(field, _)| match field.as_str() {
+        Some("name" | "mtime") => false,
+        Some("color") if recolor => false,
+        _ => true,
+    });
+    metadata.push((Value::from("name"), Value::from(details.name)));
+    metadata.push((Value::from("mtime"), Value::from(details.mtime)));
+    if recolor && let Some(color) = details.color {
+        metadata.push((Value::from("color"), Value::from(color)));
+    }
+    let content = item::content(&keys, &previous)?;
     let item = sealed_item(
         &collection,
-        uid,
-        Some(etag),
-        &meta(details),
-        &[],
+        &previous.uid,
+        Some(&previous.content.uid),
+        &Value::Map(metadata),
+        &content,
         false,
         fill,
     )?;
     Ok(Upload {
-        uid: uid.to_owned(),
+        uid: previous.uid,
         etag: item.content.uid.clone(),
         body: wire::encode(&Batch {
             items: vec![&item],
@@ -301,11 +323,11 @@ pub fn item_body(
     })
 }
 
-fn sealed_item(
+fn sealed_item<T: Serialize>(
     collection: &Keys,
     uid: &str,
     etag: Option<&str>,
-    meta: &Meta,
+    meta: &T,
     content: &[u8],
     deleted: bool,
     fill: Fill,

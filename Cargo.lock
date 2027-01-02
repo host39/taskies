@@ -2904,6 +2904,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "rmpv"
+version = "1.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7a4e1d4b9b938a26d2996af33229f0ca0956c652c1375067f0b45291c1df8417"
+dependencies = [
+ "rmp",
+ "serde",
+ "serde_bytes",
+]
+
+[[package]]
 name = "roxmltree"
 version = "0.21.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4152,6 +4163,7 @@ dependencies = [
  "data-encoding",
  "ed25519-dalek",
  "rmp-serde",
+ "rmpv",
  "serde",
  "serde_bytes",
  "thiserror 2.0.24",
