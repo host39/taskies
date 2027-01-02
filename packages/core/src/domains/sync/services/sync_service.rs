@@ -18,7 +18,9 @@ use crate::domains::sync::repositories::{
     OpenAccount, RecordRepository, SharedTransaction, Status, Vaults,
 };
 use crate::domains::sync::services::occurrences::preserve_receipt;
-use crate::domains::sync::services::shared_lists::{Outcome, Route, SharedLists, seen};
+use crate::domains::sync::services::shared_lists::{
+    Route, RoutedWrites, SharedLists, apply_routes, seen,
+};
 use crate::shared::errors::{DomainError, DomainResult};
 
 /// A pushed record with an optional absence precondition.
@@ -363,10 +365,9 @@ impl SyncService {
 
         let mut writes = Vec::new();
         let mut revived = Vec::new();
-        let mut accepted = Vec::new();
-        // Seqs the device need not pull: it holds what they stand for.
-        let mut known = Vec::new();
-        for (kind, mut change, create_if_missing) in valid {
+        let mut routed = Vec::new();
+        let mut refused = Vec::new();
+        for (position, (kind, mut change, create_if_missing)) in valid.into_iter().enumerate() {
             let current = stored.get(&(kind, change.id.clone()));
             let route = lists.route(kind, &change, current, create_if_missing);
             // Without a vault port (tests of the other rules) nothing is encrypted.
@@ -379,14 +380,17 @@ impl SyncService {
                 _ => Ok(()),
             };
             if let Err(refusal) = admitted {
-                rejected.push(Rejected {
-                    kind: change.kind,
-                    id: change.id,
-                    reason: Reason::Invalid,
-                    message: Some(refusal.to_string()),
-                    code: Some(refusal.code()),
-                    current: None,
-                });
+                refused.push((
+                    position,
+                    Rejected {
+                        kind: change.kind,
+                        id: change.id,
+                        reason: Reason::Invalid,
+                        message: Some(refusal.to_string()),
+                        code: Some(refusal.code()),
+                        current: None,
+                    },
+                ));
                 continue;
             }
             // An owner task can also move into a joined list. Protect the
@@ -395,13 +399,7 @@ impl SyncService {
             if let Some(route) = route
                 && (!stale_receipt || route.refused())
             {
-                match route.apply(transaction.as_mut(), change).await? {
-                    Outcome::Accepted { change, seqs } => {
-                        accepted.push(change);
-                        known.extend(seqs);
-                    }
-                    Outcome::Rejected(refused) => rejected.push(refused),
-                }
+                routed.push((position, route, change));
                 continue;
             }
             let verdict = if stale_receipt || (create_if_missing && current.is_some()) {
@@ -424,17 +422,28 @@ impl SyncService {
                         updated_at: change.updated_at,
                     });
                 }
-                Verdict::Conflict => rejected.push(Rejected {
-                    kind: change.kind,
-                    id: change.id,
-                    reason: Reason::Conflict,
-                    message: None,
-                    code: None,
-                    current: current.cloned(),
-                }),
+                Verdict::Conflict => refused.push((
+                    position,
+                    Rejected {
+                        kind: change.kind,
+                        id: change.id,
+                        reason: Reason::Conflict,
+                        message: None,
+                        code: None,
+                        current: current.cloned(),
+                    },
+                )),
             }
         }
 
+        let RoutedWrites {
+            mut accepted,
+            rejected: routed_refusals,
+            mut known,
+        } = apply_routes(transaction.as_mut(), routed).await?;
+        refused.extend(routed_refusals);
+        refused.sort_unstable_by_key(|(position, _)| *position);
+        rejected.extend(refused.into_iter().map(|(_, change)| change));
         let seqs = if writes.is_empty() {
             Vec::new()
         } else {

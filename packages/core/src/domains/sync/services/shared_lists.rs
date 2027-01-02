@@ -2,7 +2,7 @@
 //! records of a shared list live in the owner's account, so such a change is checked against the
 //! caller's role there and written there.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde_json::Value;
 use uuid::Uuid;
@@ -222,13 +222,137 @@ pub(super) struct Route {
     plan: Plan,
 }
 
-pub(super) enum Outcome {
-    /// `seqs` are the writes the caller's device need not pull.
-    Accepted {
-        change: Accepted,
-        seqs: Vec<i64>,
+#[derive(Default)]
+pub(super) struct RoutedWrites {
+    pub accepted: Vec<Accepted>,
+    pub rejected: Vec<(usize, Rejected)>,
+    pub known: Vec<i64>,
+}
+
+enum Planned {
+    Write {
+        accepted: Accepted,
+        departure: Option<OwnedWrite>,
+        arrival: Option<OwnedWrite>,
     },
-    Rejected(Rejected),
+    Refused(Rejected),
+}
+
+struct OwnedWrite {
+    owner: Option<Uuid>,
+    write: Write,
+    known: bool,
+}
+
+impl OwnedWrite {
+    fn new(
+        owner: Option<Uuid>,
+        kind: Kind,
+        change: &Change,
+        data: Option<Value>,
+        known: bool,
+    ) -> Self {
+        Self {
+            owner,
+            known,
+            write: Write {
+                kind,
+                id: change.id.clone(),
+                data,
+                updated_at: change.updated_at,
+            },
+        }
+    }
+}
+
+type OwnerWrites = BTreeMap<Option<Uuid>, Vec<(usize, OwnedWrite)>>;
+
+pub(super) async fn apply_routes(
+    transaction: &mut dyn RecordTransaction,
+    routes: Vec<(usize, Route, Change)>,
+) -> DomainResult<RoutedWrites> {
+    let mut keys = BTreeMap::<Uuid, Vec<Key>>::new();
+    for (_, route, change) in &routes {
+        if let Some(owner) = route.hidden_owner() {
+            keys.entry(owner)
+                .or_default()
+                .push((route.kind, change.id.clone()));
+        }
+    }
+    let mut hidden = HashMap::new();
+    for (owner, keys) in keys {
+        for record in transaction.lock_in(owner, &keys).await? {
+            hidden.insert((owner, record.kind, record.id.clone()), record);
+        }
+    }
+
+    let mut result = RoutedWrites::default();
+    let mut departures = OwnerWrites::new();
+    let mut arrivals = OwnerWrites::new();
+    for (position, route, change) in routes {
+        let hidden = route
+            .hidden_owner()
+            .and_then(|owner| hidden.get(&(owner, route.kind, change.id.clone())));
+        match route.plan(change, hidden)? {
+            Planned::Refused(rejected) => result.rejected.push((position, rejected)),
+            Planned::Write {
+                accepted,
+                departure,
+                arrival,
+            } => {
+                let position = result.accepted.len();
+                if let Some(write) = departure {
+                    departures
+                        .entry(write.owner)
+                        .or_default()
+                        .push((position, write));
+                }
+                if let Some(write) = arrival {
+                    arrivals
+                        .entry(write.owner)
+                        .or_default()
+                        .push((position, write));
+                }
+                result.accepted.push(accepted);
+            }
+        }
+    }
+    // A move's departure must get its sequence before its arrival so the source cannot win.
+    result.write(transaction, departures).await?;
+    result.write(transaction, arrivals).await?;
+    Ok(result)
+}
+
+impl RoutedWrites {
+    async fn write(
+        &mut self,
+        transaction: &mut dyn RecordTransaction,
+        grouped: OwnerWrites,
+    ) -> DomainResult<()> {
+        for (owner, batch) in grouped {
+            let (receipts, writes): (Vec<_>, Vec<_>) = batch
+                .into_iter()
+                .map(|(position, write)| ((position, write.known), write.write))
+                .unzip();
+            let seqs = match owner {
+                Some(owner) => transaction.write_in(owner, &writes).await?,
+                None => transaction.write(&writes).await?,
+            };
+            if seqs.len() != receipts.len() {
+                return Err(DomainError::internal(
+                    "sync.shared.write.missing",
+                    "Wrong number of written revisions",
+                ));
+            }
+            for ((position, known), seq) in receipts.into_iter().zip(seqs) {
+                self.accepted[position].seq = seq;
+                if known {
+                    self.known.push(seq);
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Route {
@@ -244,13 +368,21 @@ impl Route {
         }
     }
 
-    /// Writes the change where it belongs. The caller's role was checked by
-    /// [`SharedLists::route`].
-    pub(super) async fn apply(
-        self,
-        transaction: &mut dyn RecordTransaction,
-        mut change: Change,
-    ) -> DomainResult<Outcome> {
+    fn hidden_owner(&self) -> Option<Uuid> {
+        let Plan::Write {
+            source,
+            into: Some(target),
+        } = &self.plan
+        else {
+            return None;
+        };
+        match source {
+            Source::Shared(owner, _) if owner == target => None,
+            _ => Some(*target),
+        }
+    }
+
+    fn plan(self, mut change: Change, hidden: Option<&Record>) -> DomainResult<Planned> {
         let kind = self.kind;
         let (source, into) = match self.plan {
             Plan::Refuse { current, message } => {
@@ -278,59 +410,42 @@ impl Route {
             if exact && change.base != Some(record.seq) {
                 return Ok(rejected(kind, &change, source.current(), None));
             }
-            let seq = write(
-                transaction,
-                Some(target),
-                kind,
-                &change,
-                change.data.clone(),
-            )
-            .await?;
             let same = sent.is_some_and(|sent| held(kind, &sent, change.data.as_ref()));
-            return Ok(accepted(kind, change, seq, same, Vec::new(), false));
+            let data = change.data.take();
+            let arrival = OwnedWrite::new(Some(target), kind, &change, data, same);
+            return Ok(accepted(kind, change, None, Some(arrival), false));
         }
 
         let mut revived = false;
-        if let Some(owner) = into {
-            // The owner may have a record with this id that the caller cannot see: one in
-            // another list, or a deleted one.
-            let hidden = transaction
-                .lock_in(owner, &[(kind, change.id.clone())])
-                .await?
-                .into_iter()
-                .next();
-            if let Some(hidden) = hidden {
-                let lost = matches!(source, Source::New)
-                    && judge(&change, Some(&hidden)) == Verdict::Conflict;
-                if hidden.data.is_some() || lost {
-                    return Ok(rejected(kind, &change, source.current(), None));
-                }
-                revived = matches!(source, Source::New) && change.base != Some(hidden.seq);
+        if let Some(hidden) = hidden {
+            // The destination may contain a record this member cannot see.
+            let lost =
+                matches!(source, Source::New) && judge(&change, Some(hidden)) == Verdict::Conflict;
+            if hidden.data.is_some() || lost {
+                return Ok(rejected(kind, &change, source.current(), None));
             }
+            revived = matches!(source, Source::New) && change.base != Some(hidden.seq);
         }
 
-        // A move: the record goes from where it was first, then arrives.
-        let gone = match source {
-            Source::Own(_) => Some(write(transaction, None, kind, &change, None).await?),
+        let departure = match source {
+            Source::Own(_) => Some(OwnedWrite::new(None, kind, &change, None, true)),
             Source::Shared(owner, _) => {
-                Some(write(transaction, Some(owner), kind, &change, None).await?)
+                Some(OwnedWrite::new(Some(owner), kind, &change, None, true))
             }
             Source::New => None,
         };
-        let seqs: Vec<i64> = gone.into_iter().collect();
-        let Some(mut data) = change.data.take() else {
-            let seq = seqs.first().copied().unwrap_or_default();
-            return Ok(accepted(kind, change, seq, true, seqs, false));
+        let Some(sent) = change.data.take() else {
+            return Ok(accepted(kind, change, departure, None, false));
         };
-        let sent = data.clone();
-        if into.is_some() {
-            data = stored_change(kind, &sent, None)?;
-        }
-        let mut data = Some(data);
+        let mut data = Some(if into.is_some() {
+            stored_change(kind, &sent, None)?
+        } else {
+            sent.clone()
+        });
         preserve_receipt(kind, &mut data, None);
         let same = into.is_none() || held(kind, &sent, data.as_ref());
-        let seq = write(transaction, into, kind, &change, data).await?;
-        Ok(accepted(kind, change, seq, same, seqs, revived))
+        let arrival = OwnedWrite::new(into, kind, &change, data, same);
+        Ok(accepted(kind, change, departure, Some(arrival), revived))
     }
 }
 
@@ -346,47 +461,22 @@ fn held(kind: Kind, sent: &Value, stored: Option<&Value>) -> bool {
     stored.and_then(|data| member_view(kind, data)).as_ref() == Some(sent)
 }
 
-async fn write(
-    transaction: &mut dyn RecordTransaction,
-    owner: Option<Uuid>,
-    kind: Kind,
-    change: &Change,
-    data: Option<Value>,
-) -> DomainResult<i64> {
-    let writes = [Write {
-        kind,
-        id: change.id.clone(),
-        data,
-        updated_at: change.updated_at,
-    }];
-    let seqs = match owner {
-        Some(owner) => transaction.write_in(owner, &writes).await?,
-        None => transaction.write(&writes).await?,
-    };
-    seqs.into_iter()
-        .next()
-        .ok_or_else(|| DomainError::internal("sync.shared.write.missing", change.id.clone()))
-}
-
 fn accepted(
     kind: Kind,
     change: Change,
-    seq: i64,
-    held: bool,
-    mut seqs: Vec<i64>,
+    departure: Option<OwnedWrite>,
+    arrival: Option<OwnedWrite>,
     revived: bool,
-) -> Outcome {
-    if held {
-        seqs.push(seq);
-    }
-    Outcome::Accepted {
-        change: Accepted {
+) -> Planned {
+    Planned::Write {
+        accepted: Accepted {
             kind,
             id: change.id,
-            seq,
+            seq: 0,
             revived,
         },
-        seqs,
+        departure,
+        arrival,
     }
 }
 
@@ -397,8 +487,8 @@ fn rejected(
     change: &Change,
     current: Option<Record>,
     message: Option<&str>,
-) -> Outcome {
-    Outcome::Rejected(Rejected {
+) -> Planned {
+    Planned::Refused(Rejected {
         kind: change.kind.clone(),
         id: change.id.clone(),
         reason: Reason::Conflict,
