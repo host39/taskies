@@ -632,6 +632,15 @@ impl Run<'_> {
                 Some(parent) => parent.clone(),
                 None => task.parent_id.clone(),
             };
+            if let Some(parent) = parent_id.as_deref().and_then(|id| self.data.task(id).ok())
+                && ((input.project_id.is_some() && parent.project_id != project_id)
+                    || (input.section_id.is_some() && parent.section_id != section_id))
+            {
+                return Err(ToolError::validation(
+                    "The parent is in a different project or section. Set parentId: null to detach the task, or select a parent in the destination.",
+                )
+                .with_field("parentId"));
+            }
             let mut all = self.data.tasks.clone();
             if let Some(slot) = all.iter_mut().find(|item| item.id == task.id) {
                 *slot = task.clone();

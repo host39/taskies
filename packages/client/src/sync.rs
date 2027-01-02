@@ -5,6 +5,8 @@
 //! Every app that runs the tools away from the web app uses it. None reads the database or the
 //! API's services.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use http::Method;
 use rsauth::RETIRED_KEYS_PAGE;
 use rsauth::vault::{
@@ -17,7 +19,7 @@ use taskies_tools::rpc::{Call, Outcome};
 
 use crate::api::Api;
 use crate::error::{BridgeError, BridgeResult};
-use crate::records::{BATCH, Cache, brief};
+use crate::records::{BATCH, Cache, Pushed, brief};
 
 /// The most pull rounds in one go: a million records at 1,000 a page.
 const ROUNDS: usize = 1_000;
@@ -264,8 +266,11 @@ async fn push(
 ) -> BridgeResult<Vec<String>> {
     let envelope_bytes = json!({ "cursor": i64::MIN, "push": [] }).to_string().len();
     let mut refused = Vec::new();
+    let mut wrote = false;
     for chunk in puts.chunks(BATCH) {
-        let changes = cache.changes(chunk, &mut |bytes: &mut [u8]| server.fill(bytes))?;
+        let changes = cache
+            .changes(chunk, &mut |bytes: &mut [u8]| server.fill(bytes))
+            .map_err(|error| partial_write(wrote, error))?;
         let mut pending = changes.into_iter().peekable();
         let mut start = 0;
         while pending.peek().is_some() {
@@ -274,8 +279,9 @@ async fn push(
             while let Some(change) = pending.peek() {
                 let next_size = change.to_string().len() + 1;
                 if next_size + envelope_bytes > PUSH_BODY_LIMIT {
-                    return Err(BridgeError::Refused(
-                        "A change is too large to sync.".into(),
+                    return Err(partial_write(
+                        wrote,
+                        BridgeError::Refused("A change is too large to sync.".into()),
                     ));
                 }
                 if size + next_size > PUSH_BODY_LIMIT {
@@ -286,16 +292,111 @@ async fn push(
             }
             let end = start + batch.len();
             let body = json!({ "cursor": cache.cursor, "push": batch });
-            let answer = exchange(server, token, &body).await?;
-            let result = cache.settle(&chunk[start..end], &answer)?;
+            let result = push_batch(server, token, cache, &chunk[start..end], &body)
+                .await
+                .map_err(|error| partial_write(wrote, error))?;
+            wrote |= result.refused.len() < end - start;
             refused.extend(result.refused);
             if result.more {
-                pull(server, token, cache).await?;
+                pull(server, token, cache)
+                    .await
+                    .map_err(|error| partial_write(wrote, error))?;
             }
             start = end;
         }
     }
     Ok(refused)
+}
+
+fn partial_write(wrote: bool, error: BridgeError) -> BridgeError {
+    if wrote {
+        BridgeError::WriteUnconfirmed
+    } else {
+        error
+    }
+}
+
+async fn push_batch(
+    server: &impl Api,
+    token: &str,
+    cache: &mut Cache,
+    puts: &[Put],
+    body: &Value,
+) -> BridgeResult<Pushed> {
+    let changes = body["push"].as_array().expect("outgoing changes");
+    match exchange(server, token, body).await {
+        Ok(answer) if reports_each_change(changes, &answer) => cache.settle(puts, &answer),
+        Ok(_)
+        | Err(
+            BridgeError::Network(_)
+            | BridgeError::Refused(_)
+            | BridgeError::Server {
+                status: 408 | 500..=599,
+                ..
+            },
+        ) => {
+            confirm_write(server, token, cache, changes).await?;
+            Ok(Pushed::default())
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn record_key(value: &Value) -> Option<(&str, &str)> {
+    Some((value["kind"].as_str()?, value["id"].as_str()?))
+}
+
+fn reports_each_change(changes: &[Value], answer: &Value) -> bool {
+    let expected: BTreeSet<_> = changes.iter().filter_map(record_key).collect();
+    let reported: BTreeSet<_> = answer["accepted"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|row| row["seq"].as_i64().is_some())
+        .chain(answer["rejected"].as_array().into_iter().flatten())
+        .filter_map(record_key)
+        .collect();
+    expected == reported
+}
+
+async fn confirm_write(
+    server: &impl Api,
+    token: &str,
+    cache: &mut Cache,
+    changes: &[Value],
+) -> BridgeResult<()> {
+    let since = cache.cursor;
+    let mut unconfirmed = BTreeMap::<_, BTreeMap<_, _>>::new();
+    for change in changes {
+        if let Some((kind, id)) = record_key(change) {
+            unconfirmed
+                .entry(kind)
+                .or_default()
+                .insert(id, &change["data"]);
+        }
+    }
+    pull_pages(server, token, cache, |page| {
+        for row in page["pull"].as_array().into_iter().flatten() {
+            if let Some((kind, id)) = record_key(row)
+                && let Some(sent) = unconfirmed.get_mut(kind)
+                && row["seq"].as_i64().is_some_and(|seq| seq > since)
+                // A concurrent edit can carry the same ID with different content.
+                && sent
+                    .get(id)
+                    .copied()
+                    .is_some_and(|data| row.get("data") == Some(data))
+            {
+                sent.remove(id);
+            }
+        }
+    })
+    .await
+    .map_err(|_| BridgeError::WriteUnconfirmed)?;
+    if unconfirmed.values().all(BTreeMap::is_empty) {
+        Ok(())
+    } else {
+        Err(BridgeError::WriteUnconfirmed)
+    }
 }
 
 #[cfg(test)]
@@ -313,9 +414,19 @@ fn id(server: &impl Api) -> String {
 
 /// Pulls every record newer than the cache's cursor.
 async fn pull(server: &impl Api, token: &str, cache: &mut Cache) -> BridgeResult<()> {
+    pull_pages(server, token, cache, |_| {}).await
+}
+
+async fn pull_pages(
+    server: &impl Api,
+    token: &str,
+    cache: &mut Cache,
+    mut observe: impl FnMut(&Value),
+) -> BridgeResult<()> {
     for _ in 0..ROUNDS {
         let before = cache.cursor;
         let answer = exchange(server, token, &json!({ "cursor": before })).await?;
+        observe(&answer);
         if !cache.pull(&answer)? {
             cache.retry();
             return Ok(());
