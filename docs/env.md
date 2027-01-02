@@ -1,11 +1,6 @@
 # Environment Variables
 
-`make setup` copies the samples when the targets are missing:
-
-| App | Sample | Target |
-| --- | --- | --- |
-| API | `apps/api/.env.sample` | `apps/api/.env.local` |
-| Web | `apps/web/.env.example` | `apps/web/.env.local` |
+`make setup` copies `apps/api/.env.sample` to `apps/api/.env.local` if it is missing. The web app gets its API address from the user’s sync account.
 
 Rust binaries read the process environment only. `scripts/with-env.sh <file> <command>` loads a file first (variables already set in the shell win), which is how `make dev`, `make migrate`, `make seed`, and the Postgres tests use `apps/api/.env.local`.
 
@@ -158,7 +153,7 @@ Set `AUTH_READ_CREDENTIALS=true` to let a monitoring client read its account's s
 
 ### Passwords
 
-Password sign-in is OPAQUE only (RFC 9807, rsauth ADR-011): the password never leaves the device. The web app (and the Tauri apps, which run it) and `taskies-mcp login` run rsauth's OPAQUE client, the web app as WebAssembly from `@taskies/wasm/crypto`; the server stores a record it cannot open. Sign-in, sign-up, and a password change take two round trips each (`/api/auth/opaque/{login,register,password}/start`, then `/finish`). There is no classic sign-in that sends the password, and no move from it: accounts from before OPAQUE must be enrolled again (an administrator's `POST /api/admin/users/{id}/enroll` hands out a one-time enrollment token), or registered anew.
+Password sign-in is OPAQUE only (RFC 9807, rsauth ADR-011): the password never leaves the device. The web app (and the Tauri apps, which run it) and `taskies-mcp login` run rsauth's OPAQUE client, the web app as WebAssembly from `@taskies/wasm/crypto`; the server stores a record it cannot open. Sign-in, sign-up, and a password change take two round trips each (`/api/auth/opaque/{login,register,password}/start`, then `/finish`).
 
 Generate `AUTH_OPAQUE_KEY` once per deployment with rsauth's example, from a checkout of rsauth at the commit Taskies pins:
 
@@ -166,7 +161,7 @@ Generate `AUTH_OPAQUE_KEY` once per deployment with rsauth's example, from a che
 cargo run -p rsauth --example opaque-setup
 ```
 
-(`rsauth::opaque::generate_setup()` makes the same.) The value names its suite: `opaque-v1:<base64url>` (rsauth ADR-018); a value without the prefix, or of another suite, stops the startup. A setup made before that change gets the prefix in front, and its records keep working. Keep it in the secret store and give every instance the same value. Every password record depends on it: losing it, or replacing it outright, makes every password fail, and those accounts must be enrolled again; to replace it, [rotate](#rotate-the-setup). The local sample carries a fixed value for development only; staging and production refuse it, also as `AUTH_OPAQUE_KEY_PREVIOUS`.
+(`rsauth::opaque::generate_setup()` makes the same.) The value names its suite: `opaque-v1:<base64url>` (rsauth ADR-018); a value without the prefix, or of another suite, stops the startup. Keep it in the secret store and give every instance the same value. Every password record depends on it: losing it, or replacing it outright, makes every password fail, and those accounts must be enrolled again; to replace it, [rotate](#rotate-the-setup). The local sample carries a fixed value for development only; staging and production refuse it, also as `AUTH_OPAQUE_KEY_PREVIOUS`.
 
 #### Rotate the Setup
 

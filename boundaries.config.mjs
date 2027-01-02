@@ -103,6 +103,14 @@ export default {
       ],
     },
     {
+      name: "http-listener-dependencies",
+      severity: "error",
+      comment:
+        "packages/http implements transport admission and shutdown for the API and hosted MCP. Keep Taskies domain logic and persistence in their own packages.",
+      from: "taskies-http",
+      only: ["axum", "hyper", "hyper-util", "tokio", "tower", "tracing"],
+    },
+    {
       name: "middleware-no-database",
       severity: "error",
       comment: "packages/middleware must not depend on packages/database",
@@ -453,8 +461,7 @@ export default {
     {
       name: "tools-wasm-bindings-only",
       severity: "error",
-      comment:
-        "packages/wasm/tools only binds the MCP tools for the desktop app, as a module of its own loaded on demand",
+      comment: "packages/wasm/tools binds the shared tools on demand for the in-app AI helper",
       from: "taskies-tools-wasm",
       to: [
         "taskies-api",

@@ -128,7 +128,7 @@ The image sets `TASKIES_WEB_DIR=/web`. At startup, the server loads the built as
 
 The web build prepares Brotli and gzip copies of compressible assets. The server chooses a copy using `Accept-Encoding` and sends `Vary: Accept-Encoding`. The page, icons and service worker use ETags so browsers can revalidate them without downloading the bytes again. API responses use their existing encoding.
 
-To deploy the web app on a separate host, build with the API address.
+To deploy the web app on a separate host, build the production bundle. People enter the API address when connecting a Taskies account.
 
 ```bash
 pnpm install --frozen-lockfile

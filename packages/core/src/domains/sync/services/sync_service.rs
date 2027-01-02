@@ -17,6 +17,7 @@ use crate::domains::sync::entities::{
 use crate::domains::sync::repositories::{
     OpenAccount, RecordRepository, SharedTransaction, Status, Vaults,
 };
+use crate::domains::sync::services::occurrences::preserve_receipt;
 use crate::domains::sync::services::shared_lists::{Outcome, Route, SharedLists, seen};
 use crate::shared::errors::{DomainError, DomainResult};
 
@@ -571,7 +572,7 @@ pub(super) fn encrypted_account(code: &'static str) -> DomainError {
 /// Retains side effects recorded by the server before comparing an owned record's revision.
 fn judge_own_record(kind: Kind, change: &mut Change, current: Option<&Record>) -> Verdict {
     crate::domains::sync::services::paired_label::preserve_links(kind, &mut change.data, current);
-    let exact = super::occurrences::preserve_receipt(kind, &mut change.data, current);
+    let exact = preserve_receipt(kind, &mut change.data, current);
     if exact && current.is_some_and(|record| change.base != Some(record.seq)) {
         return Verdict::Conflict;
     }

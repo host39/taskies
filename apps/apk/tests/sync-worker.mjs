@@ -20,8 +20,8 @@ import init, {
   sealPart,
   sealRecord,
   standing,
-} from "../../../packages/wasm/pkg/taskies_crypto_wasm.js";
-import loadDomain, { splitShared } from "../../../packages/wasm/pkg/taskies_wasm.js";
+} from "@taskies/wasm/pkg/taskies_crypto_wasm.js";
+import loadDomain, { splitShared } from "@taskies/wasm/pkg/taskies_wasm.js";
 
 const directory = process.argv[2];
 const module = new URL("../../../packages/wasm/pkg/taskies_crypto_wasm_bg.wasm", import.meta.url);

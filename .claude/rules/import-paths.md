@@ -9,7 +9,7 @@ Never use `./` or `../` in imports or re-exports. Biome enforces this.
 
 **Cross-package**: use the published name `@taskies/<package>` (for example `@taskies/contracts`).
 
-**Within-package**: use `@<short-name>/<path-from-src>`: `@web/`, `@contracts/`.
+**Within-package**: use `@<short-name>/<path-from-src>`, such as `@web/` or `@contracts/`. For standalone Node scripts, use a `#` alias declared in the nearest package’s `imports` map.
 
 ```typescript
 // BAD

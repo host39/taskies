@@ -6,29 +6,29 @@ Accepted
 
 ## Context
 
-The template keeps the layout and tooling of our TypeScript starter (Hono API, React web, shared packages) but replaces the API with Rust. Each TypeScript building block needs a Rust counterpart that keeps the same responsibilities, so the architecture, rules, and skills carry over.
+The Taskies API synchronizes records and serves account operations. It runs with PostgreSQL and can run beside the static web UI in the same container. The dependency boundaries in [ADR-001](./001-domain-driven-design.md) keep task rules usable in both browser WebAssembly and server Rust.
 
 ## Decision
 
-| Concern | TypeScript starter | This template |
-| --- | --- | --- |
-| HTTP framework | Hono | axum on Tokio |
-| Middleware | Hono middleware | axum `from_fn` middleware + `tower-http` CORS |
-| OpenAPI | `@hono/zod-openapi` + Swagger UI | `utoipa` + `utoipa-axum`; Swagger UI compiled in with `utoipa-swagger-ui` (`vendored`), served only in `local` |
-| Database | Drizzle + `pg` | sqlx (Postgres, runtime-checked queries, embedded migrations) |
-| Logging | `Logger` port + console / pino | `tracing` facade + `tracing-subscriber` (readable locally, JSON elsewhere) |
-| Errors | `DomainError` subclasses | `DomainError` enum (`thiserror`) mapped by `HttpError` |
-| Config | Zod env schemas | Small env parser that collects every invalid variable |
-| Contracts | Zod schemas shared by API and web | Rust DTOs (source of truth) + ts-rs bindings + Zod schemas that satisfy them ([ADR-004](./004-contracts-and-type-sharing.md)) |
-| Tests | Vitest | `cargo test` (colocated `#[cfg(test)]` modules), Bruno for HTTP |
-| Lint / format | Biome, markdownlint | rustfmt + Clippy (`-D warnings`) for Rust; Biome and markdownlint for the rest |
-| Boundaries | dependency-cruiser | `boundaries.config.mjs` checked against `cargo metadata` |
+| Concern | Taskies |
+| --- | --- |
+| HTTP framework | axum on Tokio, with the shared HTTP listener in `packages/http` |
+| Middleware | axum middleware, RSAuth’s caller guard, and `tower-http` CORS |
+| OpenAPI | `utoipa` and `utoipa-axum`, with vendored Swagger UI served only in `local` when docs are enabled |
+| Database | PostgreSQL through sqlx runtime-checked queries and embedded migrations |
+| Logging | `tracing` and `tracing-subscriber`, with readable local logs and JSON in deployed environments |
+| Errors | `DomainError` mapped to HTTP by `HttpError` |
+| Config | Taskies environment validation and RSAuth configuration |
+| Contracts | Rust DTOs, generated TypeScript bindings and Zod schemas that satisfy those bindings ([ADR-004](./004-contracts-and-type-sharing.md)) |
+| Tests | `cargo test`, browser and fixture-backed tests, and Bruno HTTP smoke tests |
+| Lint and format | rustfmt, Clippy, Biome, and markdownlint |
+| Boundaries | `boundaries.config.mjs` checked against `cargo metadata` |
 
 Further choices:
 
 - **Runtime-checked queries** (`sqlx::query_as`) rather than compile-time macros, so builds and CI never need a live database or an offline query cache.
 - The server [prepares the PostgreSQL schema](./002-database-migrations-and-seed.md) before binding the HTTP port. If PostgreSQL later goes down, `/health/ready` reports the outage.
-- The [container](../deployment-container.md) runs a static server as a non-root user in `scratch`. A reverse proxy terminates TLS and forwards HTTP on a private network.
+- The [container](../deployment-container.md) runs a statically linked API and serves the production web bundle as a non-root user in `scratch`. The same image supplies the hosted MCP executable. A reverse proxy terminates TLS and forwards HTTP on a private network.
 - **Request context** (request id) uses a Tokio task-local, the counterpart of `AsyncLocalStorage`, so error bodies and log lines carry the id without threading it through handlers.
 - **Workspace lints** forbid `unsafe` and deny `println!`, `eprintln!`, and `dbg!` so all output goes through the logger.
 
@@ -36,7 +36,7 @@ Further choices:
 
 ### Positive
 
-- Same layering, commands, and AI rules as the TypeScript starter; projects can move between the two.
+- The same Rust task rules run in the API and the browser build.
 - One server binary handles both HTTP and manual migrations.
 
 ### Negative
@@ -46,7 +46,7 @@ Further choices:
 
 ### Neutral
 
-- The web app is unchanged from the TypeScript starter apart from contract imports.
+- The web app has a separate Node and pnpm toolchain.
 
 ## Alternatives Considered
 

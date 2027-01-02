@@ -82,7 +82,7 @@ For operations needing a local calendar day, use the person's local date. Date-o
 | F-108 | [Second Factors and Sign-In Passkeys](#f-108--second-factors-and-sign-in-passkeys) | Supported | Accounts and Access |
 | F-109 | [Sessions and Account Boundaries](#f-109--sessions-and-account-boundaries) | Supported | Accounts and Access |
 | F-110 | [Account Administration and Credential Policy](#f-110--account-administration-and-credential-policy) | Supported | Accounts and Access |
-| F-111 | [No Production Migration Promise Before Format Changes](#f-111--no-production-migration-promise-before-format-changes) | Required | Accounts and Access |
+| F-111 | [Preserve Unreadable Encrypted Records](#f-111--preserve-unreadable-encrypted-records) | Required | Accounts and Access |
 | F-112 | [Encrypted Data and Default Server Access](#f-112--encrypted-data-and-default-server-access) | Supported | Account Encryption and Recovery |
 | F-164 | [Rename the Encryption Switch](#f-164--rename-the-encryption-switch) | Required | Account Encryption and Recovery |
 | F-113 | [Vault Identity and Verification](#f-113--vault-identity-and-verification) | Supported | Account Encryption and Recovery |
@@ -233,7 +233,7 @@ Attach a nonempty file up to 25 MiB to a task. The task shows the stored name an
 
 Status: **Supported**.
 
-Organize work in a project, or keep unfiled work in the Inbox. Project organization includes names, colors, navigation order, and nested projects. A project cannot become its own ancestor. Project rows can be favorited or expanded to reveal descendants. Editing the hierarchy preserves tasks and sections. Source placement governs which list a task belongs to and which actions are available. Local project organization is available without a sync account.
+Organize work in a project, or keep unfiled work in the Inbox. Project organization includes names, colors, navigation order, and nested projects. A project cannot become its own ancestor. Project rows can be expanded to reveal descendants. Favorites apply to saved filters. Editing the hierarchy preserves tasks and sections. Source placement governs which list a task belongs to and which actions are available. Local project organization is available without a sync account.
 
 ### F-012 Organize Sections and Move Tasks
 
@@ -257,7 +257,7 @@ Create, rename and recolor labels and assign any applicable combination to a tas
 
 Status: **Supported**.
 
-Open Inbox to see its tasks, All Tasks to browse beyond that project, and Completed to review finished tasks. A connected account's tasks can be narrowed by source in the relevant views. In list views, open a row for details and use completion or the row menu without leaving the view. Returning to another main page resets that page's reading position to the top.
+Open Inbox to see its tasks, All Tasks to browse beyond that project, and Completed to review finished tasks. A connected account's tasks can be narrowed by source in the relevant views. In list views, open a row for details and use completion or the row menu without leaving the view. On a touch screen, swipe an editable task row right to complete it or left to open the due date picker. The row menu also offers scheduling. In the mobile layout, pull down from the top of the task view to sync connected accounts. A progress indicator stays visible until the refresh finishes. This action is available when at least one account is connected. Returning to another main page resets that page's reading position to the top.
 
 ### F-016 Today and Upcoming
 
@@ -367,7 +367,7 @@ Native notifications support opening the task, completing it, dismissing it, or 
 
 Status: **Supported**.
 
-Android schedules eligible alerts with the OS, refreshes on reboot and clock changes, and can preserve alerts while the app is closed. Android permission and platform-version restrictions govern notifications, exact alarms, lock-screen alerts, and full-screen continuous delivery. The app explains permission states and can open applicable system settings. Linux uses desktop notifications and a running app or tray process. Desktop and browser checks occur on a periodic tick. Continuous modes use platform-specific delivery and stop when handled or after their allowed window.
+Android schedules eligible alerts with the OS, refreshes on reboot and clock changes, and can preserve alerts while the app is closed. Android permission and platform-version restrictions govern notifications, exact alarms, lock-screen alerts, and full-screen continuous delivery. The app explains permission states and can open applicable system settings. Linux uses desktop notifications and a running app or tray process. Desktop reminder settings include **Start Taskies When You Log In** so the app can start automatically when the user signs in to the desktop session. Desktop and browser checks occur on a periodic tick. Continuous modes use platform-specific delivery and stop when handled or after their allowed window.
 
 ### F-034 Quiet Hours and Daily Summary
 
@@ -507,11 +507,11 @@ Status: **Supported**.
 
 An active administrator can browse accounts 25 per page, view pending, disabled, locked and active states, approve, enable, disable, unlock or delete accounts, remove email or reset a second factor, invite a standard user, and issue new password enrollment. An invitation or reset is for the selected account. Registration gates, approval requests, invitation and enrollment links, account roles, allowed authentication modes, provider settings, and mail delivery are operator controls. Existing established users keep their distinct account identity when their verified details change. Users can manage supported credentials and account settings for their own account. Admin rights do not bypass the access mode of a device-only vault.
 
-### F-111 — No Production Migration Promise Before Format Changes
+### F-111 — Preserve Unreadable Encrypted Records
 
 Status: **Required**.
 
-A deployment adopting the current account vault generation starts with a fresh database and newly connected profiles. Earlier encrypted list key ring formats need not be automatically upgraded. A client that sees an unreadable old ring keeps the records for recovery. Operators can use an accessible old deployment and profile to export before replacing it. Portable import remains a separate, explicit workflow.
+An account uses the RSAuth vault and list key rings with the same sealed record and file formats for either access mode. If keys or records cannot be read, the client preserves encrypted data for recovery. Portable import and account reset are explicit actions.
 
 ## Account Encryption and Recovery
 

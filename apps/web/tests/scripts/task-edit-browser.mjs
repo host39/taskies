@@ -6,7 +6,7 @@ import { extname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRsbuild } from "@rsbuild/core";
 import { pluginReact } from "@rsbuild/plugin-react";
-import { check, withPage } from "../support/browser.mjs";
+import { check, withPage } from "#web-test/support/browser";
 
 const title = "document.querySelector('textarea[aria-label=\"Task name\"]')";
 const notes = "document.querySelector('textarea[aria-label=Description]')";

@@ -321,11 +321,11 @@ fn first_rings_show_in_the_editor() {
     );
     assert_eq!(first(Reminder::Overdue), Some(at(5, 9, 0)));
     assert_eq!(
-        super::first(&Reminder::AtDue, Some(&start), None, &options),
+        crate::reminders::first(&Reminder::AtDue, Some(&start), None, &options),
         None
     );
     assert_eq!(
-        super::first(&Reminder::AtStart, None, Some(&due), &options),
+        crate::reminders::first(&Reminder::AtStart, None, Some(&due), &options),
         None
     );
 }

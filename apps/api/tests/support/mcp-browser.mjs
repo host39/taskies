@@ -8,7 +8,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { connect } from "./mcp-client.mjs";
+import { connect } from "#api-test/support/mcp-client";
 
 const base = process.argv[2];
 assert.equal(new URL(base).hostname, "127.0.0.1");

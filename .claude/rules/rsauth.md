@@ -1,11 +1,10 @@
 ---
 paths:
   - "apps/api/src/routes/mod.rs"
-  - "apps/api/src/routes/signin.rs"
-  - "apps/api/src/routes/passkey.rs"
-  - "apps/api/src/routes/accounts.rs"
-  - "apps/api/src/routes/vault.rs"
-  - "apps/api/src/routes/rekey.rs"
+  - "apps/api/src/config/env_schema.rs"
+  - "apps/api/src/helpers/vaults.rs"
+  - "apps/api/src/routes/oidc.rs"
+  - "apps/api/tests/routes/{accounts,forward,passkey,rekey,signin,vault}.rs"
   - "apps/api/src/helpers/bootstrap.rs"
   - "packages/middleware/src/auth.rs"
   - "**/*auth*"

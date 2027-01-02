@@ -1,7 +1,5 @@
-//! WebAssembly bindings to `taskies-tools` (`docs/mcp.md`, "Desktop"): the desktop app's MCP
-//! server answers JSON-RPC with the same tools as the server, against the records on the
-//! device. A module of its own, loaded only when AI apps are on. The typed wrapper is
-//! `ts/tools.ts` (`@taskies/wasm/tools`).
+//! WebAssembly bindings to `taskies-tools` for the in-app AI helper (`docs/assistant.md`).
+//! The typed wrapper `@taskies/wasm/tools` loads this module on demand.
 
 use serde::Serialize;
 use serde_json::Value;

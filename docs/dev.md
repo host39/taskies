@@ -16,11 +16,11 @@ The task rules live once in Rust (`packages/domain`): the web app runs them as W
 ## Quick Start
 
 ```bash
-make setup          # install, copy .env.local files, start Postgres, migrate + seed
+make setup          # install, copy the API env sample, start Postgres, migrate + seed
 make dev            # Postgres, API on :3000 + web on :4000
 ```
 
-Open <http://localhost:4000>; the home page calls the API's `/health` endpoint and shows its status. The OpenAPI document is at <http://localhost:3000/doc>.
+Open <http://localhost:4000> for the task list. Check API liveness at <http://localhost:3000/health> or PostgreSQL readiness at <http://localhost:3000/health/ready>. The local OpenAPI document is at <http://localhost:3000/doc>.
 
 The API signs in with [rsauth](https://github.com/atb00ker/rsauth): passwords, OpenID Connect (Authelia), and email codes and links, as `AUTH_METHODS` picks. Passwords use OPAQUE, so the server never sees them; `apps/api/.env.local` needs `AUTH_PUBLIC_URL` (the API's address, `http://localhost:3000`), `AUTH_OPAQUE_KEY` and `AUTH_ENCRYPTION_KEY` (the sample has local values). Locally, the first account registers with the setup token from `apps/api/.env.local` (`AUTH_SETUP_TOKEN`); later sign-ups are open there, and every mail (sign-in codes, password recovery, signup requests) goes to the Mailpit catcher that `make dev` starts, at <http://localhost:8025>. See [docs/env.md](./env.md#authentication) and [docs/sync.md](./sync.md). AI clients connect to the MCP server `taskies-mcp` described in [docs/mcp.md](./mcp.md), and the in-app AI helper is described in [docs/assistant.md](./assistant.md).
 
@@ -55,7 +55,7 @@ make dev-web        # web only on :4000
 | `make test-caldav` / `make test-etesync` | Live sync tests against a CalDAV or Etebase server |
 | `make audit` | Dependency advisories, licenses, and sources |
 | `bash scripts/test-bruno.sh` | Bruno API tests (starts the API if needed) |
-| `bash scripts/with-env.sh apps/api/.env.local bash packages/storage/tests/run-s3.sh cargo test --workspace -- --ignored --skip write_fixture` | PostgreSQL and S3 integration tests on Linux x86-64 |
+| [Backend integration fixtures](#backend-integration-fixtures) | PostgreSQL and S3 on Linux x86-64, plus the hosted MCP browser fixtures |
 | `bash packages/storage/tests/run-s3.sh` | S3 storage round trip on Linux x86-64 |
 | `make build` | Release binaries + production web bundle |
 | `make clean` | Wipe build output, dependencies, and the database volume |
@@ -64,6 +64,29 @@ make dev-web        # web only on :4000
 | `make dev-desktop` | Run the desktop app against the web dev server |
 
 After `make update` or `make update-latest`, run `make check` to catch breaking changes.
+
+## Backend Integration Fixtures
+
+Use a disposable PostgreSQL instance and point `apps/api/.env.local` at it. Apply the schema with `make migrate`. The CI PostgreSQL and S3 job starts a separate local S3 gateway and runs:
+
+```bash
+bash scripts/with-env.sh apps/api/.env.local bash packages/storage/tests/run-s3.sh \
+  cargo test --workspace --locked --features taskies-storage/s3 -- \
+  --ignored --skip write_fixture --skip hosted_mcp_chromium
+```
+
+`write_fixture` regenerates a checked-in backup fixture. The hosted browser tests have separate CI steps with their own prerequisites. Run the in-process API and hosted MCP sign-in test with Node and Chromium:
+
+```bash
+CHROME_BIN=chromium cargo test --locked -p taskies-api --lib \
+  routes::mcp::hosted_mcp_chromium -- --ignored --exact
+```
+
+The real Authelia hosted test needs the built API and web bundle, Chromium, and a disposable Docker PostgreSQL service on port 5432 using the fixture's `postgres` user and password. Build with `cargo build --release --locked -p taskies-api`, `make wasm`, and `pnpm --filter @taskies/web build`. Set `AUTHELIA_TEST_POSTGRES_CONTAINER` to that PostgreSQL container, then start the test harness:
+
+```bash
+CHROME_BIN=chromium AUTHELIA_TEST_MODE=hosted bash apps/api/tests/authelia/run.sh
+```
 
 ## Package Map
 
@@ -87,16 +110,18 @@ After `make update` or `make update-latest`, run `make check` to catch breaking 
 | `packages/crypto` | End-to-end encryption (`docs/e2ee.md`): the labels of Taskies on rsauth's record and file formats; randomness passed in, no IO, builds for wasm32 |
 | `packages/wasm/crypto` | Bindings to end-to-end encryption, a separate module loaded on demand: `@taskies/wasm/crypto` (`ts/crypto.ts`) |
 | `packages/client` | What `apps/mcp` and `apps/copilot` share as clients of the API: sign-in, the key vault, sealed records, shared lists, sync; no IO, builds for wasm32 |
-| `packages/tools` | MCP tools and their JSON-RPC messages (`docs/mcp.md`): records in, writes out, no IO, builds for wasm32; `taskies-mcp`, the plugin for Copilot, the desktop MCP server and the AI helper run it on local records (`packages/wasm/tools`) |
+| `packages/tools` | MCP tools and their JSON-RPC messages (`docs/mcp.md`): Pure Rust tools that build for wasm32. `taskies-mcp`, Copilot’s plugin, and the in-app AI helper run them on copies of account records. The helper loads `packages/wasm/tools` on demand |
 | `packages/core` | Server services, repository traits (ports), `DomainError` |
 | `packages/database` | Postgres pool, env parsing, sqlx migrations, seed, repository implementations, `migrate` and `seed` binaries |
+| `packages/http` | Bounded HTTP/1 listener and graceful shutdown shared by the API and hosted MCP |
+| `packages/storage` | Attachment and backup storage on disk, plus S3 attachment storage |
 | `packages/contracts` | Shared DTOs: Rust structs (source of truth, OpenAPI schemas) + generated TS types + Zod schemas |
 | `packages/middleware` | CORS, the `Caller` extractor for RSAuth's guard, error handler, request id, request logger, `JsonBody` and `PathParams` extractors |
 | `packages/logger` | tracing subscriber setup |
 
 ## Environment Variables
 
-See [docs/env.md](./env.md) for the full reference. `make setup` copies `apps/api/.env.sample` to `apps/api/.env.local` and `apps/web/.env.example` to `apps/web/.env.local`.
+See [docs/env.md](./env.md) for the full reference. `make setup` copies `apps/api/.env.sample` to `apps/api/.env.local`. Configure a Taskies account’s server URL in the web app.
 
 ## Claude Code
 

@@ -43,10 +43,12 @@
         "noRestrictedImports": {
           "level": "error",
           "options": {
-            "paths": {
-              "./*": "Use @<package>/* for internal imports or @taskies/* for cross-package imports.",
-              "../*": "Use @<package>/* for internal imports or @taskies/* for cross-package imports."
-            }
+            "patterns": [
+              {
+                "group": ["./**", "../**"],
+                "message": "Use a package alias for internal imports or @taskies/* for cross-package imports."
+              }
+            ]
           }
         }
       }
