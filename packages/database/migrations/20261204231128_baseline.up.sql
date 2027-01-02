@@ -21,6 +21,7 @@ CREATE TABLE records (
   )),
   id         text        NOT NULL CHECK (char_length(id) BETWEEN 1 AND 200),
   data       jsonb,
+  attachment_deleted_at bigint,
   paired_deletion jsonb  CHECK (paired_deletion IS NULL OR (
     kind = 'tasks' AND data IS NULL
     AND jsonb_typeof(paired_deletion -> 'kid') IS NOT DISTINCT FROM 'string'
@@ -51,6 +52,7 @@ CREATE INDEX records_live_kind_seq_idx ON records (user_id, kind, seq) WHERE dat
 
 COMMENT ON COLUMN records.updated_at IS 'Client time of the change, in milliseconds since the epoch';
 COMMENT ON COLUMN records.data IS 'The record as the device stores it; null for a deletion';
+COMMENT ON COLUMN records.attachment_deleted_at IS 'Server time when this attachment deletion was first stored, in milliseconds since the epoch';
 COMMENT ON COLUMN records.list_id IS 'The list (project id) of a live project, section or task; null for one that is encrypted for its account alone';
 COMMENT ON COLUMN records.group_id IS 'The rsauth group whose key encrypts the list, on its project; null for a list the server can read';
 COMMENT ON COLUMN records.paired_receipt IS 'Sealed Milestones occurrence receipt, retained across ordinary edits of a live task';

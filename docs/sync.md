@@ -287,7 +287,7 @@ Routes, behind the rsauth guard and scoped to the caller:
 | `GET /api/v1/attachments/{id}` | Streams the file with `Content-Disposition: attachment` and a safe file name, `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none'; sandbox`. Types a browser would run (HTML, SVG, XML, scripts) go out as `application/octet-stream`. `404` while the record is deleted or the file is not uploaded |
 | `DELETE /api/v1/attachments/{id}` | Deletes the caller's file (`204`, or `404`) |
 
-Files are stored by user and the SHA-256 of the attachment id, so ids never become paths and one user cannot name another's file. The `server` binary deletes, every hour, files whose record is deleted or missing once they are older than `ATTACHMENTS_GRACE_HOURS`: the grace covers uploads that arrive just before their record, and an undo that brings a record back. Storage and its variables: [env.md](./env.md#attachments).
+Files are stored by user and the SHA-256 of the attachment id, so ids never become paths and one user cannot name another's file. The `server` binary deletes, every hour, files whose record is deleted or missing once they are older than `ATTACHMENTS_GRACE_HOURS`. The grace starts when the server accepts the attachment deletion, or when the file is written if there is no record. An undo within the grace period can restore the record with its file, even on a device that has not opened it. Storage and its variables: [env.md](./env.md#attachments).
 
 ## CalDAV
 

@@ -287,7 +287,7 @@ impl AttachmentService {
             deleted += self.blobs.clean_temporary(user).await?;
             // The ordinary grace period includes the boundary millisecond.
             let before = now.saturating_sub(grace).saturating_add(1);
-            match self.clean_before(user, before).await {
+            match self.clean_account(user, before, Some(before)).await {
                 Ok(count) => deleted += count,
                 Err(error) if error.code() == "ACCOUNT_BUSY" => continue,
                 Err(error) => return Err(error),
@@ -298,13 +298,22 @@ impl AttachmentService {
 
     /// Remove only this account's unreferenced files written strictly before a vault reset.
     pub async fn clean_before(&self, user: Uuid, before: i64) -> DomainResult<u64> {
+        self.clean_account(user, before, None).await
+    }
+
+    async fn clean_account(
+        &self,
+        user: Uuid,
+        before: i64,
+        deleted_since: Option<i64>,
+    ) -> DomainResult<u64> {
         // Read the live IDs before taking the upload reservation so even a pool with one
         // connection can clean. A write in between invalidates this scan, including a restore
         // or a device reusing an old ID in a new vault.
         let seq = self.records.status(user).await?.seq;
         let live = self
             .records
-            .ids(user, Kind::Attachments)
+            .retained_ids(user, Kind::Attachments, deleted_since)
             .await?
             .iter()
             .map(|id| BlobKey::new(user, id))

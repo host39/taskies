@@ -326,7 +326,10 @@ async fn finds_records_and_lists_live_attachment_ids(pool: PgPool) {
             .is_none()
     );
     assert_eq!(
-        records.ids(user, Kind::Attachments).await.expect("ids"),
+        records
+            .retained_ids(user, Kind::Attachments, None)
+            .await
+            .expect("ids"),
         vec!["a1".to_owned()]
     );
 }
