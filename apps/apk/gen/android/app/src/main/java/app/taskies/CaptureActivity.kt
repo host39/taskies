@@ -31,11 +31,16 @@ class CaptureActivity : AppCompatActivity() {
     field.imeOptions = EditorInfo.IME_ACTION_DONE
     field.setSingleLine()
     field.setOnEditorActionListener { _, action, event ->
-      val enter = event?.keyCode == KeyEvent.KEYCODE_ENTER
       when {
+        event?.keyCode == KeyEvent.KEYCODE_ENTER -> {
+          if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            save(field.text.toString())
+          } else {
+            true
+          }
+        }
         action == EditorInfo.IME_ACTION_DONE -> save(field.text.toString())
-        enter && event?.action == KeyEvent.ACTION_DOWN -> save(field.text.toString())
-        else -> enter
+        else -> false
       }
     }
 
@@ -49,6 +54,7 @@ class CaptureActivity : AppCompatActivity() {
 
   /** Queues the text and closes; an empty field just closes. */
   private fun save(text: String): Boolean {
+    if (isFinishing) return true
     val title = text.trim()
     if (title.isNotEmpty()) {
       try {
