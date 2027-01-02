@@ -380,17 +380,27 @@ impl RecordRepository for SqlxRecordRepository {
         Ok(deleted)
     }
 
-    async fn snapshot(&self, user: Uuid) -> DomainResult<Vec<Record>> {
-        // One statement reads one consistent snapshot, and takes no lock sync waits for.
+    async fn snapshot(&self, user: Uuid, limit: u64) -> DomainResult<Option<Vec<Record>>> {
+        // One statement reads one consistent snapshot, and takes no lock sync waits for. Past the
+        // limit the data stays in the database, and one row comes back without it.
         let rows: Vec<RecordRow> = sqlx::query_as(
-            "SELECT kind, id, data, seq, updated_at FROM records \
-             WHERE user_id = $1 AND data IS NOT NULL ORDER BY kind, id",
+            "SELECT kind, id, CASE WHEN fits THEN data END AS data, seq, updated_at FROM (
+               SELECT kind, id, data, seq, updated_at,
+                 row_number() OVER (ORDER BY kind, id) AS position,
+                 sum(octet_length(data::text) + octet_length(id) + 128) OVER () <= $2 AS fits
+               FROM records WHERE user_id = $1 AND data IS NOT NULL
+             ) live
+             WHERE fits OR position = 1 ORDER BY kind, id",
         )
         .bind(user)
+        .bind(i64::try_from(limit).unwrap_or(i64::MAX))
         .fetch_all(&self.pool)
         .await
         .map_err(query_error("database.records.snapshot.failed"))?;
-        to_records(rows)
+        if rows.first().is_some_and(|row| row.data.is_none()) {
+            return Ok(None);
+        }
+        to_records(rows).map(Some)
     }
 
     async fn find(&self, user: Uuid, kind: Kind, id: &str) -> DomainResult<Option<Record>> {

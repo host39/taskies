@@ -18,11 +18,11 @@ use crate::report::{Mode, Plan, Report};
 pub(crate) const MANIFEST_LIMIT: u64 = 64 * 1024 * 1024;
 /// Includes room for archive headers and encryption overhead.
 pub const ARCHIVE_LIMIT: u64 = 1408 * 1024 * 1024;
-const DATA_LIMIT: u64 = 64 * 1024 * 1024;
+pub const DATA_LIMIT: u64 = 64 * 1024 * 1024;
 /// The 25 MiB attachment limit plus room for encryption.
 const FILE_LIMIT: u64 = 26 * 1024 * 1024;
-const TOTAL_LIMIT: u64 = 1280 * 1024 * 1024;
-const COUNT_LIMIT: usize = 10_000;
+pub const TOTAL_LIMIT: u64 = 1280 * 1024 * 1024;
+pub const COUNT_LIMIT: usize = 10_000;
 
 pub(crate) fn check_sizes(manifest: &Manifest) -> Result<(), BackupError> {
     if manifest.data.size > DATA_LIMIT || manifest.attachments.len() > COUNT_LIMIT {

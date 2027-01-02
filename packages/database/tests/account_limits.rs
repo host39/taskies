@@ -265,6 +265,24 @@ async fn pulls_share_locks_but_wait_for_joined_list_writes(pool: PgPool) -> Resu
     Ok(())
 }
 
+#[sqlx::test(migrations = false)]
+#[ignore = "requires disposable PostgreSQL"]
+async fn a_snapshot_past_its_limit_stays_in_the_database(pool: PgPool) -> Result<()> {
+    let [user, empty] = support::accounts(&pool).await;
+    let records = SqlxRecordRepository::new(pool);
+    let text = "a".repeat(PULL_BYTES);
+    let mut tx = records.begin(user).await?;
+    tx.write(&[view("one", &text), view("two", &text)]).await?;
+    tx.commit().await?;
+
+    let limit = 2 * PULL_BYTES as u64;
+    assert!(records.snapshot(user, limit).await?.is_none());
+    let all = records.snapshot(user, limit + 1024).await?;
+    assert_eq!(all.map(|rows| rows.len()), Some(2));
+    assert_eq!(records.snapshot(empty, 0).await?, Some(Vec::new()));
+    Ok(())
+}
+
 async fn reconciled(pool: &PgPool, owner: Uuid) -> Result<i64> {
     let (stored, measured): (i64, i64) = sqlx::query_as(
         "SELECT coalesce((SELECT bytes FROM record_usage WHERE user_id = $1), 0),

@@ -31,14 +31,14 @@ Startup rejects unknown names beginning with `ASSISTANT_`, `ATTACHMENTS_`, `BACK
 | `ATTACHMENTS_STORAGE` | No | `local` | Where attachment files live: `local` (the folder `ATTACHMENTS_DIR`) or `s3` (an S3-compatible bucket, the `S3_*` variables below) ([Attachments](#attachments)) |
 | `ATTACHMENTS_DIR` | No | `data/attachments` | Folder for attachment files with `local` storage, one subfolder per user |
 | `RECORDS_QUOTA_MB` | No | `256` | PostgreSQL record storage per owner in MiB. Growth beyond the [budget](./deployment-container.md) returns `507 QUOTA_EXCEEDED`. Set the same value on every replica. |
-| `ATTACHMENTS_QUOTA_MB` | No | `1024` | Storage per user in MiB; an upload past it answers `507 QUOTA_EXCEEDED` |
+| `ATTACHMENTS_QUOTA_MB` | No | `1024` | Storage per user in MiB; an upload past it answers `507 QUOTA_EXCEEDED`. Server backups need [up to three times as much memory](./backup.md#server-backups) |
 | `ATTACHMENTS_GRACE_HOURS` | No | `24` | Hourly cleanup grace measured from the server-accepted deletion, or from the file write when no record exists |
 | `BACKUP_KEY` | No | none | The age post-quantum secret key (`AGE-SECRET-KEY-PQ-1...`) server backups are encrypted to; without it (or `BACKUP_KEY_FILE`) server backups are off ([Backups](#backups)) |
 | `BACKUP_KEY_FILE` | No | none | A file holding that key instead (for example a mounted secret), kept apart from the database; not with `BACKUP_KEY` |
 | `BACKUP_DIR` | No | `data/backups` | The folder on the server that server backup files are written to, one subfolder per user; the only backup destination |
 | `BACKUP_KEEP_MAX` | No | `30` | The most backups a user may keep (1 to 1000) |
 | `BACKUP_STORAGE_MB` | No | `1024` | Backup storage per user in MiB; past it the oldest backups are deleted, never the newest |
-| `BACKUP_NOW_MINUTES` | No | `10` | Separate cooldowns in minutes for manual backups and restores per account (`429 BACKUP_RATE_LIMITED`). One immediate Undo is allowed. Set `0` to disable cooldowns. Concurrent jobs still conflict |
+| `BACKUP_NOW_MINUTES` | No | `10` | Separate cooldowns in minutes for manual backups and restores per account (`429 BACKUP_RATE_LIMITED`). One immediate Undo is allowed. Set `0` to disable cooldowns. Concurrent jobs still conflict, also those of different accounts |
 | `S3_ENDPOINT` | No | `https://s3.<S3_REGION>.amazonaws.com` | With `s3` storage: base URL of the service, `https://` or `http://` (a MinIO on a private network, for example `http://minio:9000`) |
 | `S3_REGION` | No | `us-east-1` | With `s3` storage: the region requests are signed for (MinIO accepts `us-east-1` unless configured otherwise) |
 | `S3_BUCKET` | With `s3` | none | Bucket for the files; it must exist. Use one bucket (or none shared with other data) for Taskies |
