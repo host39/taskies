@@ -13,7 +13,10 @@ use taskies_native::Store;
 use taskies_native::backups::run::{Outcome, due};
 
 /// `BackupNative.run(dataDir, now)`: `not-due`, `written <name>`, or `failed <reason>`.
-#[allow(unsafe_code)]
+#[expect(
+    unsafe_code,
+    reason = "JNI requires an unmangled symbol for this Kotlin entry point"
+)]
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_app_taskies_BackupNative_run<'local>(
     mut env: EnvUnowned<'local>,

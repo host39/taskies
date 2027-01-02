@@ -13,7 +13,8 @@ test "${#tests[@]}" -eq 1
 sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
 manager=$(find "$sdk/cmdline-tools" -maxdepth 3 -type f -name sdkmanager | sort -V | tail -1)
 test -x "$manager"
-export PATH="$(dirname "$manager"):$sdk/emulator:$sdk/platform-tools:$PATH"
+PATH="$(dirname "$manager"):$sdk/emulator:$sdk/platform-tools:$PATH"
+export PATH
 android_image='system-images;android-35;google_apis;x86_64'
 "$manager" --sdk_root="$sdk" emulator "$android_image"
 source apps/api/tests/oidc/servers.sh android
@@ -30,6 +31,8 @@ emulator_pid=$!
 trap 'kill "$emulator_pid" 2>/dev/null || true; wait "$emulator_pid" 2>/dev/null || true; cleanup' EXIT
 
 wait_for_boot() {
+  # Expand the adb command in the timed shell.
+  # shellcheck disable=SC2016
   timeout 180 bash -c '
     adb wait-for-device
     until [[ $(adb shell getprop sys.boot_completed | tr -d "\r") == 1 ]]; do sleep 2; done
