@@ -43,9 +43,6 @@ import androidx.glance.layout.width
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
-import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Locale
 
 /**
  * A list of tasks on the home screen (docs/widgets.md): the list the widget was configured with
@@ -70,32 +67,6 @@ class TaskListWidget : GlanceAppWidget() {
   }
 }
 
-private val DAY = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-
-private fun day(offset: Int): String {
-  val calendar = Calendar.getInstance()
-  calendar.add(Calendar.DAY_OF_YEAR, offset)
-  return DAY.format(calendar.time)
-}
-
-/** "Today", "Tomorrow", or a short date such as "Dec 6", with the time when there is one. */
-private fun dueLabel(task: WidgetTask, today: String, tomorrow: String): String {
-  val date = task.date ?: return ""
-  val name = when (date) {
-    today -> "Today"
-    tomorrow -> "Tomorrow"
-    else -> {
-      val parsed = try {
-        DAY.parse(date)
-      } catch (error: Exception) {
-        null
-      }
-      if (parsed == null) date else SimpleDateFormat("MMM d", Locale.getDefault()).format(parsed)
-    }
-  }
-  return if (task.time != null) "$name ${task.time}" else name
-}
-
 private fun checkIcon(priority: Int): Int = when (priority) {
   1 -> R.drawable.widget_check_1
   2 -> R.drawable.widget_check_2
@@ -113,13 +84,12 @@ private fun Content(context: Context, widgetId: Int) {
   val wanted = WidgetData.listId(context, widgetId)
   val list = lists?.firstOrNull { it.id == wanted }
     ?: lists?.firstOrNull { it.id == WidgetData.DEFAULT_LIST }
-  val today = day(0)
-  val tomorrow = day(1)
+  val dates = WidgetDates()
   val pending = WidgetData.pending(context)
   // Display only: Today drops tasks dated after the device's date, so the list stays right after
   // midnight until the app publishes again. Which tasks are due is decided by the app.
   val tasks = list?.tasks.orEmpty().filter { task ->
-    task.id !in pending && !(list?.id == "today" && task.date != null && task.date > today)
+    task.id !in pending && !(list?.id == "today" && task.date != null && task.date > dates.today)
   }
   val count = if (list == null) 0 else maxOf(0, list.total - (list.tasks.size - tasks.size))
   val route = list?.route ?: "/today"
@@ -177,7 +147,7 @@ private fun Content(context: Context, widgetId: Int) {
       )
       else -> LazyColumn(modifier = GlanceModifier.fillMaxSize()) {
         items(tasks, itemId = { task -> task.id.hashCode().toLong() }) { task ->
-          TaskRow(context, task, route, today, tomorrow)
+          TaskRow(context, task, route, dates)
         }
       }
     }
@@ -200,13 +170,13 @@ private fun Message(context: Context, text: String, route: String) {
 }
 
 @Composable
-private fun TaskRow(context: Context, task: WidgetTask, route: String, today: String, tomorrow: String) {
-  val due = dueLabel(task, today, tomorrow)
+private fun TaskRow(context: Context, task: WidgetTask, route: String, dates: WidgetDates) {
+  val due = dates.dueLabel(task.date, task.time)
   val details = listOf(
     if (task.recurring && due.isNotEmpty()) "$due ↻" else due,
     task.project,
   ).filter { it.isNotEmpty() }.joinToString(" · ")
-  val overdue = task.date != null && task.date < today
+  val overdue = task.date != null && task.date < dates.today
   val open = WidgetData.open(context, withQuery(route, "task=" + Uri.encode(task.id)))
   Row(
     modifier = GlanceModifier
