@@ -112,6 +112,36 @@ describe("Workspace", () => {
     expect((await store.load()).tasks[0]?.completedAt).toBeNull();
   });
 
+  test("undo reverses completion while keeping a description updated by sync", async () => {
+    const task = await workspace.addTask({ title: "Pay rent" });
+    await workspace.toggleTask(task.id);
+    const completed = workspace.task(task.id);
+    if (!completed) throw new Error("Missing completed task");
+    const { revision } = await store.readSync();
+    await workspace.applySync(
+      { tasks: { put: [{ ...completed, notes: "Ask for Kim", updatedAt: clock + 50 }] } },
+      {},
+      revision
+    );
+
+    await workspace.undo();
+    expect((await store.load()).tasks[0]).toMatchObject({
+      completedAt: null,
+      notes: "Ask for Kim",
+    });
+  });
+
+  test("undo refuses when sync replaced the same field", async () => {
+    const task = await workspace.addTask({ title: "Original" });
+    const edited = await workspace.updateTask(task.id, { title: "Local edit" });
+    const incoming = { ...edited, title: "Newer synced edit", updatedAt: clock + 50 };
+    await workspace.applyRemote({ tasks: { put: [incoming] } });
+
+    await expect(workspace.undo()).rejects.toThrow("one of its records changed elsewhere");
+    expect(workspace.getState().undo).toBeNull();
+    expect((await store.load()).tasks).toEqual([incoming]);
+  });
+
   test("deleting a project deletes its tasks, and undo restores both", async () => {
     const project = await workspace.addProject("Work");
     await workspace.addTask({ title: "Report", projectId: project.id });

@@ -1487,6 +1487,30 @@ async function serverTasks(token: string) {
     expect(await fresh.bytes(id)).toEqual(new Uint8Array(file(3_000)));
   });
 
+  test(
+    "undoing a synced completion keeps the other device's notes",
+    async () => {
+      const { one, two, task } = await pair();
+      await one.workspace.toggleTask(task.id);
+      await one.synced();
+      await two.synced();
+      expect(two.task(task.id)?.completedAt).not.toBeNull();
+
+      await two.workspace.updateTask(task.id, { notes: "Ask for Kim" });
+      await two.synced();
+      await one.synced();
+      expect(one.task(task.id)?.notes).toBe("Ask for Kim");
+
+      await one.workspace.undo();
+      await one.synced();
+      await two.synced();
+      for (const device of [one, two]) {
+        expect(device.task(task.id)).toMatchObject({ completedAt: null, notes: "Ask for Kim" });
+      }
+    },
+    SLOW
+  );
+
   test("synced completion stops only that task's reminders on the other device", async () => {
     const { one, two, project } = await pair();
     const due = { date: "2026-12-10", time: "10:00:00" };

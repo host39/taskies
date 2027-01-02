@@ -203,7 +203,7 @@ English, case-insensitive title parsing can recognize #project, /section, @label
 
 Status: **Supported**.
 
-Complete an open task once and it leaves active views according to their completion settings. Reopen a completed task to restore it to active work. Completed tasks are available in Completed. A tick also saves if navigation removes the row during its animation. Completion and its Undo preserve the task's description, organization, priorities, and other fields. A recurring task has separate actions to advance its schedule and to Complete Forever.
+Complete an open task once and it leaves active views according to their completion settings. Reopen a completed task to restore it to active work. Completed tasks are available in Completed. A tick also saves if navigation removes the row during its animation. Completion and its Undo preserve the task's description, organization, priorities, and changes synced since completion. Undo refuses when it would replace a newer edit to the same field. A recurring task has separate actions to advance its schedule and to Complete Forever.
 
 ### F-007 Subtasks and Tree Operations
 
