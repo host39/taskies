@@ -6,7 +6,7 @@ mod inventory;
 use async_trait::async_trait;
 use serde_json::Value;
 use sqlx::{Postgres, Transaction};
-use taskies_core::domains::sharing::KeyStep;
+use taskies_core::domains::sharing::{InventoryLimits, KeyStep, ListInventory};
 use taskies_core::{
     Access, DomainError, DomainResult, Invitation, Joined, Kind, Member, NewMember, Role,
     ShareRepository, member_view,
@@ -53,43 +53,6 @@ impl SqlxShareRepository {
             .execute(&mut **transaction)
             .await
             .map_err(transaction_errors("database.shares.decline.failed", true))?;
-        Ok(())
-    }
-
-    pub async fn clean_keys(
-        &self,
-        owner: Uuid,
-        groups: &[String],
-        people: &[Uuid],
-        keys: KeyStep,
-    ) -> DomainResult<()> {
-        let failed = transaction_errors("database.shares.keys.cleanup.failed", true);
-        let mut transaction = self.start(&[owner], keys, failed).await?;
-        // Invitations use the same owner lock, including those that carry no key change.
-        let conflict: bool = sqlx::query_scalar(
-            "SELECT EXISTS (
-               SELECT 1 FROM UNNEST($2::text[], $3::uuid[]) AS expected(group_id, user_id)
-               LEFT JOIN records list ON list.user_id = $1 AND list.kind = 'projects'
-                 AND list.group_id = expected.group_id
-               LEFT JOIN list_members member ON member.owner_id = $1
-                 AND member.list_id = list.id AND member.user_id = expected.user_id
-               WHERE list.id IS NULL OR member.user_id IS NOT NULL
-             )",
-        )
-        .bind(owner)
-        .bind(groups)
-        .bind(people)
-        .fetch_one(&mut *transaction)
-        .await
-        .map_err(failed)?;
-        if conflict {
-            transaction.rollback().await.map_err(failed)?;
-            return Err(DomainError::business_rule(
-                "The list's memberships changed. Read the list again.",
-                "LIST_MEMBERS_CHANGED",
-            ));
-        }
-        transaction.commit().await.map_err(failed)?;
         Ok(())
     }
 
@@ -217,6 +180,55 @@ fn is_unique(error: &sqlx::Error) -> bool {
 
 #[async_trait]
 impl ShareRepository for SqlxShareRepository {
+    async fn inventory(
+        &self,
+        user: Uuid,
+        group: Uuid,
+        limits: InventoryLimits,
+    ) -> DomainResult<Option<ListInventory>> {
+        inventory::read(&self.pool, user, group, limits).await
+    }
+
+    async fn clean_keys(
+        &self,
+        owner: Uuid,
+        absent: &[(String, Uuid)],
+        keys: KeyStep,
+    ) -> DomainResult<()> {
+        let failed = transaction_errors("database.shares.keys.cleanup.failed", true);
+        let mut transaction = self.start(&[owner], keys, failed).await?;
+        // Invitations use the same owner lock, including those that carry no key change.
+        let (groups, people): (Vec<_>, Vec<_>) = absent
+            .iter()
+            .map(|(group, user)| (group.as_str(), *user))
+            .unzip();
+        let conflict: bool = sqlx::query_scalar(
+            "SELECT EXISTS (
+               SELECT 1 FROM UNNEST($2::text[], $3::uuid[]) AS expected(group_id, user_id)
+               LEFT JOIN records list ON list.user_id = $1 AND list.kind = 'projects'
+                 AND list.group_id = expected.group_id
+               LEFT JOIN list_members member ON member.owner_id = $1
+                 AND member.list_id = list.id AND member.user_id = expected.user_id
+               WHERE list.id IS NULL OR member.user_id IS NOT NULL
+             )",
+        )
+        .bind(owner)
+        .bind(groups)
+        .bind(people)
+        .fetch_one(&mut *transaction)
+        .await
+        .map_err(failed)?;
+        if conflict {
+            transaction.rollback().await.map_err(failed)?;
+            return Err(DomainError::business_rule(
+                "The list's memberships changed. Read the list again.",
+                "LIST_MEMBERS_CHANGED",
+            ));
+        }
+        transaction.commit().await.map_err(failed)?;
+        Ok(())
+    }
+
     async fn access(&self, user: Uuid, list: &str) -> DomainResult<Option<Access>> {
         let row: Option<(Uuid, String, bool, Option<String>)> = sqlx::query_as(
             "SELECT owner, role, inbox, group_id FROM (

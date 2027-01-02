@@ -3,9 +3,9 @@
 use async_trait::async_trait;
 use uuid::Uuid;
 
-use crate::domains::sharing::entities::{Access, Invitation, Member, Role};
+use crate::domains::sharing::entities::{Access, Invitation, ListInventory, Member, Role};
 use crate::domains::sharing::keys::KeyStep;
-use crate::shared::errors::DomainResult;
+use crate::shared::errors::{DomainError, DomainResult};
 
 /// An account to invite.
 #[derive(Clone, Debug, PartialEq)]
@@ -25,11 +25,42 @@ pub enum Joined {
     Clash,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct InventoryLimits {
+    pub records: i64,
+    pub bytes: i64,
+}
+
+impl InventoryLimits {
+    pub fn exceeded() -> DomainError {
+        DomainError::business_rule(
+            "This shared list is too large to verify in one read.",
+            "LIST_INVENTORY_TOO_LARGE",
+        )
+    }
+}
+
 /// Every change holds the sync locks of the accounts it touches, so their devices see it as one
 /// step (`RecordRepository::begin_shared`). A list exists while its owner has a live project record
 /// with its id that is readable or encrypted for a group; when that goes, its members go with it.
 #[async_trait]
 pub trait ShareRepository: Send + Sync {
+    /// Reads a complete inventory after rechecking membership under the owner's lock.
+    async fn inventory(
+        &self,
+        user: Uuid,
+        group: Uuid,
+        limits: InventoryLimits,
+    ) -> DomainResult<Option<ListInventory>>;
+
+    /// Applies a key change only while every named key holder is absent from the owner's list.
+    async fn clean_keys(
+        &self,
+        owner: Uuid,
+        absent: &[(String, Uuid)],
+        keys: KeyStep,
+    ) -> DomainResult<()>;
+
     /// The account's access to a list: its own, or one it joined. Open invitations give none.
     async fn access(&self, user: Uuid, list: &str) -> DomainResult<Option<Access>>;
 

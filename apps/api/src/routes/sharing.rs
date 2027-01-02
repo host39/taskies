@@ -10,7 +10,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use rsauth::contracts::{DetailsResponse, SharingChanged, SharingChangesRequest};
-use rsauth::{AuthUser, GroupId, MAX_MEMBERS, UserId};
+use rsauth::{AuthUser, GroupId, UserId};
 use serde::de::{Error as _, IgnoredAny, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
@@ -21,7 +21,6 @@ use taskies_contracts::{
 };
 use taskies_core::domains::sharing::{group_of, list_group};
 use taskies_core::{DomainError, NewMember, Role, encrypted};
-use taskies_database::repositories::SqlxShareRepository;
 use taskies_domain::sync::INBOX_ID;
 use taskies_middleware::{Caller, HttpError, JsonBody, PathParams};
 use utoipa::ToSchema;
@@ -190,32 +189,21 @@ async fn clean_list_keys(
     let Some(Change::Save(changes)) = Change::parse(Some(body.keys))? else {
         return Err(invalid().into());
     };
-    if changes.groups.is_empty() || !changes.delete.is_empty() {
-        return Err(invalid().into());
-    }
     let absent: HashMap<_, _> = body
         .absent
         .into_iter()
         .map(|entry| (entry.group.to_string(), entry.people))
         .collect();
-    let mut groups = Vec::new();
-    let mut people = Vec::new();
-    for edit in &changes.groups {
-        let members = absent.get(&edit.id).ok_or_else(invalid)?;
-        if edit.new || members.is_empty() || members.len() > MAX_MEMBERS {
-            return Err(invalid().into());
-        }
-        groups.extend(std::iter::repeat_n(edit.id.clone(), members.len()));
-        people.extend_from_slice(members);
-    }
+    let groups: Vec<_> = changes.groups.iter().map(|edit| edit.id.clone()).collect();
 
     let (keys, answer) = groups::step(
         &state.auth,
         user.into_principal(),
         Some(Change::Save(changes)),
     );
-    let changed = SqlxShareRepository::new(state.db)
-        .clean_keys(caller.user_id, &groups, &people, keys)
+    let changed = state
+        .sharing
+        .clean_keys(caller.user_id, &groups, &absent, keys)
         .await;
     Ok(Json(answer.finish(changed)?.ok_or_else(invalid)?))
 }
