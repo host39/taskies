@@ -2,8 +2,8 @@ use std::os::unix::fs::PermissionsExt;
 
 #[test]
 fn replacing_a_backup_keeps_the_file_private() {
-    let directory = tempfile::tempdir().expect("backup directory");
     const NAME: &str = "taskies-backup-1234.zip";
+    let directory = tempfile::tempdir().expect("backup directory");
     let path = directory.path().join(NAME);
     for contents in [b"first".as_slice(), b"second".as_slice()] {
         if path.exists() {

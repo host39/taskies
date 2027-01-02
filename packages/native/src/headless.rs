@@ -91,6 +91,7 @@ struct Fetched {
     body: String,
 }
 
+#[derive(Debug)]
 pub struct Headless {
     store: Store,
 }
