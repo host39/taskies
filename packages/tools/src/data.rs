@@ -2,6 +2,7 @@
 
 use serde_json::Value;
 use taskies_domain::defaults::Catalog;
+use taskies_domain::deletion::DeletionData;
 use taskies_domain::{
     Attachment, Label, Project, SavedFilter, Section, Task, TaskDefaults, TimeEntry,
 };
@@ -82,19 +83,17 @@ impl Data {
             .ok_or_else(|| ToolError::not_found("Task", id))
     }
 
-    /// The time entries and attachments of `tasks` as `(kind, id)`: deleted with them.
-    pub(crate) fn owned(&self, tasks: &[String]) -> Vec<(&'static str, String)> {
-        let entries = self
-            .entries
-            .iter()
-            .filter(|entry| tasks.contains(&entry.task_id))
-            .map(|entry| ("timeEntries", entry.id.clone()));
-        let files = self
-            .attachments
-            .iter()
-            .filter(|file| tasks.contains(&file.task_id))
-            .map(|file| ("attachments", file.id.clone()));
-        entries.chain(files).collect()
+    pub(crate) fn deletion_data(&self) -> DeletionData<'_> {
+        DeletionData {
+            projects: &self.projects,
+            joined_projects: &self.joined_projects,
+            sections: &self.sections,
+            tasks: &self.tasks,
+            entries: &self.entries,
+            attachments: &self.attachments,
+            labels: &self.labels,
+            filters: &self.filters,
+        }
     }
 
     pub(crate) fn catalog(&self) -> Catalog<'_> {

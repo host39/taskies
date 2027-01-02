@@ -18,6 +18,7 @@ import type { Context } from "#generated/Context";
 import type { DailySummary } from "#generated/DailySummary";
 import type { DateRange } from "#generated/DateRange";
 import type { DateRef } from "#generated/DateRef";
+import type { DeletionKind } from "#generated/DeletionKind";
 import type { Due } from "#generated/Due";
 import type { DueDefault } from "#generated/DueDefault";
 import type { EntryPatch } from "#generated/EntryPatch";
@@ -44,6 +45,7 @@ import type { NewProject } from "#generated/NewProject";
 import type { NewSection } from "#generated/NewSection";
 import type { NewTask } from "#generated/NewTask";
 import type { Placement } from "#generated/Placement";
+import type { PlannedDeletion } from "#generated/PlannedDeletion";
 import type { Preset } from "#generated/Preset";
 import type { Project } from "#generated/Project";
 import type { ProjectPatch } from "#generated/ProjectPatch";
@@ -261,6 +263,25 @@ export function updateProject(project: Project, patch: ProjectPatch, now: number
 /** Throws if putting project `id` inside `parentId` would create a cycle. */
 export function checkProjectParent(projects: Project[], id: string, parentId: string): void {
   wasm.checkProjectParent(projects, id, parentId);
+}
+
+type DeletionRows = Partial<{
+  projects: Project[];
+  sections: Section[];
+  tasks: Task[];
+  timeEntries: TimeEntry[];
+  attachments: Attachment[];
+  labels: Label[];
+  filters: SavedFilter[];
+}>;
+
+export function planDelete(
+  rows: DeletionRows,
+  kind: DeletionKind,
+  id: string,
+  now = 0
+): PlannedDeletion {
+  return wasm.planDelete(rows, kind, id, now);
 }
 
 /** Ids of the projects inside `id`, at every level. */
@@ -498,11 +519,6 @@ export function toRrule(recurrence: Recurrence): string {
 /** Reopens a task and its completed parents. Returns every changed task. */
 export function reopenTree(tasks: Task[], id: string, now: number): Task[] {
   return wasm.reopenTree(tasks, id, now);
-}
-
-/** Ids of a task and all its subtasks. */
-export function subtree(tasks: Task[], id: string): string[] {
-  return wasm.subtree(tasks, id);
 }
 
 /** An order value between two neighbours (undefined is the start or end of the list). */

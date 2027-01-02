@@ -11,6 +11,7 @@ pub mod board;
 pub mod calendar;
 pub mod commands;
 pub mod defaults;
+pub mod deletion;
 pub mod error;
 pub mod filter;
 pub mod habits;

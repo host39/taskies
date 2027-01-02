@@ -12,6 +12,7 @@ use taskies_domain::attachment::{self, NewAttachment};
 use taskies_domain::board::{self, Move, Scope};
 use taskies_domain::calendar::{self, Options as CalendarOptions, Range};
 use taskies_domain::defaults::{Catalog, Layers, TaskDefaults};
+use taskies_domain::deletion::{self, DeletionData, DeletionKind};
 use taskies_domain::filter::{Clock, Context, Filter, FilterError, GroupBy, Sort};
 use taskies_domain::habits::{self, HabitSchedule};
 use taskies_domain::list_import::{self, ListData};
@@ -177,6 +178,38 @@ pub fn update_project(project: JsValue, patch: JsValue, now: f64) -> Result<JsVa
 pub fn check_project_parent(projects: JsValue, id: &str, parent_id: &str) -> Result<(), JsError> {
     let projects: Vec<Project> = read(projects)?;
     tree::check_project(&projects, id, parent_id).map_err(reject)
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct DeletionRows {
+    projects: Vec<Project>,
+    sections: Vec<Section>,
+    tasks: Vec<Task>,
+    time_entries: Vec<TimeEntry>,
+    attachments: Vec<taskies_domain::Attachment>,
+    labels: Vec<Label>,
+    filters: Vec<SavedFilter>,
+}
+
+#[wasm_bindgen(js_name = planDelete)]
+pub fn plan_delete(rows: JsValue, kind: JsValue, id: &str, now: f64) -> Result<JsValue, JsError> {
+    let rows: DeletionRows = read(rows)?;
+    let kind: DeletionKind = read(kind)?;
+    let data = DeletionData {
+        projects: &rows.projects,
+        sections: &rows.sections,
+        tasks: &rows.tasks,
+        entries: &rows.time_entries,
+        attachments: &rows.attachments,
+        labels: &rows.labels,
+        filters: &rows.filters,
+        ..DeletionData::default()
+    };
+    write(
+        &deletion::plan(data, kind, id, millis(now))
+            .map_err(|error| JsError::new(&error.to_string()))?,
+    )
 }
 
 #[wasm_bindgen(js_name = subprojects)]
@@ -559,13 +592,6 @@ pub fn to_rrule(recurrence: JsValue) -> Result<String, JsError> {
 pub fn reopen_tree(tasks: JsValue, id: &str, now: f64) -> Result<JsValue, JsError> {
     let tasks: Vec<Task> = read(tasks)?;
     write(&tree::reopen(&tasks, id, millis(now)).map_err(reject)?)
-}
-
-/// Ids of a task and all its subtasks.
-#[wasm_bindgen(js_name = subtree)]
-pub fn subtree(tasks: JsValue, id: &str) -> Result<JsValue, JsError> {
-    let tasks: Vec<Task> = read(tasks)?;
-    write(&tree::subtree(&tasks, id))
 }
 
 #[wasm_bindgen(js_name = orderBetween)]

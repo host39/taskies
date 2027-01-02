@@ -29,3 +29,49 @@ fn deleting_a_project_requires_ownership_of_its_entire_tree() {
         }
     }
 }
+
+#[test]
+fn tool_deletions_match_the_domain_fixture() {
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("../../domain/tests/fixtures/deletion.json"))
+            .expect("deletion fixture");
+    let records: Vec<_> = fixture["rows"]
+        .as_object()
+        .expect("records by kind")
+        .iter()
+        .flat_map(|(kind, rows)| {
+            rows.as_array().expect("records").iter().map(|row| Record {
+                kind: kind.clone(),
+                id: row["id"].as_str().expect("record id").to_owned(),
+                data: Some(row.clone()),
+                joined: false,
+            })
+        })
+        .collect();
+    for case in fixture["cases"].as_array().expect("deletion cases") {
+        let name = format!("delete_{}", case["kind"].as_str().expect("deletion kind"));
+        let (_, puts) = call(&records, &name, json!({ "id": case["id"] }), 3, &mut || {
+            panic!("deleting allocates no new records")
+        })
+        .expect("tool call succeeds")
+        .expect("deletion tool");
+        let mut removed = Vec::new();
+        let mut labels = serde_json::Map::new();
+        for put in puts {
+            if let Some(data) = put.data {
+                assert_eq!(put.kind, "tasks");
+                labels.insert(put.id, data["labels"].clone());
+            } else {
+                removed.push(format!("{}:{}", put.kind, put.id));
+            }
+        }
+        removed.sort();
+        assert_eq!(json!(removed), case["deleted"], "{}", case["id"]);
+        assert_eq!(
+            json!(labels),
+            case.get("labelChanges")
+                .cloned()
+                .unwrap_or_else(|| json!({}))
+        );
+    }
+}

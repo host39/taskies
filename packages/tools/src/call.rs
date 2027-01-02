@@ -8,6 +8,7 @@ use jiff::tz::Offset;
 use serde::Serialize;
 use serde_json::{Value, json};
 use taskies_domain::defaults::{Layers, Typed};
+use taskies_domain::deletion::{self, DeletionError, DeletionKind, PlannedDeletion};
 use taskies_domain::filter::{self, Clock, Context, Sort, SortKey};
 use taskies_domain::quickadd::{self, Options};
 use taskies_domain::sync::INBOX_ID;
@@ -169,16 +170,6 @@ pub(crate) fn put<T: Serialize>(
         data: Some(json),
         updated_at: now,
     })
-}
-
-/// Deletes of `tasks` with their time entries and attachments.
-pub(crate) fn removals(tasks: &[String], data: &Data, now: i64) -> Vec<Put> {
-    tasks
-        .iter()
-        .map(|id| ("tasks", id.clone()))
-        .chain(data.owned(tasks))
-        .map(|(kind, id)| gone(kind, id, now))
-        .collect()
 }
 
 /// The delete of one record.
@@ -742,18 +733,51 @@ impl Run<'_> {
         Ok(output)
     }
 
+    pub(crate) fn delete_records(
+        &mut self,
+        kind: DeletionKind,
+        id: &str,
+    ) -> Result<PlannedDeletion, ToolError> {
+        let plan =
+            deletion::plan(self.data.deletion_data(), kind, id, self.now).map_err(|error| {
+                match error {
+                    DeletionError::Missing(_) => {
+                        let name = match kind {
+                            DeletionKind::Task => "Task",
+                            DeletionKind::Section => "Section",
+                            DeletionKind::Project => "Project",
+                            DeletionKind::Label => "Label",
+                            DeletionKind::Filter => "Filter",
+                        };
+                        ToolError::not_found(name, id)
+                    }
+                    DeletionError::Inbox => ToolError::rule(error.to_string(), "INBOX"),
+                    DeletionError::SharedProject => {
+                        ToolError::rule(error.to_string(), "SHARED_PROJECT")
+                    }
+                    DeletionError::Invalid(error) => error.into(),
+                }
+            })?;
+        let mut puts = put_tasks(&plan.changed_tasks, self.now)?;
+        puts.extend(
+            plan.deleted
+                .records()
+                .map(|(kind, id)| gone(kind.as_str(), id.to_owned(), self.now)),
+        );
+        self.puts.extend(puts);
+        Ok(plan)
+    }
+
     fn delete(&mut self, input: args::Id) -> Result<Output, ToolError> {
         self.moment(None)?;
-        let now = self.now;
-        let data = &self.data;
-        let title = data.task(&input.id)?.title.clone();
-        let ids = tree::subtree(&data.tasks, &input.id);
-        // Their time entries and attachments go with them, as on the devices.
-        let puts = removals(&ids, data, now);
-        self.puts.extend(puts);
+        let plan = self.delete_records(DeletionKind::Task, &input.id)?;
         Ok(Output::new(
-            format!("Deleted {} task(s): {title}", ids.len()),
-            json!({ "deleted": ids }),
+            format!(
+                "Deleted {} task(s): {}",
+                plan.deleted.tasks.len(),
+                plan.name
+            ),
+            json!({ "deleted": plan.deleted.tasks }),
         ))
     }
 

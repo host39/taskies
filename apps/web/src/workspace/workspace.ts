@@ -38,6 +38,7 @@ import {
   type ProjectPatch,
   pauseTimer,
   placeTask,
+  planDelete,
   type Recurrence,
   recolorLabel,
   recordAccounts,
@@ -1040,14 +1041,12 @@ export class Workspace {
 
   /** Deletes a label and removes it from every task. */
   async deleteLabel(id: string): Promise<void> {
-    this.requireLabel(id);
-    const now = this.now();
-    const tasks = this.state.tasks
-      .filter((task) => task.labels.includes(id))
-      .map((task) =>
-        updateTask(task, { labels: task.labels.filter((label) => label !== id) }, now)
-      );
-    await this.commit("Label deleted", { labels: { delete: [id] }, tasks: { put: tasks } });
+    const { labels, tasks } = this.state;
+    const plan = planDelete({ labels, tasks }, "label", id, this.now());
+    await this.commit("Label deleted", {
+      labels: { delete: plan.deleted.labels },
+      tasks: { put: plan.changedTasks },
+    });
   }
 
   // Saved filters and view options
@@ -1078,12 +1077,10 @@ export class Workspace {
   }
 
   async deleteFilter(id: string): Promise<void> {
-    if (!this.savedFilter(id)) {
-      throw new Error("This filter no longer exists");
-    }
+    const { deleted } = planDelete({ filters: this.state.filters }, "filter", id);
     await this.commit("Filter deleted", {
-      filters: { delete: [id] },
-      views: { delete: [`filter:${id}`] },
+      filters: { delete: deleted.filters },
+      views: { delete: deleted.views },
     });
   }
 

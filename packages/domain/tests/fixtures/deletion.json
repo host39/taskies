@@ -1,0 +1,179 @@
+{
+  "rows": {
+    "projects": [
+      {
+        "id": "root",
+        "name": "Root",
+        "createdAt": 1,
+        "updatedAt": 1
+      },
+      {
+        "id": "nested",
+        "name": "Nested",
+        "parentId": "root",
+        "createdAt": 1,
+        "updatedAt": 1
+      },
+      {
+        "id": "other",
+        "name": "Other",
+        "createdAt": 1,
+        "updatedAt": 1
+      }
+    ],
+    "sections": [
+      {
+        "id": "section",
+        "projectId": "nested",
+        "name": "Section",
+        "createdAt": 1,
+        "updatedAt": 1
+      }
+    ],
+    "tasks": [
+      {
+        "id": "parent",
+        "title": "Parent",
+        "projectId": "nested",
+        "sectionId": "section",
+        "labels": ["label", "keep"],
+        "createdAt": 1,
+        "updatedAt": 1
+      },
+      {
+        "id": "child",
+        "title": "Child",
+        "projectId": "nested",
+        "sectionId": "section",
+        "parentId": "parent",
+        "createdAt": 1,
+        "updatedAt": 1,
+        "labels": []
+      },
+      {
+        "id": "sibling",
+        "title": "Sibling",
+        "projectId": "nested",
+        "sectionId": "section",
+        "createdAt": 1,
+        "updatedAt": 1,
+        "labels": []
+      },
+      {
+        "id": "top",
+        "title": "Top",
+        "projectId": "root",
+        "createdAt": 1,
+        "updatedAt": 1,
+        "labels": []
+      },
+      {
+        "id": "untouched",
+        "title": "Untouched",
+        "projectId": "other",
+        "createdAt": 1,
+        "updatedAt": 1,
+        "labels": []
+      }
+    ],
+    "timeEntries": [
+      {
+        "id": "entry",
+        "taskId": "child",
+        "startedAt": 1,
+        "endedAt": 2,
+        "createdAt": 1,
+        "updatedAt": 2
+      }
+    ],
+    "attachments": [
+      {
+        "id": "file",
+        "taskId": "child",
+        "name": "file.txt",
+        "mimeType": "text/plain",
+        "size": 1,
+        "sha256": "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb",
+        "createdAt": 1,
+        "updatedAt": 1
+      }
+    ],
+    "labels": [
+      {
+        "id": "label",
+        "name": "Label",
+        "createdAt": 1,
+        "updatedAt": 1
+      },
+      {
+        "id": "keep",
+        "name": "Keep",
+        "createdAt": 1,
+        "updatedAt": 1
+      }
+    ],
+    "filters": [
+      {
+        "id": "filter",
+        "name": "Filter",
+        "query": "p1",
+        "createdAt": 1,
+        "updatedAt": 1
+      }
+    ],
+    "views": [
+      {
+        "id": "filter:filter",
+        "order": 0,
+        "options": {}
+      }
+    ]
+  },
+  "cases": [
+    {
+      "kind": "task",
+      "id": "parent",
+      "deleted": ["attachments:file", "tasks:child", "tasks:parent", "timeEntries:entry"]
+    },
+    {
+      "kind": "section",
+      "id": "section",
+      "deleted": [
+        "attachments:file",
+        "sections:section",
+        "tasks:child",
+        "tasks:parent",
+        "tasks:sibling",
+        "timeEntries:entry"
+      ]
+    },
+    {
+      "kind": "project",
+      "id": "root",
+      "deleted": [
+        "attachments:file",
+        "projects:nested",
+        "projects:root",
+        "sections:section",
+        "tasks:child",
+        "tasks:parent",
+        "tasks:sibling",
+        "tasks:top",
+        "timeEntries:entry"
+      ]
+    },
+    {
+      "kind": "label",
+      "id": "label",
+      "deleted": ["labels:label"],
+      "labelChanges": {
+        "parent": ["keep"]
+      }
+    },
+    {
+      "kind": "filter",
+      "id": "filter",
+      "deleted": ["filters:filter", "views:filter:filter"]
+    }
+  ]
+}
