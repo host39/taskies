@@ -700,7 +700,10 @@ function listingPlan(state: SyncState, listing: Multistatus, ctag?: string) {
   if (matches.length !== 1 || !collection?.collection || !ok) {
     throw new SyncError("The calendar listing could not be verified. Sync will retry.", "error");
   }
-  const pull = planListing(state, listing, ctag);
+  return confirmListing(planListing(state, listing, ctag));
+}
+
+function confirmListing(pull: Pull) {
   const missing = pull.removed.slice(0, BATCH);
   const partial = missing.length < pull.removed.length;
   return {
@@ -709,6 +712,7 @@ function listingPlan(state: SyncState, listing: Multistatus, ctag?: string) {
       fetch: partial ? [...missing] : [...missing, ...pull.fetch],
       removed: [],
       ctag: partial ? undefined : pull.ctag,
+      syncToken: partial ? undefined : pull.syncToken,
     },
     missing,
     partial,
@@ -741,7 +745,10 @@ function boundListingRemovals(pull: Pull, answers: ReadonlyMap<string, DavRespon
     gone++;
     return gone <= BATCH;
   });
-  if (gone > BATCH) pull.ctag = undefined;
+  if (gone > BATCH) {
+    pull.ctag = undefined;
+    pull.syncToken = undefined;
+  }
 }
 
 function includeRetries(pull: Pull, outstanding: Set<string>, retry: Set<string>): void {
@@ -1462,21 +1469,44 @@ export class CaldavAdapter implements Adapter {
     const report = info?.syncToken !== undefined || state.syncToken !== undefined;
     const outstanding = new Set(context.retry);
     let pull: Pull;
+    let fullReport: Set<string> | undefined;
     do {
       let missing: string[] = [];
       let partial = false;
+      let confirm = false;
       if (!stale) {
         pull = { fetch: [], removed: [], more: false };
       } else if (report) {
         const answer = await this.report(client, state);
         state = answer.state;
         pull = planSync(state, answer.multistatus);
+        if (state.syncToken === undefined) fullReport ??= new Set();
+        if (fullReport) {
+          if (pull.more && (!pull.syncToken || pull.syncToken === state.syncToken)) {
+            throw new SyncError(
+              "The calendar sync token did not advance. Sync will retry.",
+              "error"
+            );
+          }
+          for (const row of answer.multistatus.responses) {
+            if (!row.collection && row.status !== 404) fullReport.add(row.href);
+          }
+          if (!pull.more && pull.syncToken) {
+            const listed = fullReport;
+            ({ pull, missing, partial } = confirmListing({
+              ...pull,
+              removed: Object.keys(state.items).filter((href) => !listed.has(href)),
+            }));
+            confirm = true;
+          }
+        }
       } else {
         const listing = await client.multistatus("PROPFIND", state.href, {
           depth: 1,
           body: etagsBody(),
         });
         ({ pull, missing, partial } = listingPlan(state, listing, info?.ctag));
+        confirm = true;
       }
       if (!partial) includeRetries(pull, outstanding, context.retry);
       const fetched: DavResponse[] = [];
@@ -1489,7 +1519,10 @@ export class CaldavAdapter implements Adapter {
       }
       const answers = responsesByHref(fetched);
       confirmMissing(missing, answers);
-      if (stale && !report) boundListingRemovals(pull, answers);
+      if (confirm) boundListingRemovals(pull, answers);
+      if (report && confirm && !pull.syncToken) {
+        state = { ...state, syncToken: undefined };
+      }
       deferRefusals(pull, answers, context.retry);
       const pulled = mergePull(
         state,

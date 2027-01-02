@@ -2533,3 +2533,81 @@ describe("CalDAV account identities", () => {
       expect((await store.loadDevice()).outbox).toEqual([]);
     });
 });
+
+test.each(["confirmed", "unconfirmed", "paginated"])(
+  "rechecks missing tasks after a CalDAV sync token expires (%s)",
+  async (scenario) => {
+    const kept = { ...local(), id: "remote-1", title: "Call the plumber" };
+    const deleted = { ...local(), id: "remote-2", title: "Deleted on the phone" };
+    const request = input([], [kept, deleted]);
+    const state = readState(request.account.state);
+    const calendar = state.calendars[0];
+    if (!calendar) throw new Error("Missing calendar");
+    calendar.state.syncToken = "t1";
+    const bindings = [kept, deleted].map(({ id }) => ({
+      id,
+      uid: id,
+      href: `/cal/tasks/${id}.ics`,
+    }));
+    for (const { href, uid } of bindings) {
+      calendar.state.items[href] = {
+        etag: '"e1"',
+        taskId: uid,
+        ics: VTODO.replace("remote-1", uid),
+      };
+    }
+    calendar.identities = { version: 1, bindings };
+    request.account.state = state;
+    const missing =
+      scenario === "unconfirmed"
+        ? ""
+        : `<d:response>
+    <d:href>/cal/tasks/remote-2.ics</d:href>
+    <d:status>HTTP/1.1 404 Not Found</d:status>
+  </d:response>`;
+    const first =
+      scenario === "paginated"
+        ? REPORT.replace(
+            "<d:sync-token>t2",
+            `<d:response>
+        <d:href>/cal/tasks/</d:href><d:status>HTTP/1.1 507 Insufficient Storage</d:status>
+      </d:response><d:sync-token>page-1`
+          )
+        : REPORT;
+    const { fetcher } = davServer([
+      on("PROPFIND", "/cal/tasks/", () => multistatus(PROPS)),
+      on(
+        "REPORT",
+        "/cal/tasks/",
+        () => multistatus(MULTIGET.replace("</d:multistatus>", `${missing}</d:multistatus>`)),
+        "calendar-multiget"
+      ),
+      on(
+        "REPORT",
+        "/cal/tasks/",
+        () =>
+          new Response('<d:error xmlns:d="DAV:"><d:valid-sync-token/></d:error>', { status: 403 }),
+        "<d:sync-token>t1</d:sync-token>"
+      ),
+      // RFC 6578, section 3.8: a report without a token lists every member and no removed one.
+      on(
+        "REPORT",
+        "/cal/tasks/",
+        () =>
+          multistatus(
+            '<d:multistatus xmlns:d="DAV:"><d:sync-token>t2</d:sync-token></d:multistatus>'
+          ),
+        "<d:sync-token>page-1</d:sync-token>"
+      ),
+      on("REPORT", "/cal/tasks/", () => multistatus(first), "sync-collection"),
+    ]);
+    const run = new CaldavAdapter(fetcher).run(request, () => true);
+    if (scenario === "unconfirmed") {
+      await expect(run).rejects.toThrow("did not confirm");
+      return;
+    }
+    const output = await run;
+    expect(output.warnings).toEqual([]);
+    expect(output.remote.tasks?.delete).toEqual(["remote-2"]);
+  }
+);

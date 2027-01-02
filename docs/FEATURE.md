@@ -639,7 +639,7 @@ Taskies API exchanges the full Taskies record format, encrypted. CalDAV uses VTO
 
 Status: **Supported**.
 
-Discover task calendars and connect a selected collection as a project. A CalDAV account can connect more calendars. New projects and subprojects each use their own VTODO calendar. Taskies can apply project name and color to the collection, while an external collection rename does not silently rename the local project. Stopping sync leaves the calendar and converts the project’s current contents to local. Moving a project to local sends remote task deletions, with the emptied calendar left on the provider. Follow DAV references only when they stay under the verified origin, including effective port.
+Discover task calendars and connect a selected collection as a project. A CalDAV account can connect more calendars. New projects and subprojects each use their own VTODO calendar. Taskies can apply project name and color to the collection, while an external collection rename does not silently rename the local project. Stopping sync leaves the calendar and converts the project’s current contents to local. Moving a project to local sends remote task deletions, with the emptied calendar left on the provider. Follow DAV references only when they stay under the verified origin, including effective port. While CalDAV is connecting, the Add Account action is disabled. A connection is refused if the same sign-in already has one of the selected calendars on this device.
 
 ### F-131 — CalDAV Task Mapping and Round Trips
 
@@ -661,7 +661,7 @@ Keep unknown properties, unsupported alarms and other clients' extensions. An un
 
 Status: **Supported**.
 
-Use ETags for conditional writes and retry conflicts against the newly read record. A listing alone cannot prove deletion, so fallback checks missing resources using multiget and only deletes a local record after a confirmed `404`. The fallback limits deletion checks to 100 per run and preserves the previous marker until the backlog drains. A temporarily inaccessible resource keeps its record and edits while other resources can progress. Abort a calendar read on invalid, duplicate, or missing results that prevent a consistent decision.
+Use ETags for conditional writes and retry conflicts against the newly read record. A listing alone cannot prove deletion, so fallback checks missing resources using multiget and only deletes a local record after a confirmed `404`. The fallback limits deletion checks to 100 per run and preserves the previous marker until the backlog drains. A temporarily inaccessible resource keeps its record and edits while other resources can progress. Abort a calendar read on invalid, duplicate, or missing results that prevent a consistent decision. A full report after an expired sync token waits for its final page and confirms missing resources before removing local tasks.
 
 ### F-133 — CalDAV Reminders and Provider Bounds
 

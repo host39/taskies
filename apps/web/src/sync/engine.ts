@@ -279,6 +279,17 @@ function adopt(kind: Kind, row: Row, account: string, local: Settings): Row {
   return settings;
 }
 
+function calendarUrls(account: Account): string[] {
+  return readCalendars(account.state).calendars.flatMap(({ state }) => {
+    if (!state?.href) return [];
+    try {
+      return [new URL(state.href, account.url).href.replace(/\/+$/, "")];
+    } catch {
+      return [];
+    }
+  });
+}
+
 function uploadKey(account: string, id: string): string {
   return `${account}|uploads|${id}`;
 }
@@ -1606,8 +1617,11 @@ export class Sync {
     if (identity) put.push({ id: identityKey(account.id), secret: JSON.stringify(identity) });
     const bound = this.bind(projects, account.id);
     const change = { accounts: { put: [account] }, secrets: { put } };
-    if (identity) await this.storeConnection(identity, change);
-    else await this.workspace.applyRemote(bound, change);
+    if (identity || account.kind === "caldav") {
+      await this.storeConnection(account, bound, change, identity);
+    } else {
+      await this.workspace.applyRemote(bound, change);
+    }
     for (const entry of put) this.secrets.set(entry.id, entry.secret);
     this.replaceAccount(account);
     if (identity) await this.openBrowser(account);
@@ -1616,22 +1630,45 @@ export class Sync {
     return account;
   }
 
-  private async storeConnection(identity: Identity, change: DeviceChange): Promise<void> {
+  private async storeConnection(
+    account: Account,
+    projects: Change,
+    change: DeviceChange,
+    identity?: Identity
+  ): Promise<void> {
     for (let attempt = 0; attempt < 5; attempt++) {
       const { device, revision } = await this.store.readSync();
-      const identities = new Map(device.secrets.map(({ id, secret }) => [id, secret]));
-      const duplicate = device.accounts.find(({ id }) => {
-        const saved = readIdentity(identities.get(identityKey(id)));
-        return saved?.server === identity.server && saved.vaultName === identity.vaultName;
-      });
-      if (duplicate) {
-        throw new Error(
-          `“${duplicate.name}” already uses this sign-in name or account label. Sign in from its settings or choose a different label for a new account.`
-        );
+      if (identity) {
+        this.checkIdentity(device, identity);
+      } else {
+        const picked = calendarUrls(account);
+        if (
+          device.accounts.some(
+            (stored) =>
+              stored.kind === "caldav" &&
+              stored.username === account.username &&
+              calendarUrls(stored).some((url) => picked.includes(url))
+          )
+        ) {
+          throw new Error("One or more selected calendars are already connected.");
+        }
       }
-      if ((await this.workspace.applySync({}, change, revision)) !== null) return;
+      if ((await this.workspace.applySync(projects, change, revision)) !== null) return;
     }
     throw new Error("Another tab is saving account changes. Try again.");
+  }
+
+  private checkIdentity(device: Device, identity: Identity): void {
+    const identities = new Map(device.secrets.map(({ id, secret }) => [id, secret]));
+    const duplicate = device.accounts.find(({ id }) => {
+      const saved = readIdentity(identities.get(identityKey(id)));
+      return saved?.server === identity.server && saved.vaultName === identity.vaultName;
+    });
+    if (duplicate) {
+      throw new Error(
+        `“${duplicate.name}” already uses this sign-in name or account label. Sign in from its settings or choose a different label for a new account.`
+      );
+    }
   }
 
   /** Projects made for a new account (CalDAV calendars) join it. */
