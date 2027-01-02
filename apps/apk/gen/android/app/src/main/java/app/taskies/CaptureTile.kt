@@ -1,5 +1,6 @@
 package app.taskies
 
+import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.Intent
 import android.os.Build
@@ -12,6 +13,8 @@ class CaptureTile : TileService() {
     if (isLocked) unlockAndRun { open() } else open()
   }
 
+  // The Intent overload is only used on releases without the PendingIntent overload.
+  @SuppressLint("StartActivityAndCollapseDeprecated")
   private fun open() {
     val intent = WidgetData.capture(this)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
