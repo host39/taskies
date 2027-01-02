@@ -206,6 +206,7 @@ describe("app backups with a background run", () => {
 
 describe("app backups", () => {
   test("retention keeps exactly N and never the newest", async () => {
+    await workspace.addTask({ title: "Keep my backups" });
     await backups.configure({ ...DEFAULTS, keep: 2 });
     const names: string[] = [];
     for (let step = 0; step < 4; step++) {
@@ -215,6 +216,63 @@ describe("app backups", () => {
     expect((await shelf.list()).map((backup) => backup.name)).toEqual([names[3], names[2]]);
     await backups.configure({ ...DEFAULTS, keep: 1 });
     expect((await shelf.list()).map((backup) => backup.name)).toEqual([names[3]]);
+  });
+
+  test("each device rotates only its own backups, even when both write at the same time", async () => {
+    const secondStore = new MemoryStore();
+    const secondWorkspace = await Workspace.open(secondStore);
+    await workspace.addTask({ title: "Device one" });
+    await secondWorkspace.addTask({ title: "Device two" });
+    const anotherDevice = new AppBackups(
+      secondWorkspace,
+      secondStore,
+      shelf,
+      new MapStorage(),
+      () => clock,
+      loadBackup
+    );
+    await backups.configure({ ...DEFAULTS, keep: 1 });
+    await anotherDevice.configure({ ...DEFAULTS, keep: 1 });
+    const [first, second] = await Promise.all([backups.backUp(), anotherDevice.backUp()]);
+    expect(first.name).not.toBe(second.name);
+
+    clock += HOUR;
+    const newer = await backups.backUp();
+    expect((await shelf.list()).map(({ name }) => name)).toEqual([newer.name, second.name]);
+  });
+
+  test("empty or far smaller backups cannot rotate out a fuller owned archive", async () => {
+    const settings = new MapStorage();
+    backups = new AppBackups(workspace, store, shelf, settings, () => clock, loadBackup);
+    await backups.configure({ ...DEFAULTS, keep: 1, schedule: "daily" });
+    const task = await workspace.addTask({ title: "Keep this attachment" });
+    const bytes = crypto.getRandomValues(new Uint8Array(16_384));
+    const attachment = await workspace.addAttachment(task.id, {
+      name: "original.bin",
+      type: "application/octet-stream",
+      bytes: bytes.buffer,
+    });
+    const full = await backups.backUp();
+    const emptyStore = new MemoryStore();
+    const empty = new AppBackups(
+      await Workspace.open(emptyStore),
+      emptyStore,
+      shelf,
+      settings,
+      () => clock,
+      loadBackup
+    );
+    clock += DAY;
+    expect(await empty.tick()).toBe(true);
+    expect(empty.getState().status.error).toContain("no workspace data");
+    expect((await shelf.list()).map(({ name }) => name)).toEqual([full.name]);
+
+    await workspace.deleteAttachment(attachment.id);
+    const small = await backups.backUp();
+    expect(small.size * 2).toBeLessThan(full.size);
+    expect((await shelf.list()).map(({ name }) => name)).toEqual([small.name, full.name]);
+    await backups.restore(full.name);
+    expect(await (await workspace.blob(attachment.id))?.arrayBuffer()).toEqual(bytes.buffer);
   });
 
   test("restores a backup in replace mode", async () => {

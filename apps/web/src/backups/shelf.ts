@@ -10,6 +10,7 @@ export type StoredBackup = {
   createdAt: number;
   size: number;
   encrypted: boolean;
+  deviceId?: string;
 };
 
 export interface Shelf {
@@ -41,18 +42,33 @@ export function canPick(shelf: Shelf): shelf is FolderShelf {
   return "pick" in shelf;
 }
 
-const PATTERN = /^taskies-backup-(\d+)\.zip(\.age)?$/;
+const DEVICE_ID = /^[0-9a-f]{32}$/;
+const PATTERN = /^taskies-backup-(\d+)(?:-([0-9a-f]{32})(?:-[0-9a-f]{32})?)?\.zip(\.age)?$/;
 
-/** `taskies-backup-<ms>.zip`, or `.zip.age` when encrypted. */
-export function shelfName(createdAt: number, encrypted: boolean): string {
-  return `taskies-backup-${createdAt}.zip${encrypted ? ".age" : ""}`;
+export function isDeviceId(value: string | null | undefined): value is string {
+  return typeof value === "string" && DEVICE_ID.test(value);
 }
 
-/** The backup a file name describes, or `undefined` for any other file. */
+export function shelfName(
+  createdAt: number,
+  encrypted: boolean,
+  deviceId?: string,
+  nonce?: string
+): string {
+  const identity = deviceId ? `-${deviceId}${nonce ? `-${nonce}` : ""}` : "";
+  return `taskies-backup-${createdAt}${identity}.zip${encrypted ? ".age" : ""}`;
+}
+
 export function describe(name: string, size: number): StoredBackup | undefined {
   const match = PATTERN.exec(name);
   if (!match) return undefined;
-  return { name, createdAt: Number(match[1]), size, encrypted: match[2] !== undefined };
+  return {
+    name,
+    createdAt: Number(match[1]),
+    size,
+    encrypted: match[3] !== undefined,
+    deviceId: match[2],
+  };
 }
 
 function newest(backups: StoredBackup[]): StoredBackup[] {
@@ -112,10 +128,24 @@ export class DirectoryShelf implements Shelf {
   }
 
   async write(name: string, bytes: Uint8Array): Promise<void> {
-    const handle = await (await this.handle()).getFileHandle(name, { create: true });
-    const writable = await handle.createWritable();
-    await writable.write(bytes as Uint8Array<ArrayBuffer>);
-    await writable.close();
+    const folder = await this.handle();
+    try {
+      await folder.getFileHandle(name);
+      throw new Error("A backup already exists with that name.");
+    } catch (error) {
+      if (!(error instanceof DOMException) || error.name !== "NotFoundError") throw error;
+    }
+    const handle = await folder.getFileHandle(name, { create: true });
+    let writable: FileSystemWritableFileStream | undefined;
+    try {
+      writable = await handle.createWritable();
+      await writable.write(bytes as Uint8Array<ArrayBuffer>);
+      await writable.close();
+    } catch (error) {
+      await writable?.abort().catch(() => undefined);
+      await folder.removeEntry(name).catch(() => undefined);
+      throw error;
+    }
   }
 
   async read(name: string): Promise<Uint8Array> {
