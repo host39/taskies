@@ -15,6 +15,7 @@ import { filterPath } from "@web/routes/path";
 import type { Names } from "@web/views/autocomplete";
 import { errors, newRule, type Query, toBuilder, toFilters } from "@web/views/builder";
 import { COLORS, DEFAULT_COLOR } from "@web/views/colors";
+import { maxInputCodeUnits } from "@web/views/fields";
 import { filterInput } from "@web/views/filters";
 import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
 import { type FormEvent, useId, useMemo, useState } from "react";
@@ -289,7 +290,7 @@ function NameField({
           data-autofocus
           className="text-field"
           value={name}
-          maxLength={fieldLimits().title}
+          maxLength={maxInputCodeUnits(fieldLimits().title)}
           placeholder="Urgent work"
           aria-invalid={missing}
           onChange={(event) => onName(event.target.value)}

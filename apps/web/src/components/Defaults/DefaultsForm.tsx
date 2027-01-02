@@ -25,6 +25,7 @@ import {
   toDue,
   toStart,
 } from "@web/views/defaults";
+import { maxInputCodeUnits } from "@web/views/fields";
 import { pickLabels } from "@web/views/labels";
 import { PRIORITIES, toPriority } from "@web/views/priority";
 import { projectOptions } from "@web/views/projects";
@@ -445,7 +446,7 @@ function Notes({
         className="text-field min-h-20 resize-y"
         placeholder="Text every new task starts with"
         value={text}
-        maxLength={fieldLimits().taskNotes}
+        maxLength={maxInputCodeUnits(fieldLimits().taskNotes)}
         onChange={(event) => setText(event.target.value)}
         onBlur={() => {
           if (text !== value) onSave(text);

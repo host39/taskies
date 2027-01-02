@@ -2,6 +2,7 @@ import { fieldLimits } from "@taskies/wasm";
 import { useUi } from "@web/components/Shell/ui";
 import { projectPath } from "@web/routes/path";
 import { useProjectAccounts } from "@web/sync/hooks";
+import { maxInputCodeUnits } from "@web/views/fields";
 import { useWorkspace } from "@web/workspace/hooks";
 import { type FocusEvent, type FormEvent, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -63,7 +64,7 @@ export function AddProject({ parentId, depth = 0, onDone }: AddProjectProps) {
         placeholder={parentId ? "Sub-project name" : "Project name"}
         className="text-field py-1.5"
         value={name}
-        maxLength={fieldLimits().title}
+        maxLength={maxInputCodeUnits(fieldLimits().title)}
         onChange={(event) => setName(event.target.value)}
         onBlur={leave}
         onKeyDown={(event) => {

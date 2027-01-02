@@ -13,6 +13,7 @@ import { useProjectShare } from "@web/sync/hooks";
 import { isJoined } from "@web/sync/shares";
 import { colorHex } from "@web/views/colors";
 import { dragId } from "@web/views/drag";
+import { maxInputCodeUnits } from "@web/views/fields";
 import { useWorkspace } from "@web/workspace/hooks";
 import { type CSSProperties, useState } from "react";
 import { LuChevronDown, LuEye, LuGripVertical, LuUsers } from "react-icons/lu";
@@ -68,7 +69,7 @@ export function ProjectItem({ project, count, depth, subprojects, collapsed }: P
             autoFocus
             aria-label="Project name"
             className="text-field py-1.5"
-            maxLength={fieldLimits().title}
+            maxLength={maxInputCodeUnits(fieldLimits().title)}
             {...rename.input}
           />
         </form>

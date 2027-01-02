@@ -1,4 +1,5 @@
 import { fieldLimits } from "@taskies/wasm";
+import { maxInputCodeUnits } from "@web/views/fields";
 // The parts of an open task that the side panel and the phone sheet share: its place, its title,
 // its fields, its subtasks, and the actions in its menu.
 
@@ -86,7 +87,7 @@ export function TitleRow({ task }: { task: Task }) {
         className={`block field-sizing-content w-full resize-none bg-transparent text-xl leading-7 font-semibold wrap-anywhere focus-visible:outline-none ${done ? "text-muted line-through" : "text-fg"}`}
         readOnly={draft.readOnly}
         value={draft.value}
-        maxLength={fieldLimits().title}
+        maxLength={maxInputCodeUnits(fieldLimits().title)}
         onChange={(event) => draft.set(event.target.value.replace(/\n/g, " "))}
         onBlur={draft.save}
         onKeyDown={(event) => {
@@ -234,7 +235,7 @@ export function Subtasks({ task }: { task: Task }) {
             enterKeyHint="done"
             className="text-field"
             value={title}
-            maxLength={fieldLimits().title}
+            maxLength={maxInputCodeUnits(fieldLimits().title)}
             onChange={(event) => setTitle(event.target.value)}
             onKeyDown={(event) => {
               if (event.key !== "Escape") return;
