@@ -26,8 +26,8 @@ export type ToolSpec = {
 /** A tool call the model asked for. */
 export type ToolCall = { id: string; name: string; input: unknown };
 
-/** What a tool call gave back to the model. */
-export type ToolResult = { id: string; text: string; isError: boolean };
+/** What a tool call gave back to the model, and whether it made a change. */
+export type ToolResult = { id: string; text: string; isError: boolean; applied?: boolean };
 
 /** One step of a conversation, in a form every provider can replay. */
 export type Turn =

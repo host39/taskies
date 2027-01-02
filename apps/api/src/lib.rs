@@ -13,9 +13,10 @@ use std::sync::Arc;
 use axum::Router;
 use axum::middleware::from_fn;
 use rsauth::RsAuth;
+use taskies_core::shared::constants::time::HOUR;
 use taskies_core::{
     AttachmentService, BackupService, BlobStore, Limits, Ports, RecordRepository, ShareRepository,
-    SharingService, SyncService,
+    SharingService, SyncService, UsageLimit,
 };
 use taskies_database::DbPool;
 use taskies_middleware::{
@@ -109,7 +110,12 @@ fn app_with_list_writes(
     let vaults = Arc::new(AuthVaults::new(auth.clone()));
     let sharing = Arc::new(SharingService::new(shares, vaults.clone()));
     let sync = Arc::new(SyncService::new(records).vaults(vaults));
+    let requests = config
+        .assistant
+        .as_ref()
+        .map_or(0, |assistant| assistant.requests);
     let state = AppState {
+        answers: Arc::new(UsageLimit::new(requests, HOUR)),
         attachments,
         backups,
         config: Arc::new(config),

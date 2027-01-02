@@ -19,7 +19,12 @@ pub struct AssistantConfig {
     pub model: String,
     pub endpoint: Url,
     pub key: Option<HeaderValue>,
+    /// Most requests of an account in an hour (`ASSISTANT_REQUESTS_PER_HOUR`).
+    pub requests: u32,
 }
+
+/// Room for 20 messages that each take every step the app allows.
+const REQUESTS: u32 = 240;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -33,8 +38,12 @@ struct FileConfig {
 }
 
 pub(super) fn parse(parser: &mut EnvParser<'_>) -> Option<AssistantConfig> {
+    let requests = parser.parse_or("ASSISTANT_REQUESTS_PER_HOUR", REQUESTS);
+    if requests == 0 {
+        parser.reject("ASSISTANT_REQUESTS_PER_HOUR");
+    }
     let file = parser.optional("ASSISTANT_CONFIG_FILE")?;
-    match read(&file) {
+    match read(&file, requests) {
         Ok(config) => Some(config),
         Err(problem) => {
             parser.reject(problem);
@@ -43,7 +52,7 @@ pub(super) fn parse(parser: &mut EnvParser<'_>) -> Option<AssistantConfig> {
     }
 }
 
-fn read(file: &str) -> Result<AssistantConfig, &'static str> {
+fn read(file: &str, requests: u32) -> Result<AssistantConfig, &'static str> {
     let bytes = std::fs::read(file).map_err(|error| match error.kind() {
         std::io::ErrorKind::NotFound => "ASSISTANT_CONFIG_FILE: file does not exist",
         std::io::ErrorKind::PermissionDenied => "ASSISTANT_CONFIG_FILE: permission denied",
@@ -59,13 +68,13 @@ fn read(file: &str) -> Result<AssistantConfig, &'static str> {
             }
             _ => "ASSISTANT_CONFIG_FILE: incomplete or malformed JSON",
         })?;
-    validate(file)
+    validate(file, requests)
 }
 
 const INVALID_URL: &str = "ASSISTANT_CONFIG_FILE: invalid baseUrl";
 const INVALID_KEY: &str = "ASSISTANT_CONFIG_FILE: invalid apiKey";
 
-fn validate(file: FileConfig) -> Result<AssistantConfig, &'static str> {
+fn validate(file: FileConfig, requests: u32) -> Result<AssistantConfig, &'static str> {
     if file.version != 1 {
         return Err("ASSISTANT_CONFIG_FILE: unsupported version");
     }
@@ -129,5 +138,6 @@ fn validate(file: FileConfig) -> Result<AssistantConfig, &'static str> {
         model: file.model,
         endpoint,
         key,
+        requests,
     })
 }

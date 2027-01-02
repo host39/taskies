@@ -46,6 +46,28 @@ test("discovers the server provider and relays requests using only the Taskies s
   expect(() => providers.open()).toThrow("no AI helper configured");
 });
 
+test.each(["anthropic", "compatible"])("says why %s got no message", async (kind) => {
+  const limit = "You have reached the hourly limit of the AI helper. Try again in 12 min.";
+  const answers = [
+    () => Response.json({ error: limit, code: "ASSISTANT_RATE_LIMITED" }, { status: 429 }),
+    () => Response.json({ error: "Request body is too large." }, { status: 413 }),
+    () => new Response("<html></html>", { status: 502 }),
+    () => Promise.reject(new TypeError("Failed to fetch")),
+  ];
+  const providers = new Providers(async (_input, init) =>
+    init?.method
+      ? (answers.shift()?.() ?? Response.error())
+      : Response.json({ kind, name: "Anthropic", model: "test" })
+  );
+  await providers.refresh([account]);
+  const reply = () => providers.open().reply({ turns: [], system: "Test", tools: [] });
+  await expect(reply()).rejects.toThrow(limit);
+  await expect(reply()).rejects.toThrow("This message is too long for the AI helper.");
+  await expect(reply()).rejects.toThrow("The Taskies server answered with 502.");
+  await expect(reply()).rejects.toThrow("Could not reach the Taskies server.");
+  expect(answers).toEqual([]);
+});
+
 test("skips unavailable servers and ignores discovery after sign-out", async () => {
   const providers = new Providers(async (input) =>
     input === `${account.url}api/v1/assistant`

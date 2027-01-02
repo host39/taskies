@@ -16,8 +16,8 @@ import {
   visible,
 } from "@web/assistant/access";
 import { Assistant, hiddenProjects, MAX_ROUNDS } from "@web/assistant/assistant";
-import { HELPER_LABEL, type Proposal, Toolbox } from "@web/assistant/tools";
-import type { Provider, Reply, Request } from "@web/assistant/types";
+import { type Answer, HELPER_LABEL, type Proposal, Toolbox } from "@web/assistant/tools";
+import type { Provider, Reply, Request, Turn } from "@web/assistant/types";
 import { MemoryStore } from "@web/store/memory";
 import { Workspace } from "@web/workspace/workspace";
 
@@ -284,6 +284,89 @@ describe("AI helper", () => {
     expect(assistant.current().actions[0]?.summary).toBe("Old action 1");
     expect(assistant.current().actions.at(-1)).toMatchObject({ applied: false });
     expect(workspace.getState().tasks).toEqual([]);
+  });
+
+  test("sends the newest exchanges of a conversation that grew too long", async () => {
+    const answer = { role: "assistant", text: "é".repeat(75 * 1024), calls: [] };
+    const turns = ["First", "Second", "Third"].flatMap((text) => [{ role: "user", text }, answer]);
+    storage.setItem(
+      conversationKey(helper()),
+      JSON.stringify({ version: scopeVersion(local()), turns, actions: [] })
+    );
+    const script = new Script([]);
+    const assistant = open();
+    await assistant.send(script, "Fourth", { confirm: yes });
+    const sent = script.sent[0]?.turns ?? [];
+    expect(sent.flatMap((turn) => (turn.role === "user" ? [turn.text] : []))).toEqual([
+      "Second",
+      "Third",
+      "Fourth",
+    ]);
+    expect(assistant.current().turns).toHaveLength(8);
+  });
+
+  test("leaves out the oldest results of a message that needs too much room", async () => {
+    const answer = { content: [{ text: "x".repeat(150 * 1024) }] };
+    const toolbox = new Toolbox(workspace, () => ({ reply: { result: answer }, puts: [] }), local);
+    const assistant = new Assistant(toolbox, "chat", () => "1", storage);
+    const script = new Script(
+      ["c1", "c2", "c3"].map((id) => ({
+        text: "",
+        calls: [{ id, name: "get_task", input: {} }],
+        stop: "tools",
+      }))
+    );
+    await assistant.send(script, "Compare my tasks", { confirm: yes });
+    const results = (turns: Turn[] = []) =>
+      turns.flatMap((turn) => (turn.role === "tools" ? turn.results : []));
+    const sent = results(script.sent[3]?.turns);
+    expect(sent.map((result) => result.id)).toEqual(["c1", "c2", "c3"]);
+    expect(sent.map((result) => result.text.length > 1024)).toEqual([false, true, true]);
+    expect(sent[0]?.text).toContain("Run the tool again");
+    expect(results(assistant.current().turns)[0]?.text).toHaveLength(150 * 1024);
+  });
+
+  test.each([
+    ["whole", 2_000, /^x+$/],
+    ["as a note", 400 * 1024, /^The change was made\./],
+  ])("leaves out what was read and keeps what was changed %s", async (_name, length, kept) => {
+    const answer: Answer = (body, ...rest) => {
+      const name = JSON.parse(body).params?.name;
+      const { puts } = name === "add_task" ? answerMcp(body, ...rest) : { puts: [] };
+      const text = "x".repeat(name === "add_task" ? length : 200 * 1024);
+      return { reply: { result: { content: [{ text }] } }, puts };
+    };
+    const assistant = new Assistant(
+      new Toolbox(workspace, answer, local),
+      "chat",
+      () => "1",
+      storage
+    );
+    const add = { name: "add_task", input: { text: "Water plants" } };
+    const read = { name: "get_today", input: {} };
+    const script = new Script(
+      [
+        [{ id: "c1", ...add }],
+        [{ id: "c2", ...add }],
+        [
+          { id: "c3", ...read },
+          { id: "c4", ...read },
+        ],
+      ].map((calls) => ({ text: "", calls, stop: "tools" }))
+    );
+    let asked = 0;
+    const confirm = async () => {
+      // An edit from elsewhere refuses the second change.
+      if (++asked > 1) await workspace.addTask({ title: "Call" });
+      return true;
+    };
+    await assistant.send(script, "Plan", { confirm });
+    const sent = script.sent[3]?.turns.flatMap((turn) =>
+      turn.role === "tools" ? turn.results.map((result) => result.text) : []
+    );
+    expect(sent?.[0]).toMatch(kept);
+    expect(sent?.[1]).toContain("the data changed");
+    expect(sent?.[2]).toContain("Run the tool again");
   });
 
   test("clears the action log and keeps the conversation", () => {

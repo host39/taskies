@@ -128,6 +128,22 @@ fn validates_the_record_quota() {
 }
 
 #[test]
+fn limits_what_an_account_asks_of_the_assistant() {
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/config/assistant.json");
+    let parse = |limit: &[(&str, &str)]| {
+        let settings = [("ENVIRONMENT", "local"), ("ASSISTANT_CONFIG_FILE", file)];
+        AppConfig::parse(&env(&[&settings, limit].concat()))
+    };
+    let requests = |config: AppConfig| config.assistant.expect("assistant").requests;
+    assert_eq!(requests(parse(&[]).expect("default")), 240);
+    let name = "ASSISTANT_REQUESTS_PER_HOUR";
+    assert_eq!(requests(parse(&[(name, "12")]).expect("valid")), 12);
+    for limit in ["0", "-1", "many"] {
+        assert_eq!(parse(&[(name, limit)]).unwrap_err().fields, [name]);
+    }
+}
+
+#[test]
 fn reads_attachment_settings() {
     let config = AppConfig::parse(&env(&[
         ("ENVIRONMENT", "local"),

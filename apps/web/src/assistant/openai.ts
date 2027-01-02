@@ -1,6 +1,7 @@
 // OpenAI and OpenAI-compatible servers (Ollama, vLLM, LM Studio, llama.cpp, LocalAI) through the
 // Chat Completions API with streaming. A self-hosted server may need no key.
 
+import { refusal, UNREACHABLE } from "@web/assistant/refusal";
 import {
   type Provider,
   ProviderError,
@@ -147,25 +148,11 @@ function finishReply(state: Streamed): Reply {
   return { text, calls: result === "tools" ? calls : [], stop: result };
 }
 
-function failure(response: Response, name: string): ProviderError {
-  if (response.status === 401 || response.status === 403) {
-    return new ProviderError(`${name} did not accept the API key.`);
-  }
-  if (response.status === 404) {
-    return new ProviderError(`${name} does not know this model or URL.`);
-  }
-  if (response.status === 429) {
-    return new ProviderError(`${name} is rate limiting this key. Try again in a moment.`);
-  }
-  return new ProviderError(`${name} answered with ${response.status}.`);
-}
-
 export class OpenAiProvider implements Provider {
   constructor(
     private readonly key: string,
     private readonly model: string,
     private readonly baseUrl: string,
-    private readonly name: string,
     private readonly fetcher: typeof fetch = (input, init) => globalThis.fetch(input, init)
   ) {}
 
@@ -200,11 +187,12 @@ export class OpenAiProvider implements Provider {
       });
     } catch (error) {
       if ((error as { name?: string }).name === "AbortError") throw error;
-      throw new ProviderError(
-        `Could not reach ${this.name}. Use its final URL and check that it allows requests from this app.`
-      );
+      throw new ProviderError(UNREACHABLE);
     }
-    if (!response.ok || !response.body) throw failure(response, this.name);
+    if (!response.ok || !response.body) {
+      const body: unknown = await response.json().catch(() => undefined);
+      throw refusal(response.status, body);
+    }
 
     const state: Streamed = { text: "", reason: null, finished: false, pending: [] };
     await readEvents(response.body, (data) => absorb(state, data, request.onText));

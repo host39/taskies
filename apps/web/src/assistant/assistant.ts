@@ -13,6 +13,14 @@ export const MAX_ROUNDS = 12;
 /** Most turns kept; older ones are dropped from the start of a user message. */
 const MAX_TURNS = 200;
 
+/** Most bytes of conversation sent; the server takes 512 KiB with the tools and the view. */
+const MAX_SENT = 384 * 1024;
+
+/** What the provider reads in place of a tool result that does not fit. */
+const LEFT_OUT =
+  "Left out for lack of room. Run the tool again, for fewer records, if you need it.";
+const APPLIED = "The change was made. Its result is left out for lack of room.";
+
 /** Most action log lines kept. */
 const MAX_ACTIONS = 500;
 
@@ -86,6 +94,42 @@ function interruptedTool({ id }: ToolCall): ToolResult {
   return { id, text: "The request ended before this tool's result was confirmed.", isError: true };
 }
 
+function bytes(value: unknown): number {
+  return new TextEncoder().encode(JSON.stringify(value)).length;
+}
+
+/**
+ * The newest part of the conversation that fits in a request: whole exchanges, and of the last one
+ * every turn, without its oldest tool results if it needs more room. Reads go before changes, since
+ * the provider can repeat them.
+ */
+function fit(turns: Turn[]): Turn[] {
+  const sizes = turns.map((turn) => bytes((turn.role === "assistant" && turn.raw) || turn));
+  let total = sizes.reduce((sum, size) => sum + size, 0);
+  const last = turns.map((turn) => turn.role).lastIndexOf("user");
+  let start = 0;
+  while (start < last && (total > MAX_SENT || turns[start]?.role !== "user")) {
+    total -= sizes[start++] ?? 0;
+  }
+  const kept = turns.slice(start);
+  const results = kept
+    .flatMap((turn) => (turn.role === "tools" ? turn.results : []))
+    .sort((left, right) => Number(left.applied ?? false) - Number(right.applied ?? false));
+  const shorter = new Map<ToolResult, ToolResult>();
+  for (const result of results) {
+    if (total <= MAX_SENT) break;
+    const note = result.applied ? APPLIED : LEFT_OUT;
+    if (result.isError || result.text.length <= note.length) continue;
+    total -= bytes(result.text) - bytes(note);
+    shorter.set(result, { ...result, text: note });
+  }
+  return kept.map((turn) =>
+    turn.role === "tools"
+      ? { ...turn, results: turn.results.map((result) => shorter.get(result) ?? result) }
+      : turn
+  );
+}
+
 export type SendOptions = {
   confirm: Confirm;
   onText?: (delta: string) => void;
@@ -148,7 +192,7 @@ export class Assistant {
       if (options.signal?.aborted) return;
       const reply = await provider.reply({
         system: systemPrompt(now()) + context,
-        turns: this.chat.turns,
+        turns: fit(this.chat.turns),
         tools: specs,
         onText: options.onText,
         signal: options.signal,
