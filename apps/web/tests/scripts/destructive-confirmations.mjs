@@ -129,6 +129,15 @@ try {
       ["time entries and attachments", "Unsent changes"],
       leavePrompt
     );
+    const staleClose = await send("Runtime.evaluate", {
+      expression: `new Promise(resolve => {
+        ${leavePrompt}.dispatchEvent(new Event("close"));
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve(Boolean(${leavePrompt}))));
+      })`,
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    assert.equal(staleClose.result.value, true, "a stale close event must leave the dialog open");
     assert.equal(await page("document.body.dataset.leaveRequests"), "0");
     await click("Cancel", 'dialog[aria-label="Leave Trip Plan?"][open] button');
     await check("the cancelled Leave List dialog closes", () => page(`!${leavePrompt}`));
