@@ -1,5 +1,5 @@
 import type { ViewSettings } from "@web/components/View/useViewOptions";
-import { useSyncState } from "@web/sync/hooks";
+import { useSyncValue } from "@web/sync/hooks";
 import { NO_SCOPE, type Scope } from "@web/views/scope";
 import { useMemo, useState } from "react";
 
@@ -9,7 +9,7 @@ import { useMemo, useState } from "react";
  */
 export function useScope(settings: ViewSettings): [Scope, (next: Scope) => void] {
   const [narrowed, setNarrowed] = useState(NO_SCOPE);
-  const { accounts } = useSyncState();
+  const accounts = useSyncValue((state) => state.accounts);
   const { options, change } = settings;
   const completed = options.showCompleted;
   const selected = narrowed.accountId;

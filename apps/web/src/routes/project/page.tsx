@@ -29,7 +29,7 @@ import { groupBySection } from "@web/views/sections";
 import { inProject, openCount } from "@web/views/select";
 import { hideLater } from "@web/views/start";
 import type { Row } from "@web/views/tree";
-import { useWorkspaceState } from "@web/workspace/hooks";
+import { useWorkspaceValue } from "@web/workspace/hooks";
 import { useMemo } from "react";
 import { Navigate, useParams } from "react-router-dom";
 
@@ -44,7 +44,8 @@ export default function ProjectPage() {
 }
 
 function ProjectView({ id }: { id: string }) {
-  const { projects, tasks } = useWorkspaceState();
+  const projects = useWorkspaceValue((state) => state.projects);
+  const tasks = useWorkspaceValue((state) => state.tasks);
   const { today } = useUi();
   const view = `project:${id}`;
   const settings = useViewOptions(view);
@@ -116,7 +117,8 @@ function Groups({
   listed: Task[];
   options: ViewOptions;
 }) {
-  const { sections, tasks } = useWorkspaceState();
+  const sections = useWorkspaceValue((state) => state.sections);
+  const tasks = useWorkspaceValue((state) => state.tasks);
   const keys = useCollapsed();
   const dragging = useDragging();
   const draggedId = dragging?.type === "task" ? dragging.id : null;

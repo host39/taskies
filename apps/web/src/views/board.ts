@@ -91,7 +91,11 @@ export function dropIndex(
 }
 
 /** The key of the column `step` places away from `key` (-1 left, 1 right), or `null` at an edge. */
-export function nextColumn(columns: Column[], key: string, step: -1 | 1): string | null {
+export function nextColumn(
+  columns: readonly Pick<Column, "key">[],
+  key: string,
+  step: -1 | 1
+): string | null {
   const at = columns.findIndex((column) => column.key === key);
   if (at < 0) return null;
   return columns[at + step]?.key ?? null;

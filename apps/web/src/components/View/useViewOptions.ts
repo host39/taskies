@@ -1,7 +1,7 @@
 import type { ViewOptions } from "@taskies/wasm";
 import { useUi } from "@web/components/Shell/ui";
 import { defaultOptions, resolveOptions } from "@web/views/options";
-import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
+import { useWorkspace, useWorkspaceValue } from "@web/workspace/hooks";
 import { useCallback, useMemo } from "react";
 
 export type ViewSettings = {
@@ -20,10 +20,11 @@ export type ViewSettings = {
  */
 export function useViewOptions(view: string, fallback?: ViewOptions): ViewSettings {
   const workspace = useWorkspace();
-  const { views } = useWorkspaceState();
+  const stored = useWorkspaceValue(
+    ({ views }) => views.find((setting) => setting.id === view)?.options
+  );
   const { run } = useUi();
   const defaults = useMemo(() => fallback ?? defaultOptions(view), [view, fallback]);
-  const stored = views.find((setting) => setting.id === view)?.options;
   const options = useMemo(() => resolveOptions(view, stored ?? defaults), [view, stored, defaults]);
   const change = useCallback(
     (patch: Partial<ViewOptions>) =>
@@ -34,5 +35,5 @@ export function useViewOptions(view: string, fallback?: ViewOptions): ViewSettin
     () => run(() => workspace.setViewOptions(view, defaults)),
     [run, workspace, view, defaults]
   );
-  return { options, change, reset, defaults };
+  return useMemo(() => ({ options, change, reset, defaults }), [options, change, reset, defaults]);
 }

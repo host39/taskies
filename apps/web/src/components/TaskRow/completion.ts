@@ -14,13 +14,11 @@ export function useCompletion(task: Task) {
   const workspace = useWorkspace();
   const { run, notify } = useUi();
   const open = task.completedAt === null;
-  const childCount = useWorkspaceValue(({ tasks }) => subtasks(tasks, task.id).length);
-  // The domain checks the project of each child against its parent, including this root.
-  const blocked = useWorkspaceValue(({ tasks }) =>
-    open && subtasks(tasks, task.id).length
-      ? blockers([task, ...descendantTasks(tasks, task.id)], task.id).length
-      : 0
-  );
+  const blockersFound = useWorkspaceValue(({ tasks }) => {
+    if (!subtasks(tasks, task.id).length) return undefined;
+    return open ? blockers([task, ...descendantTasks(tasks, task.id)], task.id).length : 0;
+  });
+  const blocked = blockersFound ?? 0;
 
   const completeAll = () => run(() => workspace.completeAll(task.id));
 
@@ -39,7 +37,7 @@ export function useCompletion(task: Task) {
     }
   };
 
-  return { blocked, hasSubtasks: childCount > 0, toggle, completeAll };
+  return { blocked, hasSubtasks: blockersFound !== undefined, toggle, completeAll };
 }
 
 /** "Complete all" for a task menu, while open subtasks hold the task back. */

@@ -7,7 +7,6 @@ import {
   DragOverlay,
   type KeyboardCoordinateGetter,
   KeyboardSensor,
-  MeasuringStrategy,
   type Modifier,
   MouseSensor,
   pointerWithin,
@@ -17,6 +16,7 @@ import {
 } from "@dnd-kit/core";
 import { sortableKeyboardCoordinates } from "@dnd-kit/sortable";
 import { getEventCoordinates } from "@dnd-kit/utilities";
+import { ActiveTaskDrag } from "@web/components/Drag/TaskSort";
 import { useUi } from "@web/components/Shell/ui";
 import { accepts, type DragData, type Drop, drop } from "@web/views/drag";
 import { filterInput } from "@web/views/filters";
@@ -159,13 +159,12 @@ export function DragProvider({ children }: { children: ReactNode }) {
     <DndContext
       sensors={sensors}
       collisionDetection={collide}
-      measuring={{ droppable: { strategy: MeasuringStrategy.Always } }}
       accessibility={{ announcements, screenReaderInstructions: { draggable: instructions } }}
       onDragStart={(event) => setActive(data(event.active) ?? null)}
       onDragEnd={end}
       onDragCancel={() => setActive(null)}
     >
-      {children}
+      <ActiveTaskDrag.Provider value={active?.type === "task"}>{children}</ActiveTaskDrag.Provider>
       <DragOverlay dropAnimation={null} modifiers={[followPointer]}>
         {active && (
           <div className="drag-ghost">

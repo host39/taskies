@@ -3,7 +3,7 @@ import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable"
 import type { Column, Section, Task } from "@taskies/wasm";
 import { fieldLimits } from "@taskies/wasm";
 import { BoardCard } from "@web/components/Board/BoardCard";
-import { ErrorBoundary } from "@web/components/Error/ErrorBoundary";
+import { LARGE_TASK_LIST } from "@web/components/Drag/TaskSort";
 import { Menu, type MenuItem } from "@web/components/Menu/Menu";
 import { AddTask } from "@web/components/QuickAdd/AddTask";
 import { useRename } from "@web/components/Rename/useRename";
@@ -12,7 +12,7 @@ import { useRole } from "@web/sync/hooks";
 import { shiftSection } from "@web/views/board";
 import { maxInputCodeUnits } from "@web/views/fields";
 import { useWorkspace } from "@web/workspace/hooks";
-import { useId } from "react";
+import { useId, useMemo } from "react";
 import {
   LuArrowLeft,
   LuArrowRight,
@@ -29,6 +29,7 @@ type BoardColumnProps = {
   mixed: boolean;
   /** Cards keep the manual order, so they can be reordered within the column. */
   sortable: boolean;
+  windowed: boolean;
   /** What a task added at the bottom starts with. */
   defaults: Defaults;
   /** The section, when the column is one. */
@@ -48,6 +49,7 @@ export function BoardColumn({
   collapsed,
   mixed,
   sortable,
+  windowed,
   defaults,
   section,
   sections,
@@ -62,7 +64,11 @@ export function BoardColumn({
     id: `column:${column.key}`,
     data: { type: "column", key: column.key, label: column.title },
   });
-  const items = column.ids.map((id) => `card:${column.key}:${id}`);
+  const order = JSON.stringify(column.ids);
+  const items = useMemo(
+    () => (JSON.parse(order) as string[]).map((id) => `card:${column.key}:${id}`),
+    [order, column.key]
+  );
   const over = droppable.isOver ? "board-column-over" : "";
 
   const viewOnly = useRole(section?.projectId) === "viewer";
@@ -125,21 +131,25 @@ export function BoardColumn({
         items={items}
         strategy={verticalListSortingStrategy}
       >
-        <ul id={listId} aria-labelledby={headingId} className="flex min-h-12 flex-col gap-2">
+        <ul
+          id={listId}
+          aria-labelledby={headingId}
+          className={`flex min-h-12 flex-col gap-2 ${items.length > LARGE_TASK_LIST ? "task-rows-large" : ""}`}
+        >
           {column.ids.map((id) => {
             const task = tasks.get(id);
             return task ? (
-              <ErrorBoundary part="task" key={id}>
-                <BoardCard
-                  task={task}
-                  column={column.key}
-                  mixed={mixed}
-                  sortable={sortable}
-                  first={first}
-                  last={last}
-                  onShift={onShift}
-                />
-              </ErrorBoundary>
+              <BoardCard
+                key={id}
+                task={task}
+                column={column.key}
+                mixed={mixed}
+                sortable={sortable}
+                windowed={windowed}
+                first={first}
+                last={last}
+                onShift={onShift}
+              />
             ) : null;
           })}
         </ul>
