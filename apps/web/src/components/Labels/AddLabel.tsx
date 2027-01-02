@@ -1,6 +1,7 @@
 import { fieldLimits } from "@taskies/wasm";
 import { useUi } from "@web/components/Shell/ui";
 import { labelPath } from "@web/routes/path";
+import { maxInputCodeUnits } from "@web/views/fields";
 import { useWorkspace } from "@web/workspace/hooks";
 import { type FormEvent, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -41,7 +42,7 @@ export function AddLabel({ onDone }: { onDone: () => void }) {
         placeholder="Label name"
         className="text-field py-1.5"
         value={name}
-        maxLength={fieldLimits().title}
+        maxLength={maxInputCodeUnits(fieldLimits().title)}
         onChange={(event) => setName(event.target.value)}
         onBlur={() => save()}
         onKeyDown={(event) => {

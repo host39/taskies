@@ -13,6 +13,7 @@ import { DraftNotice } from "@web/components/TaskDetail/DraftNotice";
 import { useTaskDraft } from "@web/components/TaskDetail/draft";
 import { useNow } from "@web/components/Time/useNow";
 import { shortDate } from "@web/views/dates";
+import { maxInputCodeUnits } from "@web/views/fields";
 import {
   clockLabel,
   estimateLabel,
@@ -396,7 +397,7 @@ function EntryForm({
           <input
             id={`${id}-note`}
             className="text-field min-w-0"
-            maxLength={fieldLimits().timeEntryNote}
+            maxLength={maxInputCodeUnits(fieldLimits().timeEntryNote)}
             value={fields.note}
             onChange={set("note")}
           />

@@ -9,6 +9,7 @@ import { useUi } from "@web/components/Shell/ui";
 import { GroupHeading } from "@web/components/View/GroupHeading";
 import { useRole } from "@web/sync/hooks";
 import { dragId } from "@web/views/drag";
+import { maxInputCodeUnits } from "@web/views/fields";
 import { useWorkspace } from "@web/workspace/hooks";
 import { LuGripVertical, LuPencil, LuTrash2 } from "react-icons/lu";
 
@@ -90,7 +91,7 @@ export function SectionHeader({
             autoFocus
             aria-label="Section name"
             className="text-field py-1 font-bold"
-            maxLength={fieldLimits().title}
+            maxLength={maxInputCodeUnits(fieldLimits().title)}
             {...rename.input}
           />
         </form>

@@ -33,7 +33,7 @@ const ui: Ui = {
 test("offers the domain limits for names and default notes", async () => {
   const workspace = await Workspace.open(new MemoryStore());
   const limits = fieldLimits();
-  const name = "a".repeat(limits.title);
+  const name = "🧭".repeat(limits.title);
   const notes = "b".repeat(2001);
   const project = await workspace.addProject(name);
   expect(project.name).toBe(name);
@@ -57,15 +57,15 @@ test("offers the domain limits for names and default notes", async () => {
     </MemoryRouter>
   );
   expect(markup.match(/aria-label="Project name"[^>]*maxLength="(\d+)"/)?.[1]).toBe(
-    String(limits.title)
+    String(name.length)
   );
   expect(markup.match(/aria-label="Label name"[^>]*maxLength="(\d+)"/)?.[1]).toBe(
-    String(limits.title)
+    String(name.length)
   );
   expect(markup.match(/maxLength="(\d+)"[^>]*placeholder="Urgent work"/)?.[1]).toBe(
-    String(limits.title)
+    String(name.length)
   );
   expect(
     markup.match(/placeholder="Text every new task starts with"[^>]*maxLength="(\d+)"/)?.[1]
-  ).toBe(String(limits.taskNotes));
+  ).toBe(String(limits.taskNotes * 2));
 });

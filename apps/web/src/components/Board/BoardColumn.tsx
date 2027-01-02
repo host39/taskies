@@ -10,6 +10,7 @@ import { useRename } from "@web/components/Rename/useRename";
 import { type Defaults, useUi } from "@web/components/Shell/ui";
 import { useRole } from "@web/sync/hooks";
 import { shiftSection } from "@web/views/board";
+import { maxInputCodeUnits } from "@web/views/fields";
 import { useWorkspace } from "@web/workspace/hooks";
 import { useId } from "react";
 import {
@@ -197,7 +198,7 @@ function SectionTitle({
         autoFocus
         aria-label="Section name"
         className="text-field py-1 font-bold"
-        maxLength={fieldLimits().title}
+        maxLength={maxInputCodeUnits(fieldLimits().title)}
         {...rename.input}
       />
     </form>

@@ -3,6 +3,7 @@ import { Dialog } from "@web/components/Dialog/Dialog";
 import { Popover, type TriggerProps } from "@web/components/Popover/Popover";
 import { useUi } from "@web/components/Shell/ui";
 import { colorHex } from "@web/views/colors";
+import { maxInputCodeUnits } from "@web/views/fields";
 import { searchLabels } from "@web/views/labels";
 import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
 import { type ReactNode, useId, useState } from "react";
@@ -77,7 +78,7 @@ function Choices({ selected, onChange }: LabelPickerProps) {
           placeholder="Type a label"
           className="text-field py-1.5"
           value={query}
-          maxLength={fieldLimits().title}
+          maxLength={maxInputCodeUnits(fieldLimits().title)}
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => {
             if (event.key !== "Enter") return;

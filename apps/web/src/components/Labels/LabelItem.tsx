@@ -7,6 +7,7 @@ import { useRename } from "@web/components/Rename/useRename";
 import { useUi } from "@web/components/Shell/ui";
 import { labelPath } from "@web/routes/path";
 import { colorHex } from "@web/views/colors";
+import { maxInputCodeUnits } from "@web/views/fields";
 import { useWorkspace } from "@web/workspace/hooks";
 import { useState } from "react";
 import { LuPalette, LuPencil, LuTag, LuTrash2 } from "react-icons/lu";
@@ -41,7 +42,7 @@ export function LabelItem({ label, count }: LabelItemProps) {
             autoFocus
             aria-label="Label name"
             className="text-field py-1.5"
-            maxLength={fieldLimits().title}
+            maxLength={maxInputCodeUnits(fieldLimits().title)}
             {...rename.input}
           />
         </form>
