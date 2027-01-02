@@ -10,6 +10,7 @@ import {
   type AccountKind,
   type Attachment,
   createAccount,
+  deviceSettingsFields,
   moveToAccount,
   type NewAccount,
   type Project,
@@ -49,7 +50,6 @@ import {
   type Change,
   checkpointId,
   DESKTOP_SNOOZES,
-  DEVICE_SETTINGS,
   type Device,
   type DeviceChange,
   deviceSnapshot,
@@ -257,7 +257,7 @@ function portable(kind: Kind, row: Row): Row {
   }
   if (kind === "settings") {
     const rest: Row = { ...row };
-    for (const field of DEVICE_SETTINGS) delete rest[field];
+    for (const field of deviceSettingsFields()) delete rest[field];
     return rest;
   }
   return row;
@@ -270,10 +270,11 @@ function portable(kind: Kind, row: Row): Row {
 function adopt(kind: Kind, row: Row, account: string, local: Settings): Row {
   if (kind === "projects") return { ...row, account };
   if (kind !== "settings" || row.id !== SETTINGS) return row;
-  const settings = { ...row } as Settings;
-  for (const field of DEVICE_SETTINGS) {
-    if (local[field] === undefined) delete settings[field];
-    else settings[field] = local[field];
+  const settings = { ...row };
+  const device: Row = local;
+  for (const field of deviceSettingsFields()) {
+    if (device[field] === undefined) delete settings[field];
+    else settings[field] = device[field];
   }
   return settings;
 }

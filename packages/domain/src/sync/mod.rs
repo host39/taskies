@@ -21,6 +21,8 @@ pub use self::shared::{Parts, join, join_incoming, list_of, member_view, shareab
 pub const PUSH_BODY_LIMIT: usize = 16 * 1024 * 1024;
 pub const RECORD_DATA_LIMIT: usize = 256 * 1024;
 
+pub const DEVICE_SETTINGS: [&str; 2] = ["homeAccount", "defaultAccount"];
+
 /// The project reserved for the device Inbox.
 pub const INBOX_ID: &str = "inbox";
 use crate::attachment;
