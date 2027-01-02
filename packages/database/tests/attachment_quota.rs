@@ -10,7 +10,8 @@ use taskies_core::testing::e2ee::{envelope, file};
 use taskies_core::{
     AttachmentService, BlobKey, BlobStore, Kind, QUOTA_EXCEEDED, RecordRepository, Write,
 };
-use taskies_database::SqlxRecordRepository;
+use taskies_database::{SqlxRecordRepository, storage_installation};
+use taskies_storage::verify_installation;
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires a disposable PostgreSQL service with database creation privileges"]
@@ -118,5 +119,77 @@ async fn old_attachment_survives_a_recent_server_side_deletion(
 
     assert_eq!(service.clean(now + grace + 60_000, grace).await?, 1);
     assert!(blobs.get(&key).await?.is_none());
+
+    blobs.set_now(now + 2 * grace);
+    blobs
+        .put(&key, file(id, b"newer than the database").into())
+        .await?;
+    assert_eq!(service.clean(now + 4 * grace, grace).await?, 0);
+    assert!(blobs.get(&key).await?.is_some());
+    Ok(())
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires a disposable PostgreSQL service with database creation privileges"]
+async fn old_database_with_matching_storage_id_cannot_delete_most_files(
+    pool: PgPool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let [still_indexed, missing] = support::accounts(&pool).await;
+    let installation = storage_installation(&pool).await?;
+    let records = Arc::new(SqlxRecordRepository::new(pool.clone()));
+    let blobs = Arc::new(MemoryBlobs::default());
+    verify_installation(blobs.as_ref(), installation, "attachments").await?;
+    let service = AttachmentService::new(records.clone(), blobs.clone(), 32_000);
+    let mut keys = Vec::new();
+    for (owner, id) in [(still_indexed, "a"), (missing, "b"), (missing, "c")] {
+        let mut tx = records.begin(owner).await?;
+        tx.write(&[Write {
+            kind: Kind::Attachments,
+            id: id.into(),
+            data: Some(envelope("attachments", id, &json!({"id": id}))),
+            updated_at: 1,
+        }])
+        .await?;
+        tx.commit().await?;
+        let key = BlobKey::new(owner, id);
+        blobs.put(&key, file(id, b"preserved").into()).await?;
+        keys.push(key);
+    }
+    sqlx::query("DELETE FROM auth.users WHERE id = $1")
+        .bind(missing)
+        .execute(&pool)
+        .await?;
+    verify_installation(
+        blobs.as_ref(),
+        storage_installation(&pool).await?,
+        "attachments",
+    )
+    .await?;
+
+    assert_eq!(
+        service.clean(200, 100).await.unwrap_err().code(),
+        "STORAGE_CLEANUP_LIMIT"
+    );
+    for key in &keys {
+        assert!(blobs.get(key).await?.is_some());
+    }
+
+    let keep = BlobKey::new(still_indexed, "d");
+    let mut tx = records.begin(still_indexed).await?;
+    tx.write(&[Write {
+        kind: Kind::Attachments,
+        id: "d".into(),
+        data: Some(envelope("attachments", "d", &json!({"id": "d"}))),
+        updated_at: 1,
+    }])
+    .await?;
+    tx.commit().await?;
+    blobs.put(&keep, file("d", b"kept").into()).await?;
+    assert_eq!(service.clean(200, 100).await?, 2);
+    assert!(blobs.get(&keys[0]).await?.is_some());
+    assert!(blobs.get(&keep).await?.is_some());
+    for key in &keys[1..] {
+        assert!(blobs.get(key).await?.is_none());
+    }
     Ok(())
 }

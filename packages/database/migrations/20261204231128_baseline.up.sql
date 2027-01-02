@@ -8,6 +8,13 @@
 -- device learns about it. `seq` comes from one global sequence and is set on every write.
 -- Attachment metadata is its own kind (the file bytes live in the blob store).
 
+CREATE TABLE storage_installation (
+  singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+  id uuid NOT NULL
+);
+
+INSERT INTO storage_installation (id) VALUES (gen_random_uuid());
+
 CREATE SEQUENCE records_seq AS bigint;
 
 CREATE TABLE records (

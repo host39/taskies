@@ -5,7 +5,7 @@
 //! live encrypted record of the same user. The server sees the sealed file's size and may
 //! check its upload checksum, while its name and type stay inside the record.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 
@@ -17,6 +17,7 @@ use taskies_domain::attachment::MAX_SIZE;
 use uuid::Uuid;
 
 use crate::domains::attachments::blobs::{Blob, BlobKey, BlobStore, StagedBlob, hex};
+use crate::domains::attachments::cleanup::{CleanupPlan, FileStatus, check_budget};
 use crate::domains::sync::{Kind, RecordRepository, encrypted};
 use crate::shared::errors::{DomainError, DomainResult};
 
@@ -278,16 +279,42 @@ impl AttachmentService {
         }
     }
 
-    /// Deletes files whose record is deleted (a tombstone) or missing, once they are older than
-    /// `grace` milliseconds: a device uploads right after its record syncs, and an undo may
-    /// bring a deleted record back. Returns how many files were deleted.
     pub async fn clean(&self, now: i64, grace: i64) -> DomainResult<u64> {
+        let before = now.saturating_sub(grace).saturating_add(1);
+        let mut planned = Vec::new();
+        for user in self
+            .blobs
+            .users()
+            .await?
+            .into_iter()
+            .filter(|user| !user.is_nil())
+        {
+            let seq = self.records.status(user).await?.seq;
+            let indexed: HashMap<_, _> = self
+                .records
+                .attachment_cleanup_index(user)
+                .await?
+                .into_iter()
+                .map(|(id, deleted)| (BlobKey::new(user, &id), deleted))
+                .collect();
+            let plan = CleanupPlan::load(self.blobs.as_ref(), user, before, |file| {
+                match indexed.get(&file.key) {
+                    None => FileStatus::Orphan,
+                    Some(Some(deleted)) if *deleted < before && file.modified <= *deleted => {
+                        FileStatus::Deleted
+                    }
+                    Some(_) => FileStatus::Protected,
+                }
+            })
+            .await?;
+            planned.push((user, seq, plan));
+        }
+        check_budget(planned.iter().map(|(_, _, plan)| plan))?;
+
         let mut deleted = 0;
-        for user in self.blobs.users().await? {
+        for (user, seq, plan) in planned {
             deleted += self.blobs.clean_temporary(user).await?;
-            // The ordinary grace period includes the boundary millisecond.
-            let before = now.saturating_sub(grace).saturating_add(1);
-            match self.clean_account(user, before, Some(before)).await {
+            match self.delete_planned(user, seq, plan).await {
                 Ok(count) => deleted += count,
                 Err(error) if error.code() == "ACCOUNT_BUSY" => continue,
                 Err(error) => return Err(error),
@@ -298,57 +325,33 @@ impl AttachmentService {
 
     /// Remove only this account's unreferenced files written strictly before a vault reset.
     pub async fn clean_before(&self, user: Uuid, before: i64) -> DomainResult<u64> {
-        self.clean_account(user, before, None).await
-    }
-
-    async fn clean_account(
-        &self,
-        user: Uuid,
-        before: i64,
-        deleted_since: Option<i64>,
-    ) -> DomainResult<u64> {
-        // Read the live IDs before taking the upload reservation so even a pool with one
-        // connection can clean. A write in between invalidates this scan, including a restore
-        // or a device reusing an old ID in a new vault.
         let seq = self.records.status(user).await?.seq;
         let live = self
             .records
-            .retained_ids(user, Kind::Attachments, deleted_since)
+            .ids(user, Kind::Attachments)
             .await?
             .iter()
             .map(|id| BlobKey::new(user, id))
             .collect();
+        let plan = CleanupPlan::unindexed(self.blobs.as_ref(), user, before, &live).await?;
+        self.delete_planned(user, seq, plan).await
+    }
+
+    async fn delete_planned(&self, user: Uuid, seq: i64, plan: CleanupPlan) -> DomainResult<u64> {
+        if plan.files.is_empty() {
+            return Ok(0);
+        }
         let mut reservation = self.records.begin(user).await?;
-        if !reservation.pull(seq, &[], 1).await?.is_empty() {
+        if reservation.generation().await? != seq {
             return Err(DomainError::business_rule(
                 "The account changed during cleanup. Try again later.",
                 "ACCOUNT_BUSY",
             ));
         }
-        let deleted = clean_files(self.blobs.as_ref(), user, before, &live).await?;
+        let deleted = plan.delete(self.blobs.as_ref()).await?;
         reservation.commit().await?;
         Ok(deleted)
     }
-}
-
-/// Reset cleanup never sweeps staging files. They follow their own storage policy.
-pub(crate) async fn clean_files(
-    store: &dyn BlobStore,
-    user: Uuid,
-    before: i64,
-    live: &HashSet<BlobKey>,
-) -> DomainResult<u64> {
-    let mut deleted = 0;
-    for file in store.list(user).await? {
-        if file.key.user == user
-            && file.modified < before
-            && !live.contains(&file.key)
-            && store.delete(&file.key).await?
-        {
-            deleted += 1;
-        }
-    }
-    Ok(deleted)
 }
 
 /// The caller holds the account lock from measuring the store until publication.

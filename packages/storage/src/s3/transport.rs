@@ -58,14 +58,27 @@ impl Transport {
         body: Bytes,
         timeout: Duration,
     ) -> Result<Response<Incoming>, BoxError> {
+        self.send_conditional(method, url, body, timeout, false)
+            .await
+    }
+
+    pub(super) async fn send_conditional(
+        &self,
+        method: Method,
+        url: &Url,
+        body: Bytes,
+        timeout: Duration,
+        only_if_absent: bool,
+    ) -> Result<Response<Incoming>, BoxError> {
         let uri: Uri = url
             .as_str()
             .parse()
             .map_err(|_| "the signed S3 URL is not a valid URI")?;
-        let request = Request::builder()
-            .method(method)
-            .uri(uri)
-            .body(Full::new(body))?;
+        let mut request = Request::builder().method(method).uri(uri);
+        if only_if_absent {
+            request = request.header(hyper::header::IF_NONE_MATCH, "*");
+        }
+        let request = request.body(Full::new(body))?;
         match tokio::time::timeout(timeout, self.client.request(request)).await {
             Ok(result) => Ok(result?),
             Err(_) => Err(format!("S3 did not answer within {} seconds", timeout.as_secs()).into()),

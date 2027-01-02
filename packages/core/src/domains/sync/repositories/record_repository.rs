@@ -74,13 +74,14 @@ pub trait RecordRepository: Send + Sync {
     /// waiting for sync requests (server backups).
     async fn snapshot(&self, user: Uuid) -> DomainResult<Vec<Record>>;
 
-    /// IDs of live records and, when requested, attachment tombstones newer than the cleanup cutoff.
-    async fn retained_ids(
+    /// The ids of the user's live records (not deletions) of one kind.
+    async fn ids(&self, user: Uuid, kind: Kind) -> DomainResult<Vec<String>>;
+
+    /// Attachment IDs and their server deletion times, if any.
+    async fn attachment_cleanup_index(
         &self,
         user: Uuid,
-        kind: Kind,
-        deleted_since: Option<i64>,
-    ) -> DomainResult<Vec<String>>;
+    ) -> DomainResult<Vec<(String, Option<i64>)>>;
 }
 
 /// One sync request's transaction. Dropping it without [`RecordTransaction::commit`] rolls back.

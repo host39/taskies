@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime};
 
 use bytes::Bytes;
 use taskies_core::{BlobKey, BlobStore};
-use taskies_storage::LocalBlobs;
+use taskies_storage::{LocalBlobs, verify_installation};
 use uuid::Uuid;
 
 fn staging(folder: &Path) -> Vec<PathBuf> {
@@ -131,5 +131,56 @@ async fn streamed_chunks_are_private_until_publication_and_cancel_cleanly() {
     retry.publish().await.unwrap();
     assert_eq!(fs::read(&target).unwrap(), b"new file");
     assert!(staging(&folder).is_empty());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn local_storage_binds_to_exactly_one_installation() {
+    let root = std::env::temp_dir().join(format!("storage-owner-{}", Uuid::new_v4()));
+    let blobs = LocalBlobs::new(&root);
+    let first = Uuid::new_v4();
+    let second = Uuid::new_v4();
+    let (a, b) = tokio::join!(
+        verify_installation(&blobs, first, "attachments"),
+        verify_installation(&blobs, second, "attachments")
+    );
+    let (bound, rejected) = match (a, b) {
+        (Ok(()), Err(_)) => (first, second),
+        (Err(_), Ok(())) => (second, first),
+        outcome => panic!("exactly one installation can claim the empty storage: {outcome:?}"),
+    };
+    verify_installation(&blobs, bound, "attachments")
+        .await
+        .unwrap();
+    let file = BlobKey::new(Uuid::new_v4(), "existing");
+    blobs.put(&file, Bytes::from_static(b"kept")).await.unwrap();
+    for (installation, scope) in [(rejected, "attachments"), (bound, "backups")] {
+        assert_eq!(
+            verify_installation(&blobs, installation, scope)
+                .await
+                .unwrap_err()
+                .code(),
+            "STORAGE_INSTALLATION_MISMATCH"
+        );
+    }
+    assert!(blobs.get(&file).await.unwrap().is_some());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn local_storage_rejects_an_unmarked_directory_with_files() {
+    let root = std::env::temp_dir().join(format!("storage-unbound-{}", Uuid::new_v4()));
+    let blobs = LocalBlobs::new(&root);
+    let file = BlobKey::new(Uuid::new_v4(), "existing");
+    blobs.put(&file, Bytes::from_static(b"kept")).await.unwrap();
+    assert_eq!(
+        verify_installation(&blobs, Uuid::new_v4(), "attachments")
+            .await
+            .unwrap_err()
+            .code(),
+        "STORAGE_INSTALLATION_MISSING"
+    );
+    assert!(blobs.get(&file).await.unwrap().is_some());
+    assert!(blobs.list(Uuid::nil()).await.unwrap().is_empty());
     fs::remove_dir_all(root).unwrap();
 }

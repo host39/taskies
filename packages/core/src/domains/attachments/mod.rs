@@ -2,6 +2,7 @@
 //! uploading, serving and cleaning them up (`docs/sync.md`, "Attachments").
 
 pub mod blobs;
+pub(crate) mod cleanup;
 pub mod service;
 
 pub use crate::domains::attachments::blobs::{

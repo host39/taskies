@@ -48,10 +48,24 @@ fn email_links_name_the_public_server_without_changing_other_fields() {
     );
 }
 
+#[tokio::test]
+async fn periodic_storage_cleanup_does_not_run_on_startup() {
+    let mut timer = cleanup_interval();
+    assert!(
+        tokio::time::timeout(Duration::from_millis(20), timer.tick())
+            .await
+            .is_err()
+    );
+}
+
 #[sqlx::test(migrations = false)]
 #[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn reset_cleanup_reaches_the_next_page_at_the_same_timestamp(db: PgPool) {
     rsauth::migrate(&db).await.expect("auth schema");
+    sqlx::migrate!("../../packages/database/migrations")
+        .run(&db)
+        .await
+        .expect("Taskies schema");
     let rows = i64::from(STARTED_OVER_PAGE) + 1;
     sqlx::query(
         "INSERT INTO auth.users (id, username, display_name, role, created_at, updated_at)
@@ -91,6 +105,8 @@ async fn reset_cleanup_reaches_the_next_page_at_the_same_timestamp(db: PgPool) {
     let records = Arc::new(MemoryRecords::default());
     let blobs = Arc::new(MemoryBlobs::default());
     let files = Arc::new(MemoryBlobs::default());
+    assert!(cleanup_matches(&db, blobs.as_ref(), "attachments").await);
+    assert!(cleanup_matches(&db, files.as_ref(), "backups").await);
     let user = Uuid::from_u128(u128::from(STARTED_OVER_PAGE) + 1);
     let before = BlobKey::new(user, "before");
     let after = BlobKey::new(user, "after");
@@ -110,6 +126,10 @@ async fn reset_cleanup_reaches_the_next_page_at_the_same_timestamp(db: PgPool) {
         },
     ));
     let context = ApiContext {
+        cleanup: CleanupStores {
+            attachments: blobs.clone(),
+            backups: files.clone(),
+        },
         attachments: Arc::new(AttachmentService::new(
             records,
             blobs,
@@ -130,4 +150,33 @@ async fn reset_cleanup_reaches_the_next_page_at_the_same_timestamp(db: PgPool) {
     .await
     .expect("the last reset was processed");
     assert!(files.get(&after).await.expect("new").is_some());
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn cleanup_refuses_storage_bound_to_another_database(db: PgPool) {
+    rsauth::migrate(&db).await.expect("auth schema");
+    sqlx::migrate!("../../packages/database/migrations")
+        .run(&db)
+        .await
+        .expect("Taskies schema");
+    let files = MemoryBlobs::default();
+    let original = storage_installation(&db).await.expect("installation ID");
+    for purpose in ["attachments", "backups"] {
+        let storage = MemoryBlobs::default();
+        verify_installation(&storage, Uuid::new_v4(), purpose)
+            .await
+            .expect("different installation");
+        let file = BlobKey::new(Uuid::new_v4(), "orphan");
+        storage
+            .put(&file, "keep".into())
+            .await
+            .expect("stored file");
+        assert!(!cleanup_matches(&db, &storage, purpose).await);
+        assert!(storage.get(&file).await.expect("preserved").is_some());
+    }
+    assert!(cleanup_matches(&db, &files, "attachments").await);
+    verify_installation(&files, original, "attachments")
+        .await
+        .expect("matching installation");
 }

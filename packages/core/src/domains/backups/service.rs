@@ -16,7 +16,8 @@ use taskies_backup::import::{ARCHIVE_LIMIT, open_snapshot};
 use taskies_crypto::VaultStatus;
 use uuid::Uuid;
 
-use crate::domains::attachments::service::{check_quota, clean_files};
+use crate::domains::attachments::cleanup::{CleanupPlan, check_budget};
+use crate::domains::attachments::service::check_quota;
 use crate::domains::attachments::{BlobKey, BlobStore, BlobStream};
 use crate::domains::backups::entities::{
     Limits, Overview, Preview, Restored, Settings, Snapshot, State, Trigger,
@@ -538,17 +539,36 @@ impl BackupService {
         Ok((transaction, written, deleted))
     }
 
-    /// Deletes backup files that no backup lists (a deleted account, a failed run), once they
-    /// are older than `grace` milliseconds. Returns how many.
     pub async fn clean(&self, now: i64, grace: i64) -> DomainResult<u64> {
+        let before = now.saturating_sub(grace);
+        let mut planned = Vec::new();
+        for user in self
+            .files
+            .users()
+            .await?
+            .into_iter()
+            .filter(|user| !user.is_nil())
+        {
+            let known = self.indexed_files(user).await?;
+            let plan = CleanupPlan::unindexed(self.files.as_ref(), user, before, &known).await?;
+            planned.push((user, plan));
+        }
+        check_budget(planned.iter().map(|(_, plan)| plan))?;
+
         let mut deleted = 0;
-        for user in self.files.users().await? {
+        for (user, mut plan) in planned {
             deleted += self.files.clean_temporary(user).await?;
-            match self.clean_before(user, now.saturating_sub(grace)).await {
-                Ok(count) => deleted += count,
+            if plan.files.is_empty() {
+                continue;
+            }
+            let _job = match self.jobs.start(user, before) {
+                Ok(job) => job,
                 Err(error) if error.code() == RATE_LIMITED => continue,
                 Err(error) => return Err(error),
-            }
+            };
+            let known = self.indexed_files(user).await?;
+            plan.files.retain(|file| !known.contains(file));
+            deleted += plan.delete(self.files.as_ref()).await?;
         }
         Ok(deleted)
     }
@@ -557,14 +577,21 @@ impl BackupService {
     /// written at or after the reset, even when resuming an interrupted cleanup.
     pub async fn clean_before(&self, user: Uuid, before: i64) -> DomainResult<u64> {
         let _job = self.jobs.start(user, before)?;
-        let known = self
+        let known = self.indexed_files(user).await?;
+        CleanupPlan::unindexed(self.files.as_ref(), user, before, &known)
+            .await?
+            .delete(self.files.as_ref())
+            .await
+    }
+
+    async fn indexed_files(&self, user: Uuid) -> DomainResult<HashSet<BlobKey>> {
+        Ok(self
             .repository
             .list(user)
             .await?
             .into_iter()
             .map(|snapshot| file_key(user, snapshot.id))
-            .collect();
-        clean_files(self.files.as_ref(), user, before, &known).await
+            .collect())
     }
 }
 

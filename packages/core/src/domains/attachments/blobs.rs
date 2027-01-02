@@ -108,6 +108,9 @@ pub trait BlobStore: Send + Sync {
     /// Stores the file, replacing any file under the same key.
     async fn put(&self, key: &BlobKey, bytes: Bytes) -> DomainResult<()>;
 
+    /// Atomically stores a new file without replacing an existing one.
+    async fn put_if_absent(&self, key: &BlobKey, bytes: Bytes) -> DomainResult<bool>;
+
     /// Opens the file for reading, or `None` when there is none.
     async fn get(&self, key: &BlobKey) -> DomainResult<Option<Blob>>;
 

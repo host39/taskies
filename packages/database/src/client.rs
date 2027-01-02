@@ -19,3 +19,9 @@ pub async fn ping(pool: &DbPool) -> bool {
     let query = sqlx::query("SELECT 1").execute(pool);
     matches!(tokio::time::timeout(PING_TIMEOUT, query).await, Ok(Ok(_)))
 }
+
+pub async fn storage_installation(pool: &DbPool) -> Result<uuid::Uuid, sqlx::Error> {
+    sqlx::query_scalar("SELECT id FROM storage_installation WHERE singleton")
+        .fetch_one(pool)
+        .await
+}

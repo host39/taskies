@@ -377,22 +377,28 @@ impl RecordRepository for SqlxRecordRepository {
         .map_err(query_error("database.records.groups.failed"))
     }
 
-    async fn retained_ids(
-        &self,
-        user: Uuid,
-        kind: Kind,
-        deleted_since: Option<i64>,
-    ) -> DomainResult<Vec<String>> {
+    async fn ids(&self, user: Uuid, kind: Kind) -> DomainResult<Vec<String>> {
         sqlx::query_scalar(
-            "SELECT id FROM records WHERE user_id = $1 AND kind = $2
-             AND (data IS NOT NULL OR attachment_deleted_at >= $3)",
+            "SELECT id FROM records WHERE user_id = $1 AND kind = $2 AND data IS NOT NULL",
         )
         .bind(user)
         .bind(kind.as_str())
-        .bind(deleted_since)
         .fetch_all(&self.pool)
         .await
-        .map_err(query_error("database.records.retained-ids.failed"))
+        .map_err(query_error("database.records.ids.failed"))
+    }
+
+    async fn attachment_cleanup_index(
+        &self,
+        user: Uuid,
+    ) -> DomainResult<Vec<(String, Option<i64>)>> {
+        sqlx::query_as(
+            "SELECT id, attachment_deleted_at FROM records WHERE user_id = $1 AND kind = 'attachments'",
+        )
+        .bind(user)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(query_error("database.records.attachment-cleanup-index.failed"))
     }
 }
 
