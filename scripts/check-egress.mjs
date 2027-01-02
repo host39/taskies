@@ -86,16 +86,13 @@ for (const file of SOURCES.flatMap(files)) {
 
 const manifests = [
   "package.json",
-  "apps/web/package.json",
-  "apps/dca/package.json",
-  "apps/dca/Cargo.toml",
-  "apps/apk/package.json",
-  "apps/apk/Cargo.toml",
-  "apps/apk/gen/android/app/build.gradle.kts",
-  "packages/native/Cargo.toml",
   "Cargo.toml",
-  "apps/api/Cargo.toml",
-  "apps/mcp/Cargo.toml",
+  "apps/apk/gen/android/app/build.gradle.kts",
+  ...["apps", "packages"].flatMap((base) =>
+    readdirSync(path.join(ROOT, base), { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .flatMap(({ name }) => [`${base}/${name}/Cargo.toml`, `${base}/${name}/package.json`])
+  ),
 ];
 for (const file of manifests) {
   let text;
@@ -106,8 +103,8 @@ for (const file of manifests) {
   }
   for (const [index, line] of text.split("\n").entries()) {
     const name =
-      line.match(/^\s*"?([@\w./:-]+)"?\s*[:=(]/)?.[1] ??
-      line.match(/implementation\("([^"]+)"/)?.[1];
+      line.match(/\b\w+\s*\(\s*"([^"]+:[^"]+)"/)?.[1] ??
+      line.match(/^\s*"?([@\w./:-]+)"?\s*[:=]/)?.[1];
     if (name && DENIED.test(name))
       problems.push(`${file}:${index + 1}: ${name} reports to a third party`);
   }
