@@ -65,7 +65,9 @@ test -x "$api"
 command -v "$chrome" >/dev/null
 test -f "$repo/apps/web/dist/index.html"
 
+# shellcheck source=apps/api/tests/authelia/certificate.sh
 source "$here/certificate.sh"
+# shellcheck source=apps/api/tests/authelia/provider.sh
 source "$here/provider.sh"
 fingerprint="$(openssl x509 -in "$work/server.pem" -pubkey -noout |
   openssl pkey -pubin -outform DER | openssl dgst -sha256 -binary | openssl base64 -A)"

@@ -23,7 +23,11 @@ if [[ ! $expected =~ ^[0-9a-f]{64}$ ]]; then
     exit 2
 fi
 work=$(mktemp -d)
-trap 'for file in "$work/key.p12" "$work/aligned.apk" "$work/signed.apk"; do if [[ -e "$file" ]]; then rm -- "$file"; fi; done; rmdir -- "$work"' EXIT
+cleanup() {
+    rm -f -- "$work/key.p12" "$work/aligned.apk" "$work/signed.apk"
+    rmdir -- "$work"
+}
+trap cleanup EXIT
 
 badging=$("$tools/aapt" dump badging "$input")
 if [[ $badging != *"package: name='app.taskies'"* || $badging == *application-debuggable* || $badging != *"native-code: 'arm64-v8a'"* ]]; then

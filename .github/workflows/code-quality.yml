@@ -34,6 +34,8 @@ jobs:
       web: ${{ steps.scope.outputs.web }}
       markdown: ${{ steps.scope.outputs.markdown }}
       image: ${{ steps.scope.outputs.image }}
+      biome: ${{ steps.scope.outputs.biome }}
+      shell: ${{ steps.scope.outputs.shell }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -53,7 +55,7 @@ jobs:
   lint:
     name: Lint and web
     needs: scope
-    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.rust == 'true' || needs.scope.outputs.web == 'true' || needs.scope.outputs.markdown == 'true') }}
+    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.rust == 'true' || needs.scope.outputs.web == 'true' || needs.scope.outputs.markdown == 'true' || needs.scope.outputs.biome == 'true' || needs.scope.outputs.shell == 'true') }}
     runs-on: ubuntu-slim
     timeout-minutes: 10
     steps:
@@ -86,12 +88,20 @@ jobs:
           fi
 
       - name: Run Biome
-        if: needs.scope.outputs.web == 'true'
+        if: needs.scope.outputs.web == 'true' || needs.scope.outputs.biome == 'true'
         run: pnpm biome ci .
 
       - name: Run markdownlint
         if: needs.scope.outputs.markdown == 'true'
         run: pnpm check:markdown
+
+      - name: Run ShellCheck
+        if: needs.scope.outputs.shell == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends shellcheck
+          git ls-files -z -- '*.sh' .husky/pre-push scripts/delete-merged-branch \
+            | xargs -0 -r shellcheck
 
       - name: Verify release environment samples
         run: |

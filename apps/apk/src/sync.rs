@@ -21,7 +21,10 @@ fn set(headless: Option<Arc<Headless>>) {
 
 /// `SyncNative.keys(context)`: opens the Android Keystore for encrypted accounts. Without it they
 /// stay locked and the other accounts sync.
-#[allow(unsafe_code)]
+#[expect(
+    unsafe_code,
+    reason = "JNI requires an unmangled symbol for this Kotlin entry point"
+)]
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_app_taskies_SyncNative_keys<'local>(
     mut env: jni_keyring::JNIEnv<'local>,
@@ -36,7 +39,10 @@ pub extern "system" fn Java_app_taskies_SyncNative_keys<'local>(
 }
 
 /// Opens the store for signed-in sync or reads an existing workspace for offline reminders.
-#[allow(unsafe_code)]
+#[expect(
+    unsafe_code,
+    reason = "JNI requires an unmangled symbol for this Kotlin entry point"
+)]
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_app_taskies_SyncNative_openStore<'local>(
     mut env: EnvUnowned<'local>,
@@ -68,7 +74,10 @@ pub extern "system" fn Java_app_taskies_SyncNative_openStore<'local>(
 }
 
 /// `SyncNative.close()`: later commands fail.
-#[allow(unsafe_code)]
+#[expect(
+    unsafe_code,
+    reason = "JNI requires an unmangled symbol for this Kotlin entry point"
+)]
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_app_taskies_SyncNative_close<'local>(
     _env: EnvUnowned<'local>,
@@ -78,7 +87,10 @@ pub extern "system" fn Java_app_taskies_SyncNative_close<'local>(
 }
 
 /// `SyncNative.invoke(command, args)`: `+` and the answer as JSON, or `-` and why it failed.
-#[allow(unsafe_code)]
+#[expect(
+    unsafe_code,
+    reason = "JNI requires an unmangled symbol for this Kotlin entry point"
+)]
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_app_taskies_SyncNative_invoke<'local>(
     mut env: EnvUnowned<'local>,
@@ -101,7 +113,10 @@ pub extern "system" fn Java_app_taskies_SyncNative_invoke<'local>(
 }
 
 /// `SyncNative.asset(path)`: a file of the web app, or null.
-#[allow(unsafe_code)]
+#[expect(
+    unsafe_code,
+    reason = "JNI requires an unmangled symbol for this Kotlin entry point"
+)]
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_app_taskies_SyncNative_asset<'local>(
     mut env: EnvUnowned<'local>,
@@ -119,7 +134,10 @@ pub extern "system" fn Java_app_taskies_SyncNative_asset<'local>(
 }
 
 /// `SyncNative.policy()`: the Content Security Policy of the app's pages.
-#[allow(unsafe_code)]
+#[expect(
+    unsafe_code,
+    reason = "JNI requires an unmangled symbol for this Kotlin entry point"
+)]
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_app_taskies_SyncNative_policy<'local>(
     mut env: EnvUnowned<'local>,

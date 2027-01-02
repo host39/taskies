@@ -19,6 +19,7 @@ keytool -genkeypair -storetype PKCS12 -keyalg RSA -keysize 2048 -validity 1 \
 ANDROID_CERT_SHA256=$(keytool -exportcert -keystore "$work/test-keystore.p12" -alias "$ANDROID_KEY_ALIAS" \
     -storepass:env ANDROID_KEYSTORE_PASSWORD | sha256sum | cut -d' ' -f1)
 export ANDROID_CERT_SHA256
-export ANDROID_KEYSTORE_BASE64=$(base64 -w0 "$work/test-keystore.p12")
+ANDROID_KEYSTORE_BASE64=$(base64 -w0 "$work/test-keystore.p12")
+export ANDROID_KEYSTORE_BASE64
 bash scripts/sign-android-release.sh "$tools" "${packages[0]}" "$work/signed.apk"
 "$tools/apksigner" verify "$work/signed.apk"

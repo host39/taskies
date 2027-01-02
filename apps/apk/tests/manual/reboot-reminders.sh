@@ -37,6 +37,8 @@ start() {
   emulator -avd "$avd" -port "$port" -no-window -no-audio -no-snapshot -no-boot-anim \
     -gpu swiftshader_indirect >> "${RUNNER_TEMP:-/tmp}/taskies-reboot-reminders-$port.log" 2>&1 &
   emulator_pid=$!
+  # Expand the serial argument in the timed shell.
+  # shellcheck disable=SC2016
   timeout 180 bash -c '
     adb -s "$1" wait-for-device
     until [[ $(adb -s "$1" shell getprop sys.boot_completed | tr -d "\r") == 1 ]]; do sleep 1; done
@@ -89,6 +91,8 @@ remaining=$(( (deadline + 999) / 1000 - guest_now ))
 (( remaining > 5 ))
 started=$SECONDS
 "${adb_device[@]}" emu kill
+# Expand the emulator PID argument in the timed shell.
+# shellcheck disable=SC2016
 timeout 30 bash -c 'while kill -0 "$1" 2>/dev/null; do sleep 0.2; done' _ "$emulator_pid"
 wait "$emulator_pid" || true
 emulator_pid=''

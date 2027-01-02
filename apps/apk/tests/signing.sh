@@ -49,11 +49,13 @@ esac
 MOCK
 chmod +x "$work/tools/"*
 export TMPDIR="$work"
-export ANDROID_KEYSTORE_BASE64=$(printf '%s' fixture-keystore | base64 -w0)
+ANDROID_KEYSTORE_BASE64=$(printf '%s' fixture-keystore | base64 -w0)
+export ANDROID_KEYSTORE_BASE64
 export ANDROID_KEYSTORE_PASSWORD=fixture-password
 export ANDROID_KEY_ALIAS=test-release
-export MOCK_CERTIFICATE=$(printf 'AB%.0s' {1..32})
-export ANDROID_CERT_SHA256=$(printf 'AB:%.0s' {1..31}; printf AB)
+MOCK_CERTIFICATE=$(printf 'AB%.0s' {1..32})
+ANDROID_CERT_SHA256=$(printf 'AB:%.0s' {1..31}; printf AB)
+export MOCK_CERTIFICATE ANDROID_CERT_SHA256
 sign=(bash "$root/scripts/sign-android-release.sh" "$work/tools")
 
 printf release > "$work/unsigned.apk"

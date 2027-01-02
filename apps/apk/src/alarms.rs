@@ -16,7 +16,10 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
 }
 
 /// The alarm receiver can project the domain's local windows without opening a WebView.
-#[allow(unsafe_code)]
+#[expect(
+    unsafe_code,
+    reason = "JNI requires an unmangled symbol for this Kotlin entry point"
+)]
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_app_taskies_QuietWindowNative_project<'local>(
     mut env: jni::EnvUnowned<'local>,
@@ -54,7 +57,10 @@ pub extern "system" fn Java_app_taskies_QuietWindowNative_project<'local>(
 }
 
 /// Resolve a batch of interval reminders without opening the workspace or including task text.
-#[allow(unsafe_code)]
+#[expect(
+    unsafe_code,
+    reason = "JNI requires an unmangled symbol for this Kotlin entry point"
+)]
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_app_taskies_IntervalNative_project<'local>(
     mut env: jni::EnvUnowned<'local>,
@@ -89,7 +95,10 @@ pub extern "system" fn Java_app_taskies_IntervalNative_project<'local>(
 }
 
 /// Resolve a choice before Android projects its local time in the device's current zone.
-#[allow(unsafe_code)]
+#[expect(
+    unsafe_code,
+    reason = "JNI requires an unmangled symbol for this Kotlin entry point"
+)]
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_app_taskies_SnoozeNative_plan<'local>(
     mut env: jni::EnvUnowned<'local>,

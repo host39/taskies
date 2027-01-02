@@ -2,7 +2,7 @@
 # Preflight the installed provider stack on one disposable GitHub-hosted AVD.
 set -euo pipefail
 
-if [[ ${GITHUB_ACTIONS:-} != true || $# < 2 || $# > 3 ]]; then
+if [[ ${GITHUB_ACTIONS:-} != true || $# -lt 2 || $# -gt 3 ]]; then
   echo "Use the manual Installed DAVx⁵ preflight workflow on a hosted runner." >&2
   exit 2
 fi
@@ -23,7 +23,8 @@ root=$(cd "$scripts/../../../.." && pwd)
 sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
 sdk_manager=$(find "$sdk/cmdline-tools" -maxdepth 3 -type f -name sdkmanager | sort -V | tail -1)
 test -x "$sdk_manager"
-export PATH="$(dirname "$sdk_manager"):$sdk/emulator:$sdk/platform-tools:$PATH"
+PATH="$(dirname "$sdk_manager"):$sdk/emulator:$sdk/platform-tools:$PATH"
+export PATH
 
 out="$RUNNER_TEMP/davx-evidence"
 mkdir -p "$out"
@@ -63,6 +64,8 @@ emulator -avd taskies-davx -port 5554 -no-window -no-audio -no-snapshot -no-boot
   -gpu swiftshader_indirect > "$out/emulator.log" 2>&1 &
 emulator_pid=$!
 adb_device=(adb -s emulator-5554)
+# Expand the adb command in the timed shell.
+# shellcheck disable=SC2016
 timeout 180 bash -c '
   adb -s emulator-5554 wait-for-device
   until [[ $(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d "\r") == 1 ]]; do sleep 2; done

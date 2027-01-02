@@ -147,7 +147,7 @@ jobs:
       - name: Install system libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev file
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev file dbus gnome-keyring
 
       # rustup ships with the runner, so no third-party action sets up Rust.
       - name: Setup Rust
@@ -189,6 +189,18 @@ jobs:
 
       - name: Check the app (rustfmt, Clippy, tests)
         run: make native-check
+
+      - name: Test the Linux Secret Service and Android recovery diagnostics
+        run: |
+          export XDG_DATA_HOME="$RUNNER_TEMP/secret-service-data"
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/secret-service-runtime"
+          install -d -m 700 "$XDG_DATA_HOME" "$XDG_RUNTIME_DIR"
+          dbus-run-session -- bash -euo pipefail -c '
+            printf %s taskies-ci | gnome-keyring-daemon --unlock --components=secrets >/dev/null
+            cargo test --manifest-path packages/native/Cargo.toml --locked -p taskies-native --lib \
+              keys::tests::keeps_a_key_until_it_is_removed -- --ignored --exact
+          '
+          bash apps/apk/tests/recovery/test-diagnostics.sh
 
       - name: Build the .deb and the AppImage
         if: github.event_name != 'pull_request'
@@ -308,7 +320,7 @@ jobs:
 
       # rustup ships with the runner, so no third-party action sets up Rust.
       - name: Setup Rust
-        run: rustup toolchain install stable --profile minimal --no-self-update --target wasm32-unknown-unknown,aarch64-linux-android
+        run: rustup toolchain install stable --profile minimal --no-self-update --component clippy --target wasm32-unknown-unknown,aarch64-linux-android
 
       - name: Cache Cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -382,19 +394,34 @@ jobs:
           test "${#packages[@]}" -eq 1
           cp -- "${packages[0]}" taskies-android-arm64-unsigned.apk
 
+      - name: Lint Android Kotlin and resources
+        working-directory: apps/apk/gen/android
+        run: |
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          bash gradlew :app:lint
+
+      - name: Lint Android Rust
+        run: |
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          ndk_bin="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$ndk_bin/aarch64-linux-android24-clang"
+          export CC_aarch64_linux_android="$CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER"
+          export CXX_aarch64_linux_android="$ndk_bin/aarch64-linux-android24-clang++"
+          export AR_aarch64_linux_android="$ndk_bin/llvm-ar"
+          export TAURI_ANDROID_PROJECT_PATH="$PWD/apps/apk/gen/android"
+          export TAURI_ANDROID_PACKAGE_UNESCAPED=app.taskies
+          cargo clippy --manifest-path packages/native/Cargo.toml --locked -p taskies-apk \
+            --target aarch64-linux-android --all-targets -- -D warnings
+
       - name: Check for changes the device tests cover
         id: device
         if: github.event_name != 'release'
         env:
           EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
-          if [[ "$EVENT" == "workflow_dispatch" ]] || ! git diff --quiet HEAD^1 HEAD -- \
-            'apps/apk/**/Davx*.kt' apps/apk/src/davx.rs apps/apk/tests/android \
-            apps/apk/tests/sync-worker.mjs apps/apk/gen/android/app/build.gradle.kts \
-            apps/apk/build.rs apps/apk/capabilities/mobile.json \
-            apps/apk/gen/android/app/src/main/AndroidManifest.xml \
-            apps/web/src/sync/davx.ts 'apps/apk/**/Sync*.kt' apps/apk/src/sync.rs \
-            packages/native/src/headless.rs apps/web/src/background \
+          if [[ "$EVENT" == "workflow_dispatch" || -z "$BASE" ]] || ! git diff --quiet "$BASE" HEAD -- \
+            apps/apk packages/native apps/web/src/sync/davx.ts apps/web/src/background \
             apps/web/src/components/Time apps/web/src/components/TaskSheet \
             apps/web/src/components/Attachments apps/web/src/back.ts \
             .github/workflows/native.yml; then

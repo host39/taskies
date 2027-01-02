@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Generate the disposable CA and its loopback leaf before building any test packages.
+: "${work:?}"
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=Taskies smoke test CA' \
   -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign' \
   -keyout "$work/ca.key" -out "$work/ca.pem" 2>/dev/null

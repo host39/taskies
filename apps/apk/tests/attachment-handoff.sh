@@ -34,6 +34,8 @@ fi
 
 installed_app=false
 installed_fixture=false
+# Invoked by the EXIT trap.
+# shellcheck disable=SC2329
 cleanup() {
   if "$installed_fixture"; then adb uninstall "$fixture" >/dev/null || true; fi
   if "$installed_app"; then adb uninstall "$app" >/dev/null || true; fi
@@ -103,7 +105,7 @@ fi
 # Restart the native app while preserving its data and cache.
 adb shell am force-stop "$app"
 adb shell am start -W -n "$app/.MainActivity"
-for attempt in {1..25}; do
+for _ in {1..25}; do
   staged=$(staged_files)
   if [[ -z "$staged" ]]; then
     echo 'Taskies removed the staged PNG on startup.'

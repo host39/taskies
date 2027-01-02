@@ -16,8 +16,11 @@ classify() (
   trap 'rm -f -- "$paths"' EXIT
   git diff --no-renames --name-only -z "$2" HEAD -- > "$paths" || return 1
   [[ -s "$paths" ]] || return 1
-  rust=false web=false markdown=false image=false
+  rust=false web=false markdown=false image=false biome=false shell=false
   while IFS= read -r -d '' path; do
+    case "$path" in
+      *.sh|.husky/pre-push|scripts/delete-merged-branch) shell=true ;;
+    esac
     case "$path" in
       *.md) markdown=true ;;
       apps/api/Dockerfile|.dockerignore|apps/api/src/helpers/web.rs|apps/api/src/bin/*|packages/database/migrations/*|packages/database/build.rs|\
@@ -33,6 +36,7 @@ classify() (
       apps/web/tests/scripts/first-open.mjs|apps/web/tests/support/browser.mjs|\
       apps/web/rsbuild.config.ts|apps/web/pwa/plugin.ts|apps/web/scripts/precompress.mjs|apps/web/package.json) rust=true web=true image=true ;;
       apps/web/*) rust=true web=true ;;
+      apps/api/tests/*.mjs) rust=true biome=true ;;
       apps/api/*|apps/copilot/*|apps/mcp/*|packages/client/*|packages/core/*|packages/database/*|\
       packages/logger/*|packages/http/*|packages/middleware/*)
         rust=true ;;
@@ -43,7 +47,8 @@ classify() (
       *) return 1 ;;
     esac
   done < "$paths"
-  printf 'rust=%s\nweb=%s\nmarkdown=%s\nimage=%s\n' "$rust" "$web" "$markdown" "$image"
+  printf 'rust=%s\nweb=%s\nmarkdown=%s\nimage=%s\nbiome=%s\nshell=%s\n' \
+    "$rust" "$web" "$markdown" "$image" "$biome" "$shell"
 )
 
-classify "${1-}" "${2-}" || printf 'rust=true\nweb=true\nmarkdown=true\nimage=true\n'
+classify "${1-}" "${2-}" || printf 'rust=true\nweb=true\nmarkdown=true\nimage=true\nbiome=true\nshell=true\n'

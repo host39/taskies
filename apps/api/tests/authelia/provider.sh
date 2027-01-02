@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Sourced by the browser and installed tests with a private work directory and PID list.
+: "${work:?}" "${mode:?}"
 version=v4.39.28
 archive="authelia-$version-linux-amd64.tar.gz"
 checksum=e8ad9ff965cbf3b93138945e13cb4b7874c999c254772b2bb77952863177699c
@@ -10,16 +11,16 @@ else
     "https://github.com/authelia/authelia/releases/download/$version/$archive" -o "$work/$archive"
 fi
 (
-  cd "$work"
+  cd "$work" || exit
   printf '%s  %s\n' "$checksum" "$archive" | sha256sum --check
   tar -xzf "$archive" authelia
   unlink "$archive"
 )
 
 ready() {
-  local attempt url="$1" pid="$2"
+  local url="$1" pid="$2"
   shift 2
-  for attempt in {1..40}; do
+  for _ in {1..40}; do
     if ! kill -0 "$pid" 2>/dev/null; then break; fi
     if curl --noproxy '*' --fail --silent --max-time 2 "$@" "$url" >/dev/null; then return; fi
     sleep 1
@@ -60,7 +61,7 @@ YAML
   )
   (cd "$directory" && env -i "${provider_env[@]}" "$work/authelia" config validate --config configuration.yml)
   (
-    cd "$directory"
+    cd "$directory" || exit
     exec env -i "${provider_env[@]}" "$work/authelia" --config configuration.yml
   ) > "$directory/provider.log" 2>&1 &
   pids+=("$!")
