@@ -1,5 +1,8 @@
 import { type Account, loadDomain } from "@taskies/wasm";
 import "@web/assets/styles/main.css";
+import type { RecordChange } from "@web/assistant/preview";
+import { ProposalText } from "@web/components/Assistant/ProposalText";
+import { ConfirmDialog } from "@web/components/Dialog/ConfirmDialog";
 import { Invitations } from "@web/components/Sharing/Invitations";
 import { UiContext } from "@web/components/Shell/ui";
 import { MemoryStore } from "@web/store/memory";
@@ -86,6 +89,15 @@ window.fetch = async (input, init) => {
 };
 Object.assign(window, { fixture });
 
+const records: RecordChange[] = Array.from({ length: 40 }, (_, index) => ({
+  id: `task-${index + 1}`,
+  kind: "tasks",
+  action: "change",
+  name: `Task ${index + 1}`,
+  place: "Fixture · Home",
+  fields: [{ name: "Priority", before: "Priority 4", after: "Priority 1" }],
+}));
+
 const root = document.getElementById("root");
 if (!root) throw new Error("Missing long lists fixture root");
 createRoot(root).render(
@@ -107,7 +119,21 @@ createRoot(root).render(
           },
         }}
       >
-        <Invitations />
+        {window.location.search === "?changes" ? (
+          <ConfirmDialog
+            open
+            title="Apply This Change?"
+            confirm="Apply"
+            onConfirm={ignore}
+            onCancel={ignore}
+          >
+            <ProposalText
+              proposal={{ tool: "update_tasks", destinations: ["Fixture · Home"], records }}
+            />
+          </ConfirmDialog>
+        ) : (
+          <Invitations />
+        )}
       </UiContext.Provider>
     </SyncContext.Provider>
   </WorkspaceContext.Provider>

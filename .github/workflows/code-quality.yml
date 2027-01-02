@@ -291,7 +291,7 @@ jobs:
           CHROME_BIN: google-chrome
         run: node apps/web/tests/scripts/destructive-confirmations.mjs
 
-      - name: Verify long lists of invitations in Chrome
+      - name: Verify long lists of changes and invitations in Chrome
         env:
           CHROME_BIN: google-chrome
         run: node apps/web/tests/scripts/long-lists-browser.mjs

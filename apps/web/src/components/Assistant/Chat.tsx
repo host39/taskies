@@ -10,6 +10,7 @@ import {
 import type { Proposal } from "@web/assistant/tools";
 import { ProviderError } from "@web/assistant/types";
 import { askText, taskMessage, toItems } from "@web/components/Assistant/items";
+import { ProposalText } from "@web/components/Assistant/ProposalText";
 import { ConfirmDialog } from "@web/components/Dialog/ConfirmDialog";
 import { log } from "@web/logging";
 import type { Snapshot } from "@web/store/types";
@@ -353,34 +354,4 @@ function failure(error: unknown, aborted: boolean): Notice {
   if (error instanceof ProviderError) return { text: error.message, failed: true };
   const text = error instanceof Error ? error.message : String(error);
   return { text: `The helper failed: ${text}`, failed: true };
-}
-
-/** What the helper wants to change, for the confirm dialog. */
-export function ProposalText({ proposal }: { proposal: Proposal }) {
-  return (
-    <div className="space-y-2">
-      {proposal.destinations?.map((target) => (
-        <p key={target} className="font-semibold">
-          <bdi>{target}</bdi>
-        </p>
-      ))}
-      <p className="text-fg">{proposal.summary}</p>
-      {!!proposal.notes?.length && (
-        <div className="max-h-44 overflow-y-auto rounded-lg bg-canvas p-3">
-          <p className="font-semibold">New Notes</p>
-          {proposal.notes.map((note) => (
-            <p key={note} className="break-words whitespace-pre-wrap">
-              <bdi>{note}</bdi>
-            </p>
-          ))}
-        </div>
-      )}
-      <p>
-        {proposal.count === 1 ? "1 record changes" : `${proposal.count} records change`} (
-        <span className="font-mono">{proposal.tool}</span>).
-      </p>
-      {proposal.destructive && <p className="font-semibold text-overdue">This deletes data.</p>}
-      <p>You can undo this.</p>
-    </div>
-  );
 }
