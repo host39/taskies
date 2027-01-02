@@ -6,6 +6,7 @@ import {
   type VaultSlot,
   type VaultSlotKind,
 } from "@taskies/wasm/crypto";
+import { RecoveryKey } from "@web/components/Accounts/RecoveryKey";
 import { TaskiesSignIn } from "@web/components/Accounts/TaskiesSignIn";
 import { useProof } from "@web/components/Accounts/useProof";
 import { useReauth } from "@web/components/Accounts/useReauth";
@@ -690,59 +691,6 @@ function check(value: string, again: string): string | null {
   return value === again ? null : "The two passphrases differ.";
 }
 
-/** A recovery key shown once, with copy and download. */
-function RecoveryKey({ account, recovery }: { account: Account; recovery: string }) {
-  const download = () => {
-    const text = `Taskies recovery key for ${account.name} (${account.url})\n\n${recovery}\n`;
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
-    link.download = "taskies-recovery-key.txt";
-    link.click();
-    // Revoked once the browser has started the download; revoking at once can cancel it.
-    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-  };
-  return (
-    <>
-      <output
-        aria-label="Recovery Key"
-        className="block select-all rounded-lg bg-hover p-3 text-center font-mono text-sm break-all"
-      >
-        {recovery}
-      </output>
-      <div className="flex flex-wrap gap-2">
-        <button
-          type="button"
-          className="secondary-button"
-          onClick={() => void navigator.clipboard?.writeText(recovery)}
-        >
-          Copy
-        </button>
-        <button type="button" className="secondary-button" onClick={download}>
-          Download as a File
-        </button>
-      </div>
-    </>
-  );
-}
-
-/** The "I saved my recovery key" tick that every recovery key step needs. */
-function Saved({ checked, onChange }: { checked: boolean; onChange: (checked: boolean) => void }) {
-  const id = useId();
-  return (
-    <div className="flex items-start gap-2 text-sm">
-      <input
-        id={id}
-        type="checkbox"
-        checked={checked}
-        onChange={(event) => onChange(event.target.checked)}
-        className="mt-1"
-        data-autofocus
-      />
-      <label htmlFor={id}>I saved my recovery key somewhere safe.</label>
-    </div>
-  );
-}
-
 function EncryptionSetup({ account, onClose }: { account: Account; onClose: () => void }) {
   const sync = useSync();
   const { step, dialog } = useStepped(account);
@@ -779,8 +727,12 @@ function EncryptionSetup({ account, onClose }: { account: Account; onClose: () =
               <p className="text-sm">
                 Keep the recovery key somewhere you can reach from another device.
               </p>
-              <RecoveryKey account={account} recovery={prepared.recovery} />
-              <Saved checked={saved} onChange={setSaved} />
+              <RecoveryKey
+                account={account}
+                recovery={prepared.recovery}
+                saved={saved}
+                onSaved={setSaved}
+              />
             </>
           ) : (
             <p className="text-sm">
@@ -1155,8 +1107,12 @@ function RecoveryDialog({
         {prepared ? (
           <>
             <p className="text-sm">Print the new recovery key or keep it in a password manager.</p>
-            <RecoveryKey account={account} recovery={prepared.recovery} />
-            <Saved checked={saved} onChange={setSaved} />
+            <RecoveryKey
+              account={account}
+              recovery={prepared.recovery}
+              saved={saved}
+              onSaved={setSaved}
+            />
           </>
         ) : (
           <>
@@ -1321,8 +1277,12 @@ function ReplaceDialog({
                 This is your new recovery key. It is shown only now: print it, or keep it in a
                 password manager.
               </p>
-              <RecoveryKey account={account} recovery={made.recovery} />
-              <Saved checked={saved} onChange={setSaved} />
+              <RecoveryKey
+                account={account}
+                recovery={made.recovery}
+                saved={saved}
+                onSaved={setSaved}
+              />
             </>
           )}
           <Problem text={problem} />

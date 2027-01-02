@@ -47,7 +47,7 @@ fn main() {
         .default_permission(tauri_build::DefaultPermissionRule::AllowAllCommands);
     // Security keys through Credential Manager (`src/credentials.rs`, `docs/e2ee.md`).
     let credentials = tauri_build::InlinedPlugin::new()
-        .commands(&["support", "create", "get"])
+        .commands(&["support", "create", "get", "recovery_screen"])
         .default_permission(tauri_build::DefaultPermissionRule::AllowAllCommands);
     let davx = tauri_build::InlinedPlugin::new()
         .commands(&[
