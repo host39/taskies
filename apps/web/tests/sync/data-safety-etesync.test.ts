@@ -160,6 +160,11 @@ async function setup() {
     mainKey,
     encode({ token: "t", user: { username: "kim", encryptedContent: signup.encryptedContent } })
   );
+  const secret = JSON.stringify({ token: session.token, accountKey: session.accountKey, mainKey });
+  return { ...(await device(server, secret)), server, accountKey: session.accountKey, secret };
+}
+
+async function device(server: Server, secret: string) {
   const store = new MemoryStore();
   let clock = 1_000;
   const workspace = await Workspace.open(store, () => clock++);
@@ -177,11 +182,11 @@ async function setup() {
       username: "kim",
       order: 0,
     },
-    JSON.stringify({ token: session.token, accountKey: session.accountKey, mainKey })
+    secret
   );
   expect(sync.getState().status[account.id]?.status).toBe("synced");
 
-  return { server, store, workspace, sync, account, accountKey: session.accountKey };
+  return { store, workspace, sync, account };
 }
 
 test("a first sync that stops half way does not make a second project", async () => {
@@ -248,7 +253,7 @@ test("reuses the collection when its creation response is lost", async () => {
 test.each([false, true])(
   "moves between EteSync projects in either list order (%s)",
   async (reverse) => {
-    const { server, store, workspace, sync, account } = await setup();
+    const { server, store, workspace, sync, account, secret } = await setup();
     const first = await workspace.addProject({ name: "First", account: account.id });
     const second = await workspace.addProject({ name: "Second", account: account.id });
     const [source, destination] = reverse ? [second, first] : [first, second];
@@ -260,6 +265,12 @@ test.each([false, true])(
       [...list.items.values()].filter(({ item }) => !item.content.deleted);
     expect(live(origin)).toHaveLength(1);
     expect(live(target)).toHaveLength(0);
+    const observer = await device(server, secret);
+    const observerDestination = observer.workspace
+      .getState()
+      .projects.find(({ name }) => name === destination.name);
+    expect(observerDestination).toBeDefined();
+    expect(observer.workspace.getState().tasks.find(({ id }) => id === task.id)).toBeDefined();
 
     await workspace.moveTask(task.id, { projectId: destination.id });
     server.failAt = 1;
@@ -275,6 +286,10 @@ test.each([false, true])(
     expect((await store.loadDevice()).outbox).toEqual([]);
     expect(workspace.getState().tasks.find(({ id }) => id === task.id)?.projectId).toBe(
       destination.id
+    );
+    await observer.sync.run(observer.account.id);
+    expect(observer.workspace.getState().tasks.find(({ id }) => id === task.id)?.projectId).toBe(
+      observerDestination?.id
     );
   }
 );
