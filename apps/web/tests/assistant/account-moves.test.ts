@@ -122,7 +122,7 @@ test.each(["update_task", "update_tasks"])(
 );
 
 test.each(["missing file", "unreviewed time entry"])(
-  "refuses an approved task move with a %s",
+  "refuses an approved task move because of %s",
   async (reason) => {
     const { store, workspace, sync, target, source, toolbox } = await setup();
     try {

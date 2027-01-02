@@ -641,14 +641,15 @@ describe("the approval of a change", () => {
 
   test("names the account that a sub-project goes to", async () => {
     const team = await workspace.addProject({ name: "Team", account: work.id });
+    const office = await workspace.addProject({ name: "Office", account: work.id });
     const home = await workspace.addProject({ name: "Home", account: "" });
     expect(await ask("add_project", { name: "Garden", parentId: home.id })).toMatchObject({
       destinations: ["Local · Garden"],
       records: [{ name: "Garden", fields: [{ name: "Parent Project", after: "Local · Home" }] }],
     });
-    expect(await ask("update_project", { id: home.id, parentId: team.id })).toMatchObject({
-      destinations: ["Local · Home", "work · Home"],
-      records: [{ name: "Home", fields: [{ name: "Parent Project", after: "work · Team" }] }],
+    expect(await ask("update_project", { id: team.id, parentId: office.id })).toMatchObject({
+      destinations: ["work · Team"],
+      records: [{ name: "Team", fields: [{ name: "Parent Project", after: "work · Office" }] }],
     });
   });
 
