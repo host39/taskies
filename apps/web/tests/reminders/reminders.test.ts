@@ -2,6 +2,7 @@ import { beforeAll, beforeEach, describe, expect, rstest, test } from "@rstest/c
 import { type Account, createProject, createTask, type Reminder } from "@taskies/wasm";
 import { loadTestDomain } from "@test/domain";
 import { BrowserNotifier } from "@web/reminders/browser";
+import { DailySummaries, SUMMARY_TITLE } from "@web/reminders/daily";
 import { NativeNotifier } from "@web/reminders/native";
 import {
   type Action,
@@ -680,6 +681,89 @@ describe("foreground calendar delivery", () => {
       expect(seen).toEqual(["Call Alex"]);
       expect(sound.ringing.has("task")).toBe(true);
     } finally {
+      rstest.unstubAllGlobals();
+    }
+  });
+
+  test("a browser that forbids constructing notifications can still deliver reminders and summaries", async () => {
+    await setup();
+    await workspace.setDailySummaryTime("10:00:00");
+    const seen: Array<[string, NotificationOptions]> = [];
+    const worker = Object.assign(new EventTarget(), {
+      getRegistration: async () => ({
+        active: {},
+        showNotification: async (title: string, options: NotificationOptions) => {
+          seen.push([title, options]);
+        },
+      }),
+    });
+    rstest.stubGlobal("navigator", { serviceWorker: worker });
+    rstest.stubGlobal(
+      "Notification",
+      class {
+        static permission = "granted";
+        constructor() {
+          throw new TypeError("This browser requires a service worker");
+        }
+      }
+    );
+    const browser = new BrowserNotifier();
+    const opened: string[] = [];
+    const stop = browser.listen((id) => opened.push(id));
+    try {
+      notifier.permission = () => browser.permission();
+      notifier.show = (ring) => browser.show(ring);
+      await check(at(8));
+      await check(at(10));
+      const daily = new DailySummaries(
+        workspace,
+        new MemoryStore(),
+        (body) => browser.showSummary(body),
+        () => clock
+      );
+      await daily.check();
+      expect(seen).toMatchObject([
+        ["Call Alex", { tag: "taskies-task", data: { kind: "taskies-reminder", taskId: "task" } }],
+        [SUMMARY_TITLE, { body: "Today: Call Alex", data: { kind: "taskies-summary" } }],
+      ]);
+      expect(browser.deliveryUnavailable()).toBe(false);
+      worker.dispatchEvent(
+        new MessageEvent("message", { data: { type: "reminder-click", search: "?task=task" } })
+      );
+      expect(opened).toEqual(["task"]);
+    } finally {
+      stop();
+      rstest.unstubAllGlobals();
+    }
+  });
+
+  test("reports notification unavailability until a delivery succeeds", async () => {
+    let active = false;
+    rstest.stubGlobal("navigator", {
+      serviceWorker: {
+        getRegistration: async () =>
+          active ? { active: {}, showNotification: async () => {} } : undefined,
+      },
+    });
+    rstest.stubGlobal(
+      "Notification",
+      class {
+        static permission = "granted";
+        constructor() {
+          throw new TypeError("This browser requires a service worker");
+        }
+      }
+    );
+    const browser = new BrowserNotifier();
+    const states: boolean[] = [];
+    const stop = browser.subscribeDelivery(() => states.push(browser.deliveryUnavailable()));
+    try {
+      await expect(browser.showSummary("Today: Call Alex")).rejects.toThrow("service worker");
+      active = true;
+      await expect(browser.showSummary("Today: Call Alex")).resolves.toBe(true);
+      expect(states).toEqual([true, false]);
+    } finally {
+      stop();
       rstest.unstubAllGlobals();
     }
   });

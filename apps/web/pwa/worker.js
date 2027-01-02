@@ -74,14 +74,55 @@ async function file(request) {
   return response;
 }
 
+function isServerPath(pathname) {
+  return serverPaths.some((path) => pathname === path || pathname.startsWith(`${path}/`));
+}
+
+async function openNotification(data) {
+  const destination = new URL(PAGE, self.location.origin);
+  if (data?.kind === "taskies-reminder") {
+    if (typeof data.taskId !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(data.taskId)) {
+      return;
+    }
+    destination.searchParams.set("task", data.taskId);
+  } else if (data?.kind !== "taskies-summary") {
+    return;
+  }
+
+  const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+  const page = windows.find((client) => {
+    const { origin, pathname } = new URL(client.url);
+    return (
+      origin === destination.origin &&
+      client.frameType !== "nested" &&
+      !publicFiles.includes(pathname) &&
+      !pathname.startsWith("/static/") &&
+      !isServerPath(pathname)
+    );
+  });
+  if (page) {
+    const focused = await page.focus().catch(() => undefined);
+    if (focused) {
+      if (destination.search)
+        focused.postMessage({ type: "reminder-click", search: destination.search });
+      return;
+    }
+  }
+  await self.clients.openWindow(destination.href);
+}
+
 self.addEventListener("install", (event) => event.waitUntil(install()));
 self.addEventListener("activate", (event) => event.waitUntil(activate()));
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  event.waitUntil(openNotification(event.notification.data));
+});
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   const { origin, pathname } = new URL(request.url);
   if (request.method !== "GET" || origin !== self.location.origin) return;
   if (request.headers.has("Range")) return;
-  if (serverPaths.some((path) => pathname === path || pathname.startsWith(`${path}/`))) return;
+  if (isServerPath(pathname)) return;
 
   if (request.destination === "document") event.respondWith(fresh(request, PAGE));
   else if (publicFiles.includes(pathname)) event.respondWith(fresh(request, pathname));

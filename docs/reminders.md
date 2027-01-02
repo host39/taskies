@@ -59,7 +59,7 @@ the resulting deadline locally. If the phone restarts after the retry is due, An
 
 | Where | How |
 | --- | --- |
-| Browser | The Notification API while a Taskies tab is open. Allow notifications in Settings. Clicking a notification opens the task; browsers show no buttons without a service worker |
+| Browser | The browser schedules reminders and summaries while a Taskies tab is open and shows them through its service worker or the Notification API. Allow notifications in Settings. Clicking a reminder opens its task, and clicking a summary opens Taskies. Browser notifications have no task action buttons. Settings reports if the browser cannot deliver notifications. |
 | Linux desktop app | Notifications from the app (`apps/dca/src/notify.rs`), also while the window is hidden in the tray, with Open, Complete, Snooze 15 min, and Snooze Options |
 | macOS and Windows apps | The title and text, without buttons |
 | Android | Scheduled with the system ahead of time (`Alarms.kt`): the coming week, refreshed when tasks change, the app comes to the front, or the clock or time zone changes. Exact alarms; Once on the Reminders channel, the other modes on the Alarms channel with the lock screen alarm. Complete and Snooze buttons |
