@@ -12,7 +12,7 @@ import {
   type Snapshot,
   syncKey,
 } from "@web/store/types";
-import { accountsFor, sharedOrigin } from "@web/sync/outbox";
+import { recordAccountIds, sharedOrigin } from "@web/sync/outbox";
 import { adopt, keepHomeRouting, localSettings } from "@web/sync/replicated-records";
 import type { Outgoing, Row } from "@web/sync/types";
 import { readableRecord, type reviewStored } from "@web/workspace/recovery";
@@ -49,7 +49,7 @@ function repairsCalendarTitle(saved: SavedRun, row: Row): boolean {
   return (
     title !== displayed &&
     readableRecord("tasks", { ...prior, title: displayed }) &&
-    accountsFor([["tasks", prior]], saved.snapshot)[0] === saved.account.id
+    recordAccountIds([["tasks", prior]], saved.snapshot)[0] === saved.account.id
   );
 }
 
@@ -87,7 +87,7 @@ export function incomingRecords(
     const rows = kind === "settings" ? keepHomeRouting(read, local, account.id) : read;
     const incomingIds = new Set([...(rows.put ?? []).map(({ id }) => id), ...(rows.delete ?? [])]);
     const existing = (snapshot[kind] as Row[]).filter(({ id }) => incomingIds.has(id));
-    const owners = accountsFor(
+    const owners = recordAccountIds(
       existing.map((row) => [kind, row]),
       snapshot
     );
@@ -113,7 +113,7 @@ export function incomingRecords(
       kind === "projects"
         ? apply(candidate, { projects: { put: proposed as Snapshot["projects"] } })
         : candidate;
-    const destination = accountsFor(
+    const destination = recordAccountIds(
       proposed.map((row) => [kind, row]),
       parents
     );

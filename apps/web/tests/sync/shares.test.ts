@@ -4,7 +4,7 @@ import { listGroup } from "@taskies/wasm/crypto";
 import { loadTestCrypto } from "@test/domain";
 import { testVault, USER } from "@test/vault";
 import type { Change, Snapshot } from "@web/store/types";
-import { groupOf, type ListRole, refusals, roleOf, without } from "@web/sync/shares";
+import { type ListRole, listGroupId, projectRole, refusals, without } from "@web/sync/shares";
 
 const VIEW = "You can only view this list.";
 const OWNER = "Only the owner can change a shared list.";
@@ -49,7 +49,7 @@ describe("shared lists on the device", () => {
       },
     };
     await expect(
-      Promise.all(["edit", "mine", "view"].map((list) => groupOf(confirmed, list)))
+      Promise.all(["edit", "mine", "view"].map((list) => listGroupId(confirmed, list)))
     ).resolves.toEqual(["theirs", listGroup(USER, "mine"), undefined]);
     const unread = {
       ...account,
@@ -61,17 +61,17 @@ describe("shared lists on the device", () => {
         joined: { edit: "theirs" },
       },
     };
-    await expect(groupOf(unread, "mine")).resolves.toBeUndefined();
-    await expect(groupOf(unread, "edit")).resolves.toBe("theirs");
+    await expect(listGroupId(unread, "mine")).resolves.toBeUndefined();
+    await expect(listGroupId(unread, "edit")).resolves.toBe("theirs");
   });
 
   test("a role comes from the list's own account", () => {
-    const roles = before.projects.map((item) => roleOf([account], item));
+    const roles = before.projects.map((item) => projectRole([account], item));
     expect(roles).toEqual(["editor", "owner", "viewer", undefined] satisfies (
       | ListRole
       | undefined
     )[]);
-    expect(roleOf([{ ...account, id: "other" }], before.projects[0])).toBeUndefined();
+    expect(projectRole([{ ...account, id: "other" }], before.projects[0])).toBeUndefined();
   });
 
   test("a viewer changes no task, also not by moving it", () => {

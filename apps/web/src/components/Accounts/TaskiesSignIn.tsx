@@ -36,7 +36,7 @@ import {
 } from "@web/sync/oidc";
 import { appRedirect, openExternal } from "@web/sync/return";
 import type { Intent } from "@web/sync/signin";
-import { signInKeysFor } from "@web/sync/webauthn";
+import { supportsSignInKeys } from "@web/sync/webauthn";
 import { type FormEvent, type ReactNode, useEffect, useId, useState } from "react";
 
 type TaskiesSignInProps = {
@@ -178,7 +178,7 @@ function SignInForm({
   const forward = offersForward(setup, url, isNative() ? undefined : globalThis.location?.origin);
   const { methods, method, form, provider, firstRun, canCreate } = shape(setup, picked, again);
   // Passkeys sign in to existing accounts only, in browsers (the app web views lack WebAuthn).
-  const passkeys = offersPasskeys(setup) && !firstRun && signInKeysFor(url, keys);
+  const passkeys = offersPasskeys(setup) && !firstRun && supportsSignInKeys(url, keys);
   // A first run sends the setup token along with whichever method signs in.
   const claim = firstRun ? setupToken : undefined;
 

@@ -1,7 +1,7 @@
 import type { Account, Attachment } from "@taskies/wasm";
 import { type Change, type ProjectMove, type Snapshot, syncKey } from "@web/store/types";
 import { digest } from "@web/sync/digest";
-import { accountsFor } from "@web/sync/outbox";
+import { recordAccountIds } from "@web/sync/outbox";
 import { readState, same } from "@web/sync/taskies";
 import type { Adapter, Outgoing, Row, RunInput, RunOutput } from "@web/sync/types";
 
@@ -51,7 +51,7 @@ function belongs(move: ProjectMove, snapshot: Snapshot, side: "original" | "copy
     return [row.kind, table.get(row[side])];
   });
   const expected = side === "original" ? move.source : move.destination;
-  return accountsFor(rows, snapshot).every((owner) => owner === expected);
+  return recordAccountIds(rows, snapshot).every((owner) => owner === expected);
 }
 
 async function copied(move: ProjectMove, target: Side): Promise<boolean> {

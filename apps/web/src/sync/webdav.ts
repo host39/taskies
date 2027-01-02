@@ -3,7 +3,7 @@ import { newId } from "@web/ids";
 import { isRemoteInbox, KINDS, syncKey } from "@web/store/types";
 import { basic, DavClient } from "@web/sync/dav";
 import { digest } from "@web/sync/digest";
-import { accountsFor } from "@web/sync/outbox";
+import { recordAccountIds } from "@web/sync/outbox";
 import {
   type Adapter,
   type Fetch,
@@ -234,7 +234,7 @@ function checkLocalRecords(input: RunInput, records: RecordRow[]): void {
       .filter((row) => pending.has(syncKey(input.account.id, kind, row.id)))
       .map((row) => [kind, row] as [typeof kind, Row])
   );
-  const owners = accountsFor(overlapping, input.snapshot);
+  const owners = recordAccountIds(overlapping, input.snapshot);
   if (owners.some((owner) => owner !== input.account.id)) {
     throw failure(
       "This WebDAV folder contains records already saved in another source on this device. Sync paused to preserve both copies."

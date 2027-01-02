@@ -11,10 +11,10 @@ import { useRole, useSync } from "@web/sync/hooks";
 import type { ListCacheAction } from "@web/sync/list-cache";
 import {
   type FoundPerson,
-  groupOf,
   isJoined,
   type ListMember,
   type ListRole,
+  listGroupId,
   personLabel,
 } from "@web/sync/shares";
 import { type FormEvent, useCallback, useEffect, useId, useState } from "react";
@@ -92,7 +92,7 @@ function People({ account, project, onClose, onLeft }: Omit<ShareDialogProps, "o
 
   const groupId = useCallback(() => {
     const current = sync?.getState().accounts.find((other) => other.id === account.id);
-    return current && groupOf(current, project.id);
+    return current && listGroupId(current, project.id);
   }, [sync, account.id, project.id]);
 
   const load = useCallback(async () => {

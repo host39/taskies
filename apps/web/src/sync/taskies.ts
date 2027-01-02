@@ -730,7 +730,7 @@ class Run {
       return { key: groups.admitRecord(group, shared.kid), outdated: false };
     } catch (error) {
       if (!isVaultError(error, "OtherKey")) throw error;
-      return { key: groups.keyFor(group, shared.kid), outdated: true };
+      return { key: groups.groupKey(group, shared.kid), outdated: true };
     }
   }
 

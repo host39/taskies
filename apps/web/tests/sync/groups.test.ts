@@ -217,7 +217,7 @@ describe("the shared-list ring", () => {
       "server",
       true
     );
-    expect(reopened.keyFor(id, kid).kid).toBe(kid);
+    expect(reopened.groupKey(id, kid).kid).toBe(kid);
     expect(() => reopened.writing(id)).toThrow("cannot be reached");
     await expect(reopened.ensureOwnedLists(["new-list"])).rejects.toMatchObject({
       status: "offline",
@@ -236,7 +236,7 @@ describe("the shared-list ring", () => {
     );
     expect(second).toBe(reopened);
     adapter.forget(input.account.id);
-    expect(() => reopened.keyFor(id, kid)).toThrow();
+    expect(() => reopened.groupKey(id, kid)).toThrow();
   });
 
   test("an offline ring requires the same account, key and authenticated cache", async () => {
@@ -591,7 +591,7 @@ describe("the shared-list ring", () => {
     const reopened = await load(next, "end_to_end");
     await reopened.read();
     expect(reopened.group(id)).toMatchObject({ private: true, manages: true });
-    expect(reopened.keyFor(id, listKey).kid).toBe(listKey);
+    expect(reopened.groupKey(id, listKey).kid).toBe(listKey);
     expect(() => reopened.writing(id)).toThrow();
     await reopened.settle(new Map());
     expect(reopened.writing(id).kid).not.toBe(listKey);
@@ -627,6 +627,6 @@ describe("the shared-list ring", () => {
     groups.beforeRecords([id]);
     groups.afterRecords([id]);
     expect(() => groups.admitRecord(id, older)).toThrow();
-    expect(groups.keyFor(id, older).kid).toBe(older);
+    expect(groups.groupKey(id, older).kid).toBe(older);
   });
 });

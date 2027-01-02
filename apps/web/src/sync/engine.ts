@@ -94,7 +94,7 @@ import type { Groups } from "@web/sync/groups";
 import { cachedKey, exportedKey, type KeyStore } from "@web/sync/keys";
 import { Links } from "@web/sync/links";
 import { inspectListCache, type ListCacheAction } from "@web/sync/list-cache";
-import { accountsFor, outboxEntries, sharedOrigin } from "@web/sync/outbox";
+import { outboxEntries, recordAccountIds, sharedOrigin } from "@web/sync/outbox";
 import { changeVault, newKeys, unlockPassphrase } from "@web/sync/passphrase/stretch";
 import {
   confirmedUploads,
@@ -107,7 +107,7 @@ import {
   receivedHomeEntries,
   uploadKey,
 } from "@web/sync/replicated-records";
-import { groupOf, isJoined, refusals, roleOf, without } from "@web/sync/shares";
+import { isJoined, listGroupId, projectRole, refusals, without } from "@web/sync/shares";
 import {
   encrypted,
   joinedLists,
@@ -587,7 +587,7 @@ export class Sync {
     );
     if (
       before.projects.some(
-        (project) => projects.has(project.id) && roleOf(this.state.accounts, project)
+        (project) => projects.has(project.id) && projectRole(this.state.accounts, project)
       )
     ) {
       throw new Error("Stop sharing the project and its sub-projects before moving them.");
@@ -1137,7 +1137,7 @@ export class Sync {
   /** The attachments that belong to an account, by id. */
   private attachments(account: string): Map<string, Attachment> {
     const snapshot = this.workspace.snapshot();
-    const owners = accountsFor(
+    const owners = recordAccountIds(
       snapshot.attachments.map((row): [Kind, Row] => ["attachments", row as unknown as Row]),
       snapshot
     );
@@ -1316,7 +1316,7 @@ export class Sync {
       entry.kind,
       find(entry.kind, entry.record),
     ]);
-    const accounts = accountsFor(rows, snapshot);
+    const accounts = recordAccountIds(rows, snapshot);
     return entries.map((entry, index) => {
       const row = rows[index]?.[1];
       const data = row && accounts[index] === account ? portable(entry.kind, row) : null;
@@ -2095,7 +2095,7 @@ export class Sync {
     if (!saved) throw new Error("This account is no longer connected.");
     const { account, snapshot, revision, metadata, pending } = saved;
     const state = readState(account.state);
-    const group = await groupOf(account, list);
+    const group = await listGroupId(account, list);
     const role = state.shares?.[list]?.role;
     if (
       account.kind !== "taskies" ||

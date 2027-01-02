@@ -106,7 +106,7 @@ export function signInKeys(): boolean {
 }
 
 /** Server sign-in keys may only answer requests to the web app's own origin. */
-export function signInKeysFor(server: string, available = signInKeys()): boolean {
+export function supportsSignInKeys(server: string, available = signInKeys()): boolean {
   const page = globalThis.location?.origin;
   if (!available || !page || isNative()) return false;
   try {

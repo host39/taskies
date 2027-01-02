@@ -502,18 +502,18 @@ async function move(
 }
 
 /** The longest a worker holds the password for a second step, whatever the server's expiry says. */
-export const REKEY_WAIT = 10 * 60 * 1000;
+export const REKEY_WAIT_MS = 10 * 60 * 1000;
 
 /**
  * The rekey of a sign-in that waits for its second step: it runs with the step's session, once,
  * and the worker that holds the password ends at the latest when the step expires, or after
- * `REKEY_WAIT`.
+ * `REKEY_WAIT_MS`.
  */
 function pending(url: string, flow: OpaqueFlow, step: MfaStep, fetcher?: Fetch): Rekey {
   const grant = step.rekey ?? "";
   let done = false;
   const end = Date.parse(step.expiresAt);
-  const wait = Number.isFinite(end) ? Math.min(REKEY_WAIT, Math.max(0, end - Date.now())) : 0;
+  const wait = Number.isFinite(end) ? Math.min(REKEY_WAIT_MS, Math.max(0, end - Date.now())) : 0;
   const timer = setTimeout(() => drop(), wait);
   function drop() {
     // A rekey that already started ends its own worker and settles its keys.

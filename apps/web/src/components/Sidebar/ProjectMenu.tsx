@@ -8,7 +8,7 @@ import { AccountDialog } from "@web/components/Sidebar/AccountDialog";
 import { MoveDialog } from "@web/components/Sidebar/MoveDialog";
 import path, { projectPath, settingsPath } from "@web/routes/path";
 import { useSyncState } from "@web/sync/hooks";
-import { isJoined, roleOf } from "@web/sync/shares";
+import { isJoined, projectRole } from "@web/sync/shares";
 import { useWorkspace } from "@web/workspace/hooks";
 import { useState } from "react";
 import {
@@ -46,7 +46,7 @@ export function ProjectMenu({ project, className, onRename, onAddSubproject }: P
   const account = accounts.find((item) => item.id === project.account);
   // The phone's own task lists stay where their app keeps them.
   const nativeList = account?.kind === "davx";
-  const joined = isJoined(roleOf(accounts, project));
+  const joined = isJoined(projectRole(accounts, project));
   const close = () => setDialog(null);
 
   const people = account?.kind === "taskies" && {

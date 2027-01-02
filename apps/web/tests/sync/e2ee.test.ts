@@ -1923,7 +1923,7 @@ describe("a server that lies", () => {
     try {
       const reopened = await restart(laptop, live(server), keys);
       const groups = await reopened.sync.groups(reopened.id, true);
-      expect(groups.keyFor(group, kid).kid).toBe(kid);
+      expect(groups.groupKey(group, kid).kid).toBe(kid);
       expect(() => groups.writing(group)).toThrow("cannot be reached");
       await expect(groups.ensureOwnedLists(["new-list"])).rejects.toThrow("cannot be reached");
     } finally {
