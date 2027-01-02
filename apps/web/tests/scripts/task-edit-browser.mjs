@@ -35,20 +35,23 @@ const fixture = await createRsbuild({
 
 const { port, server: fixtureServer } = await fixture.startDevServer();
 try {
+  const origin = `http://127.0.0.1:${port}/`;
+  await (await fetch(origin)).text();
   await withPage(async ({ page, send }) => {
-    await send("Page.navigate", { url: `http://127.0.0.1:${port}/` });
+    await send("Page.navigate", { url: origin });
     await check("task editor fixture", () => page(`${title}?.value === "Original title"`));
     await page("document.querySelector('[aria-label=\"Time Details\"]').click()");
     await check("estimate field", () => page(`Boolean(${estimate})`));
 
     await page(`${notes}.focus(); document.getElementById("update").click()`);
-    await check("untouched title follows sync", () => page(`${title}?.value === "Updated title"`));
+    const saved = 'JSON.parse(document.getElementById("saved").textContent)';
+    await check("new task values from sync", () => page(`${saved}.title === "Updated title"`));
+    assert.equal(await page(`${title}.value`), "Updated title");
     assert.equal(await page(`${notes}.value`), "Updated notes");
     assert.equal(await page(`${estimate}.value`), "45m");
     await page(
       `${notes}.blur(); ${estimate}.focus(); ${estimate}.blur(); ${title}.focus(); ${title}.blur()`
     );
-    const saved = 'JSON.parse(document.getElementById("saved").textContent)';
     assert.equal(await page(`${saved}.title`), "Updated title");
     assert.equal(await page(`${saved}.notes`), "Updated notes");
     assert.equal(await page(`${saved}.estimateMinutes`), 45);
@@ -67,7 +70,25 @@ try {
     assert.equal(await page(`${saved}.notes`), "Later notes");
     await page(`${keep}.click()`);
     await check("the user chose their notes", () => page(`${saved}.notes === "My notes"`));
-  });
+
+    const secondTab = 'document.getElementById("persist-remotely")';
+    await page(`${secondTab}.click()`);
+    await check("the other tab saved its edit", () =>
+      page(`${secondTab}.dataset.saved === "true"`)
+    );
+    await page(`${notes}.focus(); ${notes}.select()`);
+    await send("Input.insertText", { text: "Stale edit" });
+    await page(`${notes}.blur()`);
+    await check("stale write refused by storage", () =>
+      page('document.getElementById("error").textContent.includes("changed in another tab")')
+    );
+    const inspect = 'document.getElementById("read-store")';
+    await page(`${inspect}.click()`);
+    await check("the other tab's notes remain saved", () =>
+      page(`${inspect}.dataset.notes === "Second tab notes"`)
+    );
+    assert.equal(await page(`${notes}.value`), "Stale edit");
+  }, 75_000);
 } finally {
   await fixtureServer.close();
 }
@@ -158,7 +179,7 @@ try {
     await check("task draft after leaving the page", () =>
       page(`${notes}?.value === "Send a photo"`)
     );
-  });
+  }, 75_000);
 } finally {
   server.closeAllConnections();
   server.close();

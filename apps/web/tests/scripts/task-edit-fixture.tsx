@@ -2,20 +2,21 @@ import { loadDomain } from "@taskies/wasm";
 import { UiContext } from "@web/components/Shell/ui";
 import { NotesField, TitleRow } from "@web/components/TaskSheet/fields";
 import { TimeSection } from "@web/components/Time/TimeSection";
-import { MemoryStore } from "@web/store/memory";
+import { IndexedDbStore } from "@web/store/indexeddb";
 import { useWorkspaceState, WorkspaceContext } from "@web/workspace/hooks";
 import { Workspace } from "@web/workspace/workspace";
 import { createRoot } from "react-dom/client";
 
 await loadDomain();
-const store = new MemoryStore();
+const store = await IndexedDbStore.open();
 const workspace = await Workspace.open(store);
-const seeded = await workspace.addTask({ title: "Original title", notes: "Original notes" });
+const otherTab = await IndexedDbStore.open();
+await workspace.addTask({ title: "Original title", notes: "Original notes" });
 const ignore = () => {};
 let updates = 0;
 
 function Fixture() {
-  const { tasks } = useWorkspaceState();
+  const { tasks, error } = useWorkspaceState();
   const task = tasks[0];
   return (
     <>
@@ -44,7 +45,31 @@ function Fixture() {
       >
         Update From Sync
       </button>
-      <output id="saved">{JSON.stringify(workspace.task(seeded.id))}</output>
+      <button
+        type="button"
+        id="persist-remotely"
+        onClick={async (event) => {
+          const button = event.currentTarget;
+          const other = await Workspace.open(otherTab);
+          await other.updateTask(task.id, { notes: "Second tab notes" });
+          button.dataset.saved = "true";
+        }}
+      >
+        Save In Another Tab
+      </button>
+      <button
+        type="button"
+        id="read-store"
+        onClick={async (event) => {
+          const button = event.currentTarget;
+          const { tasks } = await otherTab.load();
+          button.dataset.notes = tasks[0].notes;
+        }}
+      >
+        Read from Storage
+      </button>
+      <output id="saved">{JSON.stringify(task)}</output>
+      <output id="error">{error}</output>
     </>
   );
 }
@@ -64,8 +89,12 @@ createRoot(root).render(
         deleteRecords: ignore,
         notify: ignore,
         run: async (action) => {
-          await action();
-          return true;
+          try {
+            await action();
+            return true;
+          } catch {
+            return false;
+          }
         },
       }}
     >
