@@ -245,7 +245,7 @@ Create, rename, reorder, and delete sections in a project. A task can be moved t
 
 Status: **Supported**.
 
-Copy or move a project tree to an eligible account through the project menu. The destination receives fresh IDs and retains the copied sections, task hierarchy, time entries, and available attachment bytes. Connected app links and defaults that point into the moving project can block the transfer and are reported. The shared-list review is a separate workflow. When it offers a private copy or merge, review the source and destination before saving. A private copy gets independent IDs, while a merge brings in missing or newer task records. If a reviewed list changes before saving, review it again before retrying.
+Copy or move a project tree to an eligible account through the project menu. Copies and moves between sync accounts use fresh IDs and retain the sections, task hierarchy, time entries, and attachment bytes. Moving a project to **This Device Only** keeps its IDs and verifies every attachment before saving the move. An unavailable or corrupt file stops the move and leaves the original in its account. Connected app links and defaults that point into the moving project can block the transfer and are reported. The shared-list review is a separate workflow. When it offers a private copy or merge, review the source and destination before saving. A private copy gets independent IDs, while a merge brings in missing or newer task records. If a reviewed list changes before saving, review it again before retrying.
 
 ### F-014 Labels and Priorities
 

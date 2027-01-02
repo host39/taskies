@@ -84,6 +84,7 @@ import {
   type Store,
   stampEntries,
 } from "@web/store/types";
+import { digest } from "@web/sync/digest";
 import { dueDateTime, localDate, localDateTime, rescheduledLabel } from "@web/views/dates";
 import { type DeletionPlan, type DeletionTarget, planDeletion } from "@web/workspace/deletion";
 import { pendingGuard, reviewStored } from "@web/workspace/recovery";
@@ -144,6 +145,15 @@ export type AddOptions = {
 export type ProjectInput = Partial<NewProject> & { name: string };
 
 type Row = { id: string; order: number };
+
+type WriteOptions = {
+  secrets?: DeviceChange["secrets"];
+  move?: ProjectMove;
+  blobs?: BlobRow[];
+  revision?: number;
+};
+
+const CHANGED_DURING_MOVE = "The records changed. Try moving them again.";
 
 /**
  * Watches local writes for sync (`docs/sync.md`, "Client Engine"): `record` returns the outbox
@@ -647,9 +657,13 @@ export class Workspace {
       this.id(),
       this.now()
     );
-    await this.commit("File attached", { attachments: { put: [attachment] } }, [
-      { id: attachment.id, bytes: new Blob([file.bytes]) },
-    ]);
+    await this.commit(
+      "File attached",
+      { attachments: { put: [attachment] } },
+      {
+        blobs: [{ id: attachment.id, bytes: new Blob([file.bytes]) }],
+      }
+    );
     return attachment;
   }
 
@@ -729,45 +743,68 @@ export class Workspace {
     account: string | null,
     prepareViews?: (projects: ReadonlyMap<string, string>) => void
   ): Promise<string> {
-    const moved = moveToAccount(this.state.projects, id, account, this.now());
+    const before = this.state;
+    const moved = moveToAccount(before.projects, id, account, this.now());
     if (!moved.length) return id;
     const source = this.project(id)?.account;
+    const revision = await this.moveRevision(before, { kind: "project", id });
     if (source && account) {
-      const before = this.state;
       const plan = copyProject(before, moved, id, source, account, this.id);
-      const files: BlobRow[] = [];
-      for (const [original, copy] of plan.files) {
-        const bytes = (await this.blob(original)) ?? (await this.recorder?.download?.(original));
-        const row = this.attachment(original);
-        if (
-          !bytes ||
-          !row ||
-          bytes.size !== row.size ||
-          hex(await crypto.subtle.digest("SHA-256", await bytes.arrayBuffer())) !==
-            row.sha256.toLowerCase()
-        ) {
-          throw new Error("An attachment could not be verified. The original project was kept.");
-        }
-        files.push({ id: copy, bytes });
-      }
-      if (before !== this.state) throw new Error("The project changed. Try moving it again.");
+      const blobs = await this.verifiedFiles(
+        before.attachments.filter(({ id }) => plan.files.has(id)),
+        plan.files
+      );
+      if (before !== this.state) throw new Error(CHANGED_DURING_MOVE);
       prepareViews?.(plan.projects);
-      await this.write(plan.put, undefined, plan.move, files);
+      await this.write(plan.put, { move: plan.move, blobs, revision });
       return plan.id;
     }
     const ids = new Set(moved.map((project) => project.id));
-    const tasks = this.state.tasks.filter((task) => ids.has(task.projectId));
-    const taskIds = new Set(tasks.map((task) => task.id));
-    await this.commit("Project moved", {
-      projects: { put: moved },
-      sections: { put: this.state.sections.filter((section) => ids.has(section.projectId)) },
-      tasks: { put: tasks },
-      timeEntries: { put: this.state.timeEntries.filter((entry) => taskIds.has(entry.taskId)) },
-      attachments: {
-        put: this.state.attachments.filter((attachment) => taskIds.has(attachment.taskId)),
+    const tasks = before.tasks.filter((task) => ids.has(task.projectId));
+    const filesAndTime = filesAndTimeFor(before, tasks);
+    const blobs = source ? await this.verifiedFiles(filesAndTime.attachments.put) : undefined;
+    if (before !== this.state) throw new Error(CHANGED_DURING_MOVE);
+    await this.commit(
+      "Project moved",
+      {
+        projects: { put: moved },
+        sections: { put: before.sections.filter((section) => ids.has(section.projectId)) },
+        tasks: { put: tasks },
+        ...filesAndTime,
       },
-    });
+      { blobs, revision }
+    );
     return id;
+  }
+
+  private async moveRevision(before: Snapshot, target: DeletionTarget): Promise<number> {
+    const { snapshot, revision } = await this.store.readSync();
+    reviewStored(snapshot);
+    const reviewed = planDeletion(before, target);
+    const current = planDeletion(snapshot, target);
+    if (
+      current.account !== reviewed.account ||
+      JSON.stringify(current.change) !== JSON.stringify(reviewed.change)
+    ) {
+      throw new Error(CHANGED_DURING_MOVE);
+    }
+    return revision;
+  }
+
+  private async verifiedFiles(rows: Attachment[], copies?: ReadonlyMap<string, string>) {
+    const blobs: BlobRow[] = [];
+    for (const row of rows) {
+      const bytes =
+        (await this.blob(row.id)) ??
+        (await this.recorder?.download?.(row.id).catch(() => undefined));
+      if (!bytes || bytes.size !== row.size || (await digest(bytes)) !== row.sha256.toLowerCase()) {
+        throw new Error(
+          "An attachment could not be downloaded or verified. The move was canceled."
+        );
+      }
+      blobs.push({ id: copies?.get(row.id) ?? row.id, bytes });
+    }
+    return blobs;
   }
 
   /**
@@ -1102,7 +1139,7 @@ export class Workspace {
     const blobs = files
       .filter((file) => wanted.has(file.id))
       .map(({ id, bytes }) => ({ id, bytes: new Blob([bytes]) }));
-    await this.commit("Backup imported", change, blobs);
+    await this.commit("Backup imported", change, { blobs });
   }
 
   // AI helper (`docs/assistant.md`)
@@ -1178,9 +1215,13 @@ export class Workspace {
     return label;
   }
 
-  private async commit(label: string, change: Change, blobs?: BlobRow[]): Promise<void> {
+  private async commit(
+    label: string,
+    change: Change,
+    options?: Pick<WriteOptions, "blobs" | "revision">
+  ): Promise<void> {
     const undo: Undo = { label, change: inverse(this.state, change) };
-    await this.write(change, undefined, undefined, blobs);
+    await this.write(change, options);
     this.rememberUndo(undo);
   }
 
@@ -1205,7 +1246,7 @@ export class Workspace {
   /** Persist projected tasks, their normal account outbox and the device-only link atomically. */
   async applyLinked(tasks: Task[], secrets: DeviceChange["secrets"]): Promise<void> {
     if (!tasks.length) return this.applyRemote({}, { secrets });
-    await this.write({ tasks: { put: tasks } }, secrets);
+    await this.write({ tasks: { put: tasks } }, { secrets });
     const ids = new Set(tasks.map((task) => task.id));
     this.history = this.history.filter(
       ({ change }) =>
@@ -1217,9 +1258,7 @@ export class Workspace {
 
   private async write(
     change: Change,
-    secrets?: DeviceChange["secrets"],
-    move?: ProjectMove,
-    blobs?: BlobRow[]
+    { secrets, move, blobs, revision }: WriteOptions = {}
   ): Promise<void> {
     const before = this.state;
     const after = apply(before, change);
@@ -1229,7 +1268,7 @@ export class Workspace {
     if (!hasFiles) this.set({ ...after, error: null });
     try {
       const expected = this.expectedRows(before, change);
-      const device = await this.saveEdit(recorded, input, { expected, secrets, blobs });
+      const device = await this.saveEdit(recorded, input, { expected, secrets, blobs, revision });
       if (hasFiles) this.set({ ...apply(this.state, change), error: null });
       this.clearReplacedUnreadableRows(change);
       this.recorder?.written(device);
@@ -1273,23 +1312,19 @@ export class Workspace {
   private async saveEdit(
     recorded: DeviceChange | undefined,
     input: RecordChange,
-    {
-      expected,
-      secrets,
-      blobs,
-    }: {
-      expected?: Change;
-      secrets?: DeviceChange["secrets"];
-      blobs?: BlobRow[];
-    }
+    { expected, secrets, blobs, revision: expectedRevision }: WriteOptions & { expected?: Change }
   ): Promise<DeviceChange | undefined> {
     if (!recorded?.outbox?.put?.length) {
       const device = secrets ? { ...recorded, secrets } : recorded;
-      await this.store.write(input.change, device, expected, blobs);
+      const saved = await this.store.write(input.change, device, expected, blobs, expectedRevision);
+      if (saved === null) throw new Error(CHANGED_DURING_MOVE);
       return device;
     }
     for (let attempt = 0; attempt < 5; attempt++) {
       const { outbox, revision } = await this.store.readQueue();
+      if (expectedRevision !== undefined && expectedRevision !== revision) {
+        throw new Error(CHANGED_DURING_MOVE);
+      }
       const draft = this.recorder?.record({ ...input, pending: outbox });
       const device = secrets ? { ...draft, secrets } : draft;
       const stored = await this.store.write(input.change, device, expected, blobs, revision);
@@ -1306,6 +1341,14 @@ export class Workspace {
       listener();
     }
   }
+}
+
+function filesAndTimeFor(snapshot: Snapshot, tasks: Task[]) {
+  const ids = new Set(tasks.map((task) => task.id));
+  return {
+    timeEntries: { put: snapshot.timeEntries.filter((entry) => ids.has(entry.taskId)) },
+    attachments: { put: snapshot.attachments.filter((file) => ids.has(file.taskId)) },
+  };
 }
 
 /** The stored part of the state: every collection, without undo and error. */
