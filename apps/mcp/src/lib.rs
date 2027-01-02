@@ -13,6 +13,7 @@
 pub mod client;
 pub mod commands;
 pub mod http;
+mod lines;
 pub mod oauth;
 pub mod oidc;
 pub mod pages;

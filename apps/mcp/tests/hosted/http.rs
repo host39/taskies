@@ -180,7 +180,7 @@ async fn quiet_server_signs_out_expired_codes_and_idle_grants() {
     tokio::spawn(async move { axum::serve(socket, api).await });
     let hosted =
         Hosted::new(Server::new(&url).expect("loopback"), &url, vec![], vec![]).expect("hosted");
-    let tokens = connected(&hosted.authority);
+    let tokens = connected(&hosted.authority, "alice");
     hosted.authority.approve(waiting("bob")).0.expect("room");
     tokio::task::yield_now().await;
 
@@ -200,4 +200,70 @@ async fn quiet_server_signs_out_expired_codes_and_idle_grants() {
     }
     assert_eq!(hosted.authority.grants(), 0);
     assert!(hosted.authority.refresh(&tokens.refresh, "test").0.is_err());
+}
+
+#[tokio::test]
+async fn accounts_take_turns_and_hold_a_bounded_number_of_requests() {
+    use crate::oauth::grant_tests::connected;
+
+    // The API notes whose tool asks for the vault and answers when the test lets it.
+    let (sent, mut asked) = tokio::sync::mpsc::unbounded_channel();
+    let answers = Arc::new(Semaphore::new(0));
+    let gate = answers.clone();
+    let api = Router::new().route(
+        "/api/auth/vault",
+        get(move |headers: HeaderMap| async move {
+            sent.send(headers[AUTHORIZATION].clone()).expect("receiver");
+            gate.acquire().await.expect("open").forget();
+            StatusCode::SERVICE_UNAVAILABLE
+        }),
+    );
+    let socket = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("listener");
+    let url = format!("http://{}", socket.local_addr().expect("address"));
+    tokio::spawn(async move { axum::serve(socket, api).await });
+    let hosted =
+        Hosted::new(Server::new(&url).expect("loopback"), &url, vec![], vec![]).expect("hosted");
+    let [alice, other, bob] =
+        ["alice", "alice", "bob"].map(|account| connected(&hosted.authority, account).access);
+    let call = |token: &str| {
+        let mut headers = HeaderMap::new();
+        let bearer = format!("Bearer {token}").parse().expect("header");
+        headers.insert(AUTHORIZATION, bearer);
+        let body = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": "list_projects", "arguments": {}}});
+        mcp(State(hosted.clone()), headers, body.to_string().into())
+    };
+    let mut next = async || {
+        tokio::time::timeout(Duration::from_secs(5), asked.recv())
+            .await
+            .expect("a tool runs")
+            .expect("session")
+    };
+
+    let mut open = tokio::task::JoinSet::new();
+    open.spawn(call(&alice));
+    assert_eq!(next().await, "Bearer session-alice");
+    for _ in 1..16 {
+        open.spawn(call(&other));
+    }
+    tokio::task::yield_now().await;
+    let refused = tokio::time::timeout(Duration::from_secs(5), call(&alice))
+        .await
+        .expect("an answer at once");
+    assert_eq!(refused.status(), StatusCode::TOO_MANY_REQUESTS);
+
+    open.spawn(call(&bob));
+    tokio::task::yield_now().await;
+    answers.add_permits(1);
+    assert_eq!(next().await, "Bearer session-bob");
+    answers.add_permits(1);
+    assert_eq!(next().await, "Bearer session-alice");
+
+    answers.add_permits(16);
+    while let Some(answer) = open.join_next().await {
+        assert_eq!(answer.expect("call").status(), StatusCode::OK);
+    }
+    assert_eq!(call(&alice).await.status(), StatusCode::OK);
 }
