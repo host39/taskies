@@ -58,6 +58,11 @@ pub enum BridgeError {
     /// The network or TLS failed.
     #[error("Could not reach the Taskies server: {0}")]
     Network(String),
+    /// A sync response was lost or incomplete after a tool submitted writes.
+    #[error(
+        "Some or all changes may already be saved. Read the affected records before retrying this tool call."
+    )]
+    WriteUnconfirmed,
     /// The OS secret store failed.
     #[error("The secret store failed: {0}")]
     Store(String),

@@ -127,7 +127,7 @@ pub fn tools() -> Vec<Tool> {
         ),
         tool(
             "update_task",
-            "Changes fields of a task. Absent fields stay as they are; `null` clears `due`, `start`, `estimateMinutes` and `recurrence`. Moving a task (`projectId`, `sectionId`, `parentId`) moves its subtasks too.",
+            "Changes fields of a task. Absent fields stay as they are; `null` clears `due`, `start`, `estimateMinutes` and `recurrence`. Moving a task (`projectId`, `sectionId`, `parentId`) moves its subtasks too. To move it outside its parent’s project or section, pass `parentId: null` to detach it or specify a parent in the destination.",
             object(
                 json!({
                     "id": id,
