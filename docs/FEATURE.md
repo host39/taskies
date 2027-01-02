@@ -627,7 +627,7 @@ If an edited task survives a concurrent Taskies deletion, recover the minimum ne
 
 Status: **Supported**.
 
-When the server sync history changes, clients read the restored history from the start. They can resubmit their own previously confirmed records still present on the device that are absent from the restore, including files with verified local bytes. Existing restored records and tombstones take precedence. Device-only accounts require confirmation and unlocking before restored data is accepted, and owners review restored list permissions.
+When the server sync history changes, clients read the restored history from the start. They can resubmit their own previously confirmed records still present on the device that are absent from the restore, including files with verified local bytes. Existing restored records and tombstones take precedence. Device-only accounts require confirmation and unlocking before restored data is accepted. **Review Restored Sharing** shows each affected list and resolves member names from current server access. An unavailable list keeps its stored member IDs visible and does not prevent other lists from showing names.
 
 ### F-129 — Supported Source Formats and Setup
 

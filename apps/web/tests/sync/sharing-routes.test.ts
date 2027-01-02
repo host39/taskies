@@ -172,6 +172,57 @@ describe("Taskies sharing routes", () => {
     await expect(sharing.role("unavailable")).rejects.toThrow("The server answered 503.");
   });
 
+  test("loads names for five restored lists within the server's request limit", async () => {
+    const lists = ["one", "two", "three", "four", "five"];
+    let active = 0;
+    let peak = 0;
+    const sharing = new Sharing(input.account.url, "token", async (url) => {
+      const list = new URL(url).pathname.split("/").at(-2);
+      const count = ++active;
+      peak = Math.max(peak, count);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      active -= 1;
+      if (count > 3) return new Response(null, { status: 429 });
+      return Response.json({
+        items: [
+          { id: `${list}-id`, name: `Member ${list}`, role: "viewer", joined: true, you: false },
+        ],
+        total: 1,
+      });
+    });
+
+    const names = await sharing.restoredNames(lists, new AbortController().signal);
+    expect([...names]).toEqual(lists.map((list) => [`${list}-id`, `Member ${list}`]));
+    expect(peak).toBe(1);
+  });
+
+  test("skips missing restored lists and stops querying when the review closes", async () => {
+    const controller = new AbortController();
+    const requests: string[] = [];
+    let cancelled = false;
+    const sharing = new Sharing(input.account.url, "token", async (url, init) => {
+      const list = new URL(url).pathname.split("/").at(-2) ?? "";
+      requests.push(list);
+      if (list === "missing") return new Response(null, { status: 404 });
+      if (list === "cancel") {
+        controller.abort();
+        cancelled = init?.signal?.aborted === true;
+      }
+      return Response.json({
+        items: [{ id: list, name: "Member", role: "viewer", joined: true, you: false }],
+        total: 1,
+      });
+    });
+
+    const names = await sharing.restoredNames(
+      ["missing", "available", "cancel", "later"],
+      controller.signal
+    );
+    expect([...names]).toEqual([["available", "Member"]]);
+    expect(requests).toEqual(["missing", "available", "cancel"]);
+    expect(cancelled).toBe(true);
+  });
+
   test("finds a person and sends the invitation and key plan together", async () => {
     const id = crypto.randomUUID();
     const keys = { history: crypto.randomUUID(), position: 9 };
