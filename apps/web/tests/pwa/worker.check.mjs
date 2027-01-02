@@ -12,6 +12,8 @@ const build = {
   files: ["/static/js/index.1.js"],
   publicFiles: ["/theme.js"],
   serverPaths: ["/api", "/health"],
+  taskRoutes: ["/today", "/inbox", "/projects/:id"],
+  taskPage: "/today",
 };
 
 const app = "https://app.example.com";
@@ -88,7 +90,7 @@ test("a reminder focuses Taskies and sends the task link without navigating the 
   let focused = 0;
   const messages = [];
   const taskies = {
-    url: `${app}/inbox`,
+    url: `${app}/projects/work/`,
     async focus() {
       focused += 1;
       return this;
@@ -98,10 +100,12 @@ test("a reminder focuses Taskies and sends the task link without navigating the 
   const other = { url: "https://other.example.com/inbox" };
   const api = { url: `${app}/api/` };
   const nested = { url: `${app}/inbox`, frameType: "nested" };
+  const signup = { url: `${app}/auth/signup` };
   const opened = await click({ kind: "taskies-reminder", taskId: "task_1" }, [
     other,
     api,
     nested,
+    signup,
     taskies,
   ]);
   assert.deepEqual(opened, []);
@@ -109,14 +113,17 @@ test("a reminder focuses Taskies and sends the task link without navigating the 
   assert.deepEqual(messages, [{ type: "reminder-click", search: "?task=task_1" }]);
 });
 
-test("a notification opens only a validated Taskies task or the Taskies home page", async () => {
-  const clients = [{ url: "https://other.example.com" }];
-  assert.deepEqual(await click({ kind: "taskies-reminder", taskId: "task-1" }, clients), [
-    `${app}/?task=task-1`,
-  ]);
-  assert.deepEqual(await click({ kind: "taskies-summary" }, clients), [`${app}/`]);
-  assert.deepEqual(
-    await click({ kind: "taskies-reminder", taskId: "//other.example.com/inbox" }, clients),
-    []
-  );
+test("an auth-only window opens Today with an encoded Unicode task ID", async () => {
+  const clients = [{ url: "https://other.example.com" }, { url: `${app}/auth/recover` }];
+  const tail = "📌: /?&add=1#https://other.example.com";
+  const taskId = "é".repeat(200 - [...tail].length) + tail;
+  const opened = await click({ kind: "taskies-reminder", taskId }, clients);
+  assert.equal(opened.length, 1);
+  const target = new URL(opened[0]);
+  assert.equal(target.origin, app);
+  assert.equal(target.pathname, "/today");
+  assert.deepEqual([...target.searchParams], [["task", taskId]]);
+  assert.equal(target.hash, "");
+  assert.deepEqual(await click({ kind: "taskies-summary" }, clients), [`${app}/today`]);
+  assert.deepEqual(await click({ kind: "taskies-reminder", taskId: "bad\0id" }, clients), []);
 });
