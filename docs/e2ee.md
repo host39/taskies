@@ -10,7 +10,7 @@ An administrator can set `AUTH_END_TO_END_BY_DEFAULT=true` to start new accounts
 
 ## Key Vault
 
-[RSAuth](https://github.com/atb00ker/rsauth/blob/12f1797cb9300590af40ed2509aa66a38b1f2b4a/docs/integration.md#14-encrypting-application-data) creates and manages the account vault and sharing key. The vault header records who can open the vault. Each client remembers the last verified vault state for that server and account. Before opening or writing data, it uses RSAuth to compare that memory, the header and the verified history of retired keys.
+[RSAuth](https://github.com/atb00ker/rsauth/blob/aaa6c80082f223c59db29a8d1d11a91b7eb31aa9/docs/integration.md#14-encrypting-application-data) creates and manages the account vault and sharing key. The vault header records who can open the vault. Each client remembers the last verified vault state for that server and account. Before opening or writing data, it uses RSAuth to compare that memory, the header and the verified history of retired keys.
 
 With server access enabled, a signed-in device can open through `/api/auth/vault/open` without a separate passphrase. A new device with an **Only My Devices** vault needs an unlock method established on an open device. The client pauses if it cannot verify that the vault belongs to the account it remembers. **Start Over** deletes the account’s synced data, including lists it owns and shares with other people. Earlier data may still be available on a previously synced device or in a backup.
 
@@ -109,7 +109,7 @@ With **Only My Devices**, open the list of people and choose **Not Compared** un
 
 By default, when a key changes, sharing continues. A notice shows the person, the new code and what changed. A new key starts as **Not Compared**. An earlier key can confirm a new one when someone turns on end-to-end encryption, but the server could open their account before that switch. If they turn encryption off, their server can read what you share with them.
 
-Turn on **Stop Sharing When a Key Changes** under **Enable End-to-End Encryption** to pause sharing with anyone whose key changes until you compare the new code. The setting applies to all your devices. It also protects lists you joined. It cannot take back data already delivered. See [RSAuth's guidance on changed keys](https://github.com/atb00ker/rsauth/blob/12f1797cb9300590af40ed2509aa66a38b1f2b4a/docs/integration.md#changed-keys) and [security limits](https://github.com/atb00ker/rsauth/blob/12f1797cb9300590af40ed2509aa66a38b1f2b4a/SECURITY.md#end-to-end-encryption).
+Turn on **Stop Sharing When a Key Changes** under **Enable End-to-End Encryption** to pause sharing with anyone whose key changes until you compare the new code. The setting applies to all your devices. It also protects lists you joined. It cannot take back data already delivered. See [RSAuth's guidance on changed keys](https://github.com/atb00ker/rsauth/blob/aaa6c80082f223c59db29a8d1d11a91b7eb31aa9/docs/integration.md#changed-keys) and [security limits](https://github.com/atb00ker/rsauth/blob/aaa6c80082f223c59db29a8d1d11a91b7eb31aa9/SECURITY.md#end-to-end-encryption).
 
 Each device stores an encrypted RSAuth key ring with its synced records. An unlocked account can read matching cached list keys offline. Sync and sharing changes require a fresh round with the server. An owner can renew the keys of several lists in one request when removing a member from them.
 
