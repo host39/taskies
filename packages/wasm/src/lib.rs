@@ -51,12 +51,12 @@ fn millis(now: f64) -> i64 {
 
 #[wasm_bindgen(js_name = syncPushBodyLimit)]
 pub fn sync_push_body_limit() -> usize {
-    taskies_domain::sync::PUSH_BODY_LIMIT
+    sync::PUSH_BODY_LIMIT
 }
 
 #[wasm_bindgen(js_name = syncRecordDataLimit)]
 pub fn sync_record_data_limit() -> usize {
-    taskies_domain::sync::RECORD_DATA_LIMIT
+    sync::RECORD_DATA_LIMIT
 }
 
 #[wasm_bindgen(js_name = planHabit)]

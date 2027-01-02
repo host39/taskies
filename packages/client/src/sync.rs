@@ -265,7 +265,7 @@ async fn push(
     let envelope_bytes = json!({ "cursor": i64::MIN, "push": [] }).to_string().len();
     let mut refused = Vec::new();
     for chunk in puts.chunks(BATCH) {
-        let changes = cache.changes(chunk, &mut |bytes| server.fill(bytes))?;
+        let changes = cache.changes(chunk, &mut |bytes: &mut [u8]| server.fill(bytes))?;
         let mut pending = changes.into_iter().peekable();
         let mut start = 0;
         while pending.peek().is_some() {
