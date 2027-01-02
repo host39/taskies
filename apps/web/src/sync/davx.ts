@@ -1,4 +1,4 @@
-import type { Due, Task } from "@taskies/wasm";
+import { calendarTitle, type Due, type Task } from "@taskies/wasm";
 import { isAndroid, isNative } from "@web/native";
 import {
   type Adapter,
@@ -141,7 +141,7 @@ function date(
 
 function fields(row: ProviderTask): Fields {
   return {
-    title: row.title,
+    title: calendarTitle(row.title),
     notes: row.notes ?? "",
     priority: row.priority === 0 ? 4 : row.priority <= 3 ? 1 : row.priority <= 6 ? 2 : 3,
     start: date(
@@ -248,7 +248,7 @@ function patch(
   remote?: ProviderTask
 ): Partial<TaskFields> {
   const result = dateFields(value, provider, before, remote);
-  if (!before || before.title !== value.title) result.title = value.title;
+  if (!before || calendarTitle(before.title) !== value.title) result.title = value.title;
   if (!before || before.notes !== value.notes) result.notes = value.notes;
   if (!before || before.priority !== value.priority)
     result.priority = [0, 1, 5, 9, 0][value.priority];

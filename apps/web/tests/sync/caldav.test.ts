@@ -134,6 +134,47 @@ function snapshot(tasks: Task[] = []): Snapshot {
   return { ...emptySnapshot(), projects: [createInbox("inbox", 1), work], tasks };
 }
 
+test.each([
+  ["a missing title", "", "Untitled Task"],
+  ["a title of 501 characters", "🌱".repeat(501), "🌱".repeat(500)],
+])("keeps a calendar task with %s across a restart", async (_, title, displayed) => {
+  const stored = account();
+  const store = new MemoryStore();
+  await store.write(
+    { projects: { put: snapshot().projects } },
+    {
+      accounts: { put: [stored] },
+      secrets: { put: [{ id: stored.id, secret: "app-password" }] },
+    }
+  );
+
+  let etag = '"e1"';
+  let token = "t2";
+  let ics = title
+    ? VTODO.replace("Call the plumber", title)
+    : VTODO.replace("SUMMARY:Call the plumber\r\n", "");
+  const answer = (xml: string) =>
+    multistatus(xml.replaceAll('"e1"', etag).replaceAll("t2", token).replace(VTODO, ics));
+  const { fetcher } = davServer([
+    on("PROPFIND", "/cal/tasks/", () => answer(PROPS)),
+    on("REPORT", "/cal/tasks/", () => answer(REPORT), "sync-collection"),
+    on("REPORT", "/cal/tasks/", () => answer(MULTIGET), "calendar-multiget"),
+  ]);
+  const adapter = new CaldavAdapter(fetcher);
+  const first = await Workspace.open(store);
+  await (await Sync.open(first, store, { caldav: adapter })).run(stored.id, true);
+  expect(first.snapshot().tasks.map((task) => task.title)).toEqual([displayed]);
+
+  const reopened = await Workspace.open(store);
+  const sync = await Sync.open(reopened, store, { caldav: adapter });
+  expect(reopened.snapshot().tasks.map((task) => task.title)).toEqual([displayed]);
+  ics = VTODO.replace("20261201T100000Z", "20261202T100000Z");
+  etag = '"e2"';
+  token = "t3";
+  await sync.run(stored.id, true);
+  expect(reopened.snapshot().tasks.map((task) => task.title)).toEqual(["Call the plumber"]);
+});
+
 function outgoing(task: Task | null, id = task?.id ?? "gone"): Outgoing {
   return {
     entry: {

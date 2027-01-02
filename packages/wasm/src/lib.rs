@@ -1123,6 +1123,11 @@ pub fn create_account(input: JsValue, id: String, now: f64) -> Result<JsValue, J
     write(&input.create(id, millis(now)).map_err(reject)?)
 }
 
+#[wasm_bindgen(js_name = calendarTitle)]
+pub fn calendar_title(value: &str) -> String {
+    taskies_domain::commands::calendar_title(value)
+}
+
 /// Rejects an invalid plaintext sync record before it reaches local storage.
 #[wasm_bindgen(js_name = checkSyncRecord)]
 pub fn check_sync_record(kind: JsValue, data: JsValue, id: Option<String>) -> Result<(), JsError> {

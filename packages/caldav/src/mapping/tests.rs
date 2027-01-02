@@ -195,6 +195,32 @@ fn reads_a_tasks_org_recurring_task() {
 }
 
 #[test]
+fn displays_unusable_titles_without_changing_the_original_summary() {
+    let long = "🌱".repeat(501);
+    for original in [None, Some("  "), Some(long.as_str())] {
+        let summary = original.map_or_else(String::new, |title| format!("SUMMARY:{title}\r\n"));
+        let ics = format!(
+            "BEGIN:VCALENDAR\r\nBEGIN:VTODO\r\nUID:task\r\n{summary}END:VTODO\r\nEND:VCALENDAR\r\n"
+        );
+        let mut task = read(&ics, &mapping(None), None).expect("reads").task;
+        let expected = if original == Some(long.as_str()) {
+            "🌱".repeat(500)
+        } else {
+            "Untitled Task".to_owned()
+        };
+        assert_eq!(task.title, expected);
+        task.notes = "Keep the original title".to_owned();
+        let written = write(Some(&ics), &task, &mapping(None)).expect("writes");
+        let calendar = parse(&written).expect("parses");
+        assert_eq!(calendar.components[0].text("SUMMARY").as_deref(), original);
+        assert!(written.contains("DESCRIPTION:Keep the original title"));
+        task.title = "Renamed".to_owned();
+        let renamed = write(Some(&written), &task, &mapping(None)).expect("renames");
+        assert!(renamed.contains("SUMMARY:Renamed\r\n"));
+    }
+}
+
+#[test]
 fn keeps_an_unsupported_rule_read_only() {
     let remote = read(UNSUPPORTED, &mapping(Some("UTC")), None).expect("reads");
     assert_eq!(remote.task.recurrence, None);

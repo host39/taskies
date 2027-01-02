@@ -74,7 +74,7 @@ Membership:
 
 The web and Rust clients validate the record id and domain fields on receipt, including after decryption. A shared row must also match its list. Members receive the shared fields only. The adapter skips invalid rows with a warning, keeps the last valid copy and leaves a pending edit in the outbox when the server’s conflict copy is invalid.
 
-At startup the workspace checks stored rows before views and reminders run. It hides unreadable rows and names the affected list when known. Original rows, attachment files and pending edits stay on the device. Sync leaves hidden rows and their pending edits alone. Importing a valid copy with the same id replaces a hidden row and resumes sync for it. The workspace checks stored rows again when it next opens.
+At startup the workspace checks stored rows before views and reminders run. It hides unreadable rows and names the affected list when known. Original rows, attachment files and pending edits stay on the device. A calendar task hidden only for its title can recover from a valid, at least as recent copy from its original account and list if there is no pending edit. Sync preserves other hidden rows and pending edits. Importing a valid copy with the same id replaces a hidden row and resumes sync for it. The workspace checks stored rows again when it next opens.
 
 The web app wraps its store so every local write also records the changed record in an **outbox** (`kind`, `id`), in the same IndexedDB transaction. A sync run, per account and independently of other accounts:
 
@@ -314,6 +314,8 @@ A CalDAV account maps each task calendar (a collection with `VTODO` in `supporte
 Properties Taskies does not know (unsupported alarms, attendees, other apps’ `X-` properties) are kept and written back unchanged, so editing a task in Taskies never strips what another client stored. Sections, time entries, estimates and attachments have no CalDAV form and stay on the device. When a recurring task is completed, the same `VTODO` moves to its next `DUE`, it is never marked completed or duplicated.
 
 Sync uses the collection's `sync-token` (RFC 6578 `sync-collection` REPORT) when the server offers it, and otherwise compares `getctag` and each resource's `getetag`. A task missing from an ETag listing is removed only when `calendar-multiget` confirms the resource is gone. If the listing or confirmation is incomplete, the calendar keeps its previous tasks and change marker until the next sync. A fallback pull applies at most 100 deletions. If there are more, later pulls continue from the previous change marker until the last batch. Pushes use `If-Match` with the stored ETag (or `If-None-Match: *` for new tasks); a `412` means the server copy changed, so the adapter fetches it and the later `LAST-MODIFIED` wins, as on the Taskies API.
+
+CalDAV, EteSync, and DAVx⁵ use the same title rules. A missing or blank title appears as **Untitled Task**, and a title longer than 500 characters appears shortened. Changes to other fields keep the original title on the provider.
 
 Browsers only reach a CalDAV server that answers CORS for the Taskies origin, allowing the methods `PROPFIND`, `PROPPATCH`, `REPORT`, `MKCALENDAR`, `GET`, `PUT` and `DELETE` and the headers `Authorization`, `Depth`, `Content-Type`, `If-Match` and `If-None-Match` (Nextcloud and Radicale need a reverse proxy rule; the settings page links to the instructions). The Tauri apps make the same requests natively, without CORS.
 

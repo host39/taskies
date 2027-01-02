@@ -9,6 +9,7 @@ import {
   type Account,
   type AccountKind,
   type Attachment,
+  calendarTitle,
   createAccount,
   deviceSettingsFields,
   moveToAccount,
@@ -121,7 +122,7 @@ import {
 import { refused } from "@web/sync/vault";
 import { createKey, getKey, rpId } from "@web/sync/webauthn";
 import { sameWebdavDataset } from "@web/sync/webdav";
-import { pendingGuard, reviewStored } from "@web/workspace/recovery";
+import { pendingGuard, readableRecord, reviewStored } from "@web/workspace/recovery";
 import { apply, type RecordChange, type Workspace } from "@web/workspace/workspace";
 
 /** Wait after the last local write before a run. */
@@ -345,7 +346,27 @@ type SavedRun = {
   metadata: Map<string, number>;
   attachmentRecords: Map<string, Envelope>;
   hidden: Map<Kind, Set<string>>;
+  hiddenRows: ReturnType<typeof reviewStored>["raw"];
 };
+
+function calendarAccount(kind: AccountKind): boolean {
+  return kind === "caldav" || kind === "etesync" || kind === "davx";
+}
+
+function repairsCalendarTitle(saved: SavedRun, row: Row): boolean {
+  const prior = saved.hiddenRows.get("tasks")?.get(row.id);
+  if (!prior || prior.projectId !== row.projectId) return false;
+  const { title, updatedAt } = prior;
+  if (typeof title !== "string" || typeof updatedAt !== "number") return false;
+  if (typeof row.updatedAt !== "number" || row.updatedAt < updatedAt) return false;
+  if (saved.pending.has(syncKey(saved.account.id, "tasks", row.id))) return false;
+  const displayed = calendarTitle(title);
+  return (
+    title !== displayed &&
+    readableRecord("tasks", { ...prior, title: displayed }) &&
+    accountsFor([["tasks", prior]], saved.snapshot)[0] === saved.account.id
+  );
+}
 
 const SETTLEMENT_ATTEMPTS = 5;
 
@@ -875,7 +896,7 @@ export class Sync {
     if (!account) return;
     if (credentialsLocked && account.kind !== "davx")
       throw new SyncError(credentialsLocked, "locked");
-    const { hidden } = reviewStored(snapshot);
+    const { hidden, raw } = reviewStored(snapshot);
     const checkpoint = checkpointId(id);
     const meta = device.meta.filter(
       ({ id: key }) => key.startsWith(`${id}|`) && key !== checkpoint
@@ -894,6 +915,7 @@ export class Sync {
         meta.flatMap((row) => (row.attachmentRecord ? [[row.id, row.attachmentRecord]] : []))
       ),
       hidden,
+      hiddenRows: raw,
     };
   }
 
@@ -1005,7 +1027,7 @@ export class Sync {
         this.saveRun(captured, { home, output, versions })
       );
       if (!saved) return;
-      const { next, skipped } = saved;
+      const { next, skipped, invalidCalendarTasks } = saved;
       if (account.kind === "taskies") {
         this.links.confirm(account.id, !output.formChanged && !output.locked);
       }
@@ -1019,6 +1041,8 @@ export class Sync {
         warnings.push(
           "Some changes were ignored because they belong to another account or this device."
         );
+      if (invalidCalendarTasks)
+        warnings.push("Some calendar tasks could not be read. Existing copies were kept.");
       if (output.locked) {
         await this.drop(next);
         this.setStatus(account.id, { ...LOCKED, message: [LOCKED.message, ...warnings].join(" ") });
@@ -1045,7 +1069,7 @@ export class Sync {
       output: RunOutput;
       versions: ReadonlyMap<string, number>;
     }
-  ): Promise<{ next: Account; skipped: boolean } | undefined> {
+  ): Promise<{ next: Account; skipped: boolean; invalidCalendarTasks: boolean } | undefined> {
     for (let attempt = 0; attempt < SETTLEMENT_ATTEMPTS; attempt++) {
       const saved = await this.persistedRun(captured.account.id);
       if (!saved) return;
@@ -1127,7 +1151,11 @@ export class Sync {
     const { changes } = home;
     const changed = (id: string) => pending.get(id)?.version !== versions.get(id);
     const unchanged = changes.filter(({ entry }) => !changed(entry.id));
-    const { change: incoming, skipped } = this.incoming(saved, {
+    const {
+      change: incoming,
+      skipped,
+      invalidCalendarTasks,
+    } = this.incoming(saved, {
       remote: output.remote,
       changed,
       outgoing: unchanged,
@@ -1207,7 +1235,7 @@ export class Sync {
     if (changes.some(({ entry }) => changed(entry.id))) this.schedulePending();
     for (const row of meta) this.rememberMeta(row);
     for (const id of gone) this.meta.delete(id);
-    return { next, skipped };
+    return { next, skipped, invalidCalendarTasks };
   }
 
   // Attachment files (#5)
@@ -1403,15 +1431,17 @@ export class Sync {
 
   /** Filters by local ownership before using changes to establish the owner of new children. */
   private incoming(
-    { account, snapshot, hidden }: SavedRun,
+    saved: SavedRun,
     {
       remote,
       changed,
       outgoing,
     }: { remote: Change; changed: (id: string) => boolean; outgoing: Outgoing[] }
   ) {
+    const { account, snapshot, hidden } = saved;
     const change: Change = {};
     let skipped = false;
+    let invalidCalendarTasks = false;
     const local = localSettings(snapshot);
     // A winning task edit may refer to a project this device just deleted. Only this
     // account's own captured deletions may establish that ownership for revive().
@@ -1443,12 +1473,18 @@ export class Sync {
         existing.filter((_, index) => owners[index] !== account.id).map(({ id }) => id)
       );
       if (collisions.size) skipped = true;
-      const keep = (id: string) =>
-        !hidden.get(kind)?.has(id) &&
-        !collisions.has(id) &&
-        !changed(syncKey(account.id, kind, id));
+      const keep = (id: string) => !collisions.has(id) && !changed(syncKey(account.id, kind, id));
+      const calendarTasks = kind === "tasks" && calendarAccount(account.kind);
       const proposed = (rows.put ?? [])
-        .filter((row) => keep(row.id) && !isRemoteInbox(kind, row.id, row))
+        .filter((row) => {
+          if (!keep(row.id) || isRemoteInbox(kind, row.id, row)) return false;
+          if (calendarTasks && !readableRecord(kind, row)) {
+            invalidCalendarTasks = true;
+            return false;
+          }
+          if (!hidden.get(kind)?.has(row.id)) return true;
+          return calendarTasks && repairsCalendarTitle(saved, row);
+        })
         .map((row) => adopt(kind, row, account.id, local));
       // Projects arrive before their descendants. For a project batch, resolve its own nesting.
       const parents =
@@ -1465,7 +1501,9 @@ export class Sync {
         (_, index) => localCalendarLabels || destination[index] === account.id
       );
       if (put.length !== proposed.length) skipped = true;
-      const remove = (rows.delete ?? []).filter((id) => keep(id) && !isRemoteInbox(kind, id));
+      const remove = (rows.delete ?? []).filter(
+        (id) => keep(id) && !hidden.get(kind)?.has(id) && !isRemoteInbox(kind, id)
+      );
       if (put.length || remove.length) {
         (change[kind] as Rows<Row>) = { put, delete: remove };
       }
@@ -1475,7 +1513,7 @@ export class Sync {
         candidate = apply(candidate, { [kind]: { put } } as Change);
       }
     }
-    return { change, skipped };
+    return { change, skipped, invalidCalendarTasks };
   }
 
   /**

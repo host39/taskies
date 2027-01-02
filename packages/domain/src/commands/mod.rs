@@ -39,6 +39,17 @@ pub(crate) fn clean_title(field: &'static str, value: &str) -> Result<String, cr
     Ok(title.to_owned())
 }
 
+/// A title safe to display for a calendar task whose original text may be missing or too long.
+pub fn calendar_title(value: &str) -> String {
+    let title = value.trim();
+    if title.is_empty() {
+        return "Untitled Task".to_owned();
+    }
+    let mut shortened: String = title.chars().take(MAX_TITLE).collect();
+    shortened.truncate(shortened.trim_end().len());
+    shortened
+}
+
 /// Colour names the apps know how to draw. Empty means the default colour.
 pub const COLORS: [&str; 12] = [
     "red", "orange", "yellow", "olive", "green", "teal", "sky", "blue", "violet", "grape",

@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use taskies_domain::commands::calendar_title;
 use taskies_domain::model::NO_PRIORITY;
 use taskies_domain::{Label, NewLabel, Recurrence, ReminderMode, Task};
 
@@ -72,7 +73,7 @@ pub fn read(ics: &str, mapping: &Mapping, local: Option<&Task>) -> Result<Remote
             .find(|property| is_parent(property))
             .map(|property| crate::ical::unescape(&property.value).trim().to_owned())
             .filter(|parent| !parent.is_empty()),
-        title: todo.text("SUMMARY").unwrap_or_default().trim().to_owned(),
+        title: calendar_title(&todo.text("SUMMARY").unwrap_or_default()),
         notes: todo.text("DESCRIPTION").unwrap_or_default(),
         due,
         start: todo
