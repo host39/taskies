@@ -94,10 +94,10 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
   const [busy, setBusy] = useState(false);
   const addingCalendars = useRef(false);
   const [setup, setSetup] = useState<Setup | null>(null);
-  const [step, setStep] = useState<"server" | "calendars">("server");
-  const [calendars, setCalendars] = useState<Collection[]>([]);
-  const [home, setHome] = useState("");
-  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [availableCalendars, setAvailableCalendars] = useState<{
+    calendars: Collection[];
+    home: string;
+  } | null>(null);
 
   const input = (): NewAccount => ({
     kind,
@@ -125,11 +125,7 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
       if (kind === "taskies") {
         setSetup(await setupStatus(checked.url));
       } else if (kind === "caldav") {
-        const { home, calendars: found } = await discover(url.trim(), username.trim(), password);
-        setHome(home);
-        setCalendars(found);
-        setPicked(new Set(found.filter((calendar) => !calendar.readOnly).map((c) => c.href)));
-        setStep("calendars");
+        setAvailableCalendars(await discover(url.trim(), username.trim(), password));
       } else {
         if (!sync) return;
         if (kind === "webdav") {
@@ -156,21 +152,15 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
     await sync?.addAccount(input(), JSON.stringify(secret));
   };
 
-  const addCaldav = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!sync || addingCalendars.current || !picked.size) return;
+  const addCaldav = async (chosenCalendars: Collection[]) => {
+    if (!sync || addingCalendars.current || !availableCalendars || !chosenCalendars.length) return;
     addingCalendars.current = true;
     setBusy(true);
     try {
-      const chosen = calendarProjects(
-        calendars.filter((calendar) => picked.has(calendar.href)),
-        projects,
-        Date.now(),
-        newId
-      );
+      const chosen = calendarProjects(chosenCalendars, projects, Date.now(), newId);
       const state = startState(
         chosen.map(({ calendar, project }) => ({ calendar, projectId: project.id })),
-        home
+        availableCalendars.home
       );
       const saved = await run(() =>
         sync.addAccount(input(), password, state, {
@@ -225,21 +215,14 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
     );
   }
 
-  if (step === "calendars") {
+  if (availableCalendars) {
     return (
       <AddCalDavLists
-        calendars={calendars}
-        picked={picked}
+        calendars={availableCalendars.calendars}
         busy={busy}
         error={error?.message}
-        onSubmit={addCaldav}
+        onChoose={addCaldav}
         onCancel={() => onDone()}
-        toggle={(id, selected) => {
-          const next = new Set(picked);
-          if (selected) next.add(id);
-          else next.delete(id);
-          setPicked(next);
-        }}
       />
     );
   }
