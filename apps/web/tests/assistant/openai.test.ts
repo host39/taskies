@@ -46,8 +46,6 @@ describe("OpenAI-compatible provider", () => {
           name: "get_task",
           description: "d",
           inputSchema: { type: "object" },
-          readOnly: true,
-          destructive: false,
         },
       ],
       onText: (delta) => {

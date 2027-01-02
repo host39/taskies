@@ -38,6 +38,7 @@ All notable changes to Taskies are recorded here. Until `1.0.0`, versions change
 
 ### Security
 
+- **The approval of an AI change shows each record and field** ([#579](https://github.com/host39/taskies/issues/579), [assistant.md](./docs/assistant.md#how-it-works)): what the AI helper adds, changes or deletes, with the old and the new value.
 - **The AI helper has an hourly limit for each account** ([#578](https://github.com/host39/taskies/issues/578), [assistant.md](./docs/assistant.md#server-configuration)): 240 requests, which `ASSISTANT_REQUESTS_PER_HOUR` changes. The server passes on only tools that the app runs. The app says when the helper is available again, sends the newest part of a long conversation, and shows the server's reason when a message is refused.
 - **Accounts take turns on the hosted MCP server** ([#577](https://github.com/host39/taskies/issues/577), [mcp.md](./docs/mcp.md#http)): every other account gets at most one turn before each tool call. An account can have 16 requests open, and one more gets `429`.
 - **Server backups of all accounts take turns** ([#576](https://github.com/host39/taskies/issues/576), [backup.md](./docs/backup.md#server-backups)): one backup or restore is in memory at a time, and another account is asked to try again in a minute. Operators: with the default quota, the restore of a full account needs about 3.5 GiB of memory.

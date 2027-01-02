@@ -1,12 +1,14 @@
 // Runs the helper's tool calls with the MCP tools (`@taskies/wasm/tools`) against the workspace.
 // Every change runs on a scoped copy first and needs confirmation before application.
 
+import type { Account, Project } from "@taskies/wasm";
 import type { ToolRecord } from "@taskies/wasm/tools";
 import { type Scope, visible } from "@web/assistant/access";
+import { placeOf, preview, type RecordChange } from "@web/assistant/preview";
 import type { ToolCall, ToolResult, ToolSpec } from "@web/assistant/types";
 import { newId } from "@web/ids";
 import { type Change, KINDS, type Kind, type Snapshot } from "@web/store/types";
-import { joinedProjects, projectShare } from "@web/sync/shares";
+import { joinedProjects } from "@web/sync/shares";
 import { apply, type Workspace } from "@web/workspace/workspace";
 
 /** What the tools answer: the JSON-RPC reply (`null` for a notification) and the writes. */
@@ -38,15 +40,8 @@ function toRecords(snapshot: Snapshot, joined?: ReadonlySet<string>): ToolRecord
 /** The undo label of changes made by the helper. */
 export const HELPER_LABEL = "Changed by the AI helper";
 
-/** A change waiting for the person: what the tool says it did, and how many records. */
-export type Proposal = {
-  tool: string;
-  summary: string;
-  count: number;
-  destructive: boolean;
-  destinations?: string[];
-  notes?: string[];
-};
+/** A change waiting for the person: the accounts and lists it touches, and each record. */
+export type Proposal = { tool: string; destinations: string[]; records: RecordChange[] };
 
 /** Asks the person to confirm a change; resolves `true` to apply it. */
 export type Confirm = (proposal: Proposal) => Promise<boolean>;
@@ -59,7 +54,6 @@ type RpcTool = {
   name: string;
   description?: string;
   inputSchema?: Record<string, unknown>;
-  annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean };
 };
 
 const IDS = 64;
@@ -80,8 +74,6 @@ export class Toolbox {
       name: tool.name,
       description: tool.description ?? "",
       inputSchema: tool.inputSchema ?? { type: "object", properties: {} },
-      readOnly: tool.annotations?.readOnlyHint ?? false,
-      destructive: tool.annotations?.destructiveHint ?? false,
     }));
   }
 
@@ -97,11 +89,7 @@ export class Toolbox {
    * Runs on a scoped copy, then applies the exact change after confirmation. Returns what
    * the model hears and the action log line (`undefined` for reads).
    */
-  async run(
-    call: ToolCall,
-    spec: ToolSpec | undefined,
-    confirm: Confirm
-  ): Promise<{ result: ToolResult; action?: Action }> {
+  async run(call: ToolCall, confirm: Confirm): Promise<{ result: ToolResult; action?: Action }> {
     const body = JSON.stringify({
       jsonrpc: "2.0",
       id: 1,
@@ -132,22 +120,9 @@ export class Toolbox {
     if (!change || isError) return refused;
     const destinations = review(before, scope, puts, change);
     if (destinations === null) return refused;
-    const destructive = spec?.destructive ?? false;
     const summary = text.split("\n")[0] ?? call.name;
-    const notes = change.tasks?.put?.flatMap((task) =>
-      task.notes && task.notes !== before.tasks.find((current) => current.id === task.id)?.notes
-        ? [task.notes]
-        : []
-    );
-    const proposal = {
-      tool: call.name,
-      summary,
-      count: puts.length,
-      destructive,
-      destinations,
-      notes,
-    };
-    if (!(await confirm(proposal))) {
+    const changes = preview(before, apply(before, change), change, scope);
+    if (!(await confirm({ tool: call.name, destinations, records: changes }))) {
       return {
         result: { id: call.id, text: "The person declined this change.", isError: true },
         action: { at: this.now(), tool: call.name, summary, applied: false },
@@ -171,16 +146,19 @@ function stage(before: Snapshot, scope: Scope, puts: ToolAnswer["puts"]): Change
   for (const put of puts) {
     if (!KINDS.includes(put.kind as Kind)) return null;
     if (put.data && (put.data as { id: string }).id !== put.id) return null;
-    if (put.kind === "projects" && put.data && !before.projects.some((row) => row.id === put.id)) {
-      const project = put.data as Snapshot["projects"][number];
-      put.data = { ...project, account: project.account ?? scope.source.id };
-    }
+    if (put.kind === "projects" && put.data && !before.projects.some((row) => row.id === put.id))
+      put.data = placed(put.data as Project, scope.source);
     const rows = change[put.kind] ?? { put: [], delete: [] };
     change[put.kind] = rows;
     if (put.data == null) rows.delete.push(put.id);
     else rows.put.push(put.data);
   }
   return change as Change;
+}
+
+/** A new project goes to the helper's account, and a sub-project stays with its parent. */
+function placed(project: Project, source: Account): Project {
+  return project.account || project.parentId ? project : { ...project, account: source.id };
 }
 
 /** Check both sides, including dependent rows and newly created destinations. */
@@ -201,8 +179,8 @@ function review(
     if ((exists || !put.data) && !old[kind].some((row) => row.id === put.id)) return null;
     if (put.data && !next[kind].some((row) => row.id === put.id)) return null;
     for (const snapshot of [old, next]) {
-      const target = locationOf(snapshot, kind, put.id, scope);
-      if (target) destinations.add(target);
+      const row = snapshot[kind].find((item) => item.id === put.id);
+      if (row) destinations.add(placeOf({ snapshot, scope }, kind, row));
     }
   }
   return [...destinations];
@@ -212,22 +190,4 @@ function review(
 function completeDeletionScope(before: Snapshot, old: Snapshot, change: Change): boolean {
   if (change.labels?.delete?.length && old.tasks.length !== before.tasks.length) return false;
   return !change.projects?.delete?.length || old.projects.length === before.projects.length;
-}
-
-function locationOf(snapshot: Snapshot, kind: Kind, id: string, scope: Scope): string | undefined {
-  const row = snapshot[kind].find((item) => item.id === id) as
-    | { projectId?: string; taskId?: string }
-    | undefined;
-  if (!row) return;
-  const list =
-    kind === "projects"
-      ? id
-      : (row.projectId ?? snapshot.tasks.find((task) => task.id === row.taskId)?.projectId);
-  const project = snapshot.projects.find((item) => item.id === list);
-  if (!project) return "Labels and Filters";
-  const owner = scope.accounts.find((account) => account.id === project.account);
-  const role = projectShare(scope.accounts, project)?.role;
-  return [owner?.name ?? "Local", project.name, role ? `Shared (${role})` : undefined]
-    .filter(Boolean)
-    .join(" · ");
 }

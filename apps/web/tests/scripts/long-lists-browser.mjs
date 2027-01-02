@@ -66,6 +66,16 @@ try {
       false,
       "the last page offers no more"
     );
+
+    await send("Page.navigate", { url: `${origin}?changes` });
+    const dialog = "document.querySelector('dialog[open]')";
+    const changes = `${dialog}?.querySelector("ul")`;
+    await check("the approval", () => page(`${changes}?.childElementCount === 40`));
+    assert.equal(
+      await page(`${dialog}.scrollHeight - ${dialog}.clientHeight`),
+      0,
+      "only the changes scroll"
+    );
   }, 45_000);
 } finally {
   await server.close();

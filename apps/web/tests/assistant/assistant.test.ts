@@ -145,7 +145,7 @@ describe("AI helper", () => {
       },
     });
     expect(proposals).toHaveLength(1);
-    expect(proposals[0]?.destructive).toBe(true);
+    expect(proposals[0]?.records).toMatchObject([{ action: "delete", name: "Keep me" }]);
     expect(workspace.task(task.id)).toBeDefined();
     expect(JSON.stringify(script.sent[1]?.turns.at(-1))).toContain("declined");
     expect(assistant.current().actions[0]?.applied).toBe(false);
@@ -436,7 +436,6 @@ describe("provider access", () => {
     let shown = false;
     const { result } = await toolbox.run(
       { id: "one", name: "update_task", input: {} },
-      undefined,
       async () => {
         shown = true;
         return true;
@@ -489,6 +488,189 @@ describe("provider access", () => {
   });
 });
 
+describe("the approval of a change", () => {
+  const scope = (): Scope => ({
+    source: work,
+    accounts: [work, other],
+    allowed: new Set([accountGrant(other), LOCAL, DEVICE_INBOX]),
+    hidden: new Set(),
+  });
+  const ask = async (name: string, input: object): Promise<Proposal> => {
+    let asked: Proposal | undefined;
+    await new Toolbox(workspace, answerMcp, scope).run({ id: "one", name, input }, async (next) => {
+      asked = next;
+      return false;
+    });
+    if (!asked) throw new Error(`${name} did not ask`);
+    return asked;
+  };
+  const shown = async (name: string, input: object) =>
+    (await ask(name, input)).records.map(({ action, kind, name, fields }) => [
+      `${action} ${kind} ${name}`,
+      fields,
+    ]);
+
+  test("names each task of a bulk update with the old and new value of each field", async () => {
+    const rent = await workspace.addTask({
+      title: "Pay rent",
+      notes: "To DE02 1203 0000 0000 2020 51",
+      due: { date: "2027-01-04", time: null },
+    });
+    const bank = await workspace.addTask({ title: "Call the bank" });
+    const changes = { due: "2027-01-11T09:30", notes: "" };
+    expect(await shown("update_tasks", { ids: [rent.id, bank.id], ...changes })).toEqual([
+      [
+        "change tasks Pay rent",
+        [
+          { name: "Description", before: "To DE02 1203 0000 0000 2020 51", after: undefined },
+          { name: "Due Date", before: "Mon 4 Jan 2027", after: "Mon 11 Jan 2027 09:30" },
+        ],
+      ],
+      [
+        "change tasks Call the bank",
+        [{ name: "Due Date", before: undefined, after: "Mon 11 Jan 2027 09:30" }],
+      ],
+    ]);
+  });
+
+  test("shows every changed field of a task with the old and new value", async () => {
+    const team = await workspace.addProject({ name: "Team", account: work.id });
+    const next = await workspace.addSection(team.id, "Next");
+    const home = await workspace.addProject({ name: "Home", account: other.id });
+    const urgent = await workspace.addLabel("urgent");
+    const task = await workspace.addTask({
+      title: "Water plants",
+      projectId: team.id,
+      sectionId: next.id,
+      labels: [urgent.id],
+      priority: 1,
+      due: { date: "2027-01-04", time: null },
+      reminders: [{ kind: "atDue" }],
+    });
+    await workspace.updateTask(task.id, { estimateMinutes: 90 });
+    const input = {
+      id: task.id,
+      title: "Water the plants",
+      projectId: home.id,
+      labels: ["weekly"],
+      priority: 4,
+      estimateMinutes: 20,
+      start: "2027-01-03",
+      recurrence: { rule: "FREQ=WEEKLY" },
+      reminders: [],
+      reminderMode: "nonstop",
+    };
+    expect(await shown("update_task", input)).toEqual([
+      ["add labels weekly", []],
+      [
+        "change tasks Water plants",
+        [
+          { name: "Name", before: "Water plants", after: "Water the plants" },
+          { name: "Project", before: "work · Team", after: "other · Home" },
+          { name: "Section", before: "Next", after: undefined },
+          { name: "Start Date", before: undefined, after: "Sun 3 Jan 2027" },
+          { name: "Repeat", before: undefined, after: "Every week on Mon" },
+          { name: "Priority", before: "1", after: undefined },
+          { name: "Labels", before: "urgent", after: "weekly" },
+          { name: "Reminders", before: "When due", after: undefined },
+          { name: "Ring", before: "Once", after: "Ring until dismissed" },
+          { name: "Estimate", before: "1h 30m", after: "20m" },
+        ],
+      ],
+    ]);
+  });
+
+  test("names what else changes, such as another timer or the tasks of a label", async () => {
+    const home = await workspace.addLabel("home");
+    const draft = await workspace.addTask({ title: "Draft", labels: [home.id] });
+    const call = await workspace.addTask({ title: "Call" });
+    await workspace.startTimer(draft.id);
+    expect(await shown("start_timer", { taskId: call.id })).toMatchObject([
+      [expect.stringContaining("change timeEntries Draft, "), [{ name: "End", before: undefined }]],
+      [expect.stringContaining("add timeEntries Call, "), [{ name: "Task" }, { name: "Start" }]],
+    ]);
+    expect(await shown("delete_label", { id: home.id })).toEqual([
+      ["delete labels home", []],
+      ["change tasks Draft", [{ name: "Labels", before: "home", after: undefined }]],
+    ]);
+  });
+
+  test("shows a completion, a new parent and the note of a time entry", async () => {
+    const trip = await workspace.addTask({ title: "Trip" });
+    const visa = await workspace.addTask({ title: "Visa" });
+    const added = { before: undefined, after: expect.any(String) };
+    expect(await shown("complete_task", { id: visa.id })).toEqual([
+      ["change tasks Visa", [{ name: "Completed", ...added }]],
+    ]);
+    expect(await shown("update_task", { id: visa.id, parentId: trip.id })).toEqual([
+      ["change tasks Visa", [{ name: "Parent Task", before: undefined, after: "Trip" }]],
+    ]);
+    const entry = { taskId: visa.id, start: "2026-12-04T09:00", minutes: 30, note: "Photos" };
+    expect(await shown("add_time_entry", entry)).toEqual([
+      [
+        expect.stringContaining("add timeEntries Visa, "),
+        [
+          { name: "Task", before: undefined, after: "Visa" },
+          { name: "Start", ...added },
+          { name: "End", ...added },
+          { name: "Note", before: undefined, after: "Photos" },
+        ],
+      ],
+    ]);
+  });
+
+  test("leaves out fields that stay as they are", async () => {
+    const filter = await workspace.addFilter({ name: "Mine", query: "today", color: "" });
+    expect(await shown("update_filter", { id: filter.id, favorite: true, color: "sky" })).toEqual([
+      [
+        "change filters Mine",
+        [
+          { name: "Color", before: "Default", after: "Sky blue" },
+          { name: "Favorite", before: "No", after: "Yes" },
+        ],
+      ],
+    ]);
+    expect(await shown("add_filter", { name: "Late", query: "overdue" })).toEqual([
+      ["add filters Late", [{ name: "Query", before: undefined, after: "overdue" }]],
+    ]);
+    const task = await workspace.addTask({ title: "Call", reminders: [{ kind: "atDue" }] });
+    expect(await shown("update_task", { id: task.id, title: "Call" })).toEqual([
+      ["change tasks Call", []],
+    ]);
+  });
+
+  test("names the account that a sub-project goes to", async () => {
+    const team = await workspace.addProject({ name: "Team", account: work.id });
+    const home = await workspace.addProject({ name: "Home", account: "" });
+    expect(await ask("add_project", { name: "Garden", parentId: home.id })).toMatchObject({
+      destinations: ["Local · Garden"],
+      records: [{ name: "Garden", fields: [{ name: "Parent Project", after: "Local · Home" }] }],
+    });
+    expect(await ask("update_project", { id: home.id, parentId: team.id })).toMatchObject({
+      destinations: ["Local · Home", "work · Home"],
+      records: [{ name: "Home", fields: [{ name: "Parent Project", after: "work · Team" }] }],
+    });
+  });
+
+  test("names every record that goes with a deleted project", async () => {
+    const trip = await workspace.addProject({ name: "Trip" });
+    const plan = await workspace.addSection(trip.id, "Plan");
+    const visa = await workspace.addTask({
+      title: "Visa",
+      projectId: trip.id,
+      sectionId: plan.id,
+    });
+    await workspace.addTask({ title: "Photo", projectId: trip.id, parentId: visa.id });
+    const names = (await shown("delete_project", { id: trip.id })).map(([name]) => name);
+    expect(names.sort()).toEqual([
+      "delete projects Trip",
+      "delete sections Plan",
+      "delete tasks Photo",
+      "delete tasks Visa",
+    ]);
+  });
+});
+
 test("shows the destination before a single shared-list edit and rechecks access", async () => {
   const project = await workspace.addProject({ name: "Engineering", account: work.id });
   const task = await workspace.addTask({ title: "Review release", projectId: project.id });
@@ -503,7 +685,7 @@ test("shows the destination before a single shared-list edit and rechecks access
   };
   const toolbox = new Toolbox(workspace, answerMcp, () => scope);
   const call = { id: "one", name: "update_task", input: { id: task.id, title: "Review notes" } };
-  const proposal = await toolbox.run(call, undefined, async (preview) => {
+  const proposal = await toolbox.run(call, async (preview) => {
     expect(preview.destinations).toEqual(["work · Engineering · Shared (owner)"]);
     expect(workspace.task(task.id)?.title).toBe("Review release");
     scope.hidden.add(project.id);
@@ -512,7 +694,7 @@ test("shows the destination before a single shared-list edit and rechecks access
   expect(proposal.result.isError).toBe(true);
   expect(workspace.task(task.id)?.title).toBe("Review release");
   scope.hidden.clear();
-  const accepted = await toolbox.run(call, undefined, yes);
+  const accepted = await toolbox.run(call, yes);
   expect(accepted.action?.applied).toBe(true);
   expect(workspace.task(task.id)?.title).toBe("Review notes");
 });
