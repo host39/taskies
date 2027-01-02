@@ -104,6 +104,86 @@ test("another tab's new records must be reviewed before a section is deleted", a
   }
 });
 
+test("a stale tab cannot add a subtask after the parent was deleted", async () => {
+  const name = "stale-subtask-parent-deleted";
+  const first = await IndexedDbStore.open(name);
+  const second = await IndexedDbStore.open(name);
+  const workspace = await Workspace.open(first);
+  const sync = await Sync.open(workspace, first, { taskies: acknowledge });
+  const account = await sync.addAccount(definition, "test-token");
+  const project = await workspace.addProject({ name: "Trip", account: account.id });
+  const parent = await workspace.addTask({ title: "Tickets", projectId: project.id });
+  await sync.run(account.id);
+  const anotherTab = await Workspace.open(second);
+  const otherSync = await Sync.open(anotherTab, second, { taskies: acknowledge });
+  try {
+    await workspace.deleteTask(parent.id);
+    expect(anotherTab.task(parent.id)).toBeDefined();
+    const outbox = (await first.loadDevice()).outbox;
+    expect(outbox).toMatchObject([{ kind: "tasks", record: parent.id, was: { id: parent.id } }]);
+    await expect(
+      anotherTab.addTask({ title: "Draft child", parentId: parent.id }, { newLabels: ["travel"] })
+    ).rejects.toThrow("A record changed in another tab");
+    expect(anotherTab.getState().tasks.some(({ parentId }) => parentId === parent.id)).toBe(false);
+    expect((await first.load()).tasks).toEqual([]);
+    expect((await first.load()).labels).toEqual([]);
+    expect((await second.loadDevice()).outbox).toEqual(outbox);
+  } finally {
+    otherSync.stop();
+    sync.stop();
+    first.close();
+    second.close();
+  }
+});
+
+test("a parent deletion rechecks subtasks saved after the initial review", async () => {
+  const name = "subtask-saved-before-parent-deleted";
+  const first = await IndexedDbStore.open(name);
+  const second = await IndexedDbStore.open(name);
+  try {
+    const workspace = await Workspace.open(first);
+    const parent = await workspace.addTask({ title: "Tickets" });
+    const anotherTab = await Workspace.open(second);
+    const reviewed = workspace.planDeletion({ kind: "task", id: parent.id });
+    const child = await anotherTab.addTask({ title: "Check seats", parentId: parent.id });
+    const revised = await workspace.deletePlan(reviewed);
+    const reviewedIds = [parent.id, child.id].sort();
+    expect((await first.load()).tasks.map(({ id }) => id).sort()).toEqual(reviewedIds);
+    expect(revised?.change.tasks?.delete).toEqual(reviewedIds);
+    if (!revised) throw new Error("Expected a revised deletion plan");
+    await workspace.deletePlan(revised);
+    expect((await second.load()).tasks).toEqual([]);
+  } finally {
+    first.close();
+    second.close();
+  }
+});
+
+test("adding a subtask rejects a parent changed during the write", async () => {
+  const name = "subtask-during-parent-move";
+  const first = await IndexedDbStore.open(name);
+  const second = await IndexedDbStore.open(name);
+  try {
+    const workspace = await Workspace.open(first);
+    const parent = await workspace.addTask({ title: "Tickets" });
+    const target = await workspace.addProject("Travel");
+    const anotherTab = await Workspace.open(second);
+    const write = second.write.bind(second);
+    second.write = async (...args) => {
+      second.write = write;
+      await workspace.moveTask(parent.id, { projectId: target.id });
+      return write(...args);
+    };
+    await expect(anotherTab.addTask({ title: "Draft child", parentId: parent.id })).rejects.toThrow(
+      "A record changed in another tab"
+    );
+    expect((await first.load()).tasks).toMatchObject([{ id: parent.id, projectId: target.id }]);
+  } finally {
+    first.close();
+    second.close();
+  }
+});
+
 test.each(["task", "section", "project"] as const)(
   "deleting a nested %s after a top-level account move requires a reload",
   async (kind) => {

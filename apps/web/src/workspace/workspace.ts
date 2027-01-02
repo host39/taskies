@@ -153,6 +153,7 @@ type WriteOptions = {
   move?: ProjectMove;
   blobs?: BlobRow[];
   revision?: number;
+  parent?: Task;
 };
 
 const CHANGED_DURING_MOVE = "The records changed. Try moving them again.";
@@ -315,7 +316,7 @@ export class Workspace {
     );
     const change: Change = { tasks: { put: [task, ...children] } };
     if (labels.length) change.labels = { put: labels };
-    await this.commit("Task added", change);
+    await this.commit("Task added", change, { parent });
     return task;
   }
 
@@ -1250,7 +1251,7 @@ export class Workspace {
   private async commit(
     label: string,
     change: Change,
-    options?: Pick<WriteOptions, "blobs" | "revision">
+    options?: Pick<WriteOptions, "blobs" | "revision" | "parent">
   ): Promise<void> {
     const undo: Undo = { label, change: inverse(this.state, change) };
     await this.write(change, options);
@@ -1290,24 +1291,27 @@ export class Workspace {
 
   private async write(
     change: Change,
-    { secrets, move, blobs, revision }: WriteOptions = {}
+    { secrets, move, blobs, revision, parent }: WriteOptions = {}
   ): Promise<void> {
     const before = this.state;
     const after = apply(before, change);
     const input = { before: pick(before), after, change, move };
     const recorded = this.recorder?.record(input);
-    const hasFiles = !!blobs?.length;
-    if (!hasFiles) this.set({ ...after, error: null });
+    const waitForSave = !!blobs?.length || !!parent;
+    if (!waitForSave) this.set({ ...after, error: null });
     try {
       const expected = this.expectedRows(before, change);
+      if (parent) {
+        expected.tasks = { ...expected.tasks, put: [...(expected.tasks?.put ?? []), parent] };
+      }
       const device = await this.saveEdit(recorded, input, { expected, secrets, blobs, revision });
-      if (hasFiles) this.set({ ...apply(this.state, change), error: null });
+      if (waitForSave) this.set({ ...apply(this.state, change), error: null });
       this.clearReplacedUnreadableRows(change);
       this.recorder?.written(device);
     } catch (error) {
       log("error", "web.store.write.failed", { error: message(error) });
       this.set({
-        ...(hasFiles ? {} : rollback(this.state, before, change)),
+        ...(waitForSave ? {} : rollback(this.state, before, change)),
         error: `Could not save: ${message(error)}`,
       });
       throw error;
