@@ -1078,17 +1078,36 @@ describe("key vault", () => {
     expect(laptop.sync.encryption(laptop.id).unlocked).toBe(false);
   }, 20_000);
 
-  test("a new recovery key replaces the old one; the last one stays", async () => {
+  test("a displayed recovery key survives a lost activation response; the last key stays", async () => {
     const server = new Server();
+    const fetcher = server.fetch;
+    let loseResponse = false;
+    server.fetch = async (url, init) => {
+      const response = await fetcher(url, init);
+      if (
+        loseResponse &&
+        init?.method === "PATCH" &&
+        new URL(url).pathname === "/api/auth/vault" &&
+        response.ok
+      ) {
+        loseResponse = false;
+        throw new TypeError("Failed to fetch");
+      }
+      return response;
+    };
     const laptop = await device(server);
     await laptop.workspace.addTask({ title: "Recoverable", projectId: "shared" });
     const first = await enable(laptop);
-    const old = laptop.sync
-      .vault(laptop.id)
-      ?.slots.filter((slot) => slot.kind === "recovery_key")
-      .map((slot) => slot.id);
-    const second = await laptop.sync.newRecoveryKey(laptop.id, old ?? []);
+    const before = server.vault;
+    const old = before?.slots.filter((slot) => slot.kind === "recovery_key").map((slot) => slot.id);
+    const prepared = await laptop.sync.prepareRecoveryKey(laptop.id, old ?? []);
+    const second = prepared.recovery;
     expect(second).not.toBe(first);
+    expect(server.vault).toEqual(before);
+    loseResponse = true;
+    await expect(laptop.sync.confirmRecoveryKey(laptop.id, prepared)).rejects.toThrow();
+    expect(loseResponse).toBe(false);
+    await laptop.sync.confirmRecoveryKey(laptop.id, prepared);
     expect(server.vault?.slots).toHaveLength(2);
 
     const phone = await device(server);
@@ -1105,7 +1124,7 @@ describe("key vault", () => {
     await laptop.sync.removeSlot(laptop.id, slot("passphrase") ?? "");
     expect(server.vault?.slots.map((other) => other.kind)).toEqual(["recovery_key"]);
     expect(status(laptop)).toBe("synced");
-  });
+  }, 20_000);
 
   test("a change another device made first asks to try again", async () => {
     const server = new Server();

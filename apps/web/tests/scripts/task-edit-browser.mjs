@@ -88,6 +88,28 @@ try {
       page(`${inspect}.dataset.notes === "Second tab notes"`)
     );
     assert.equal(await page(`${notes}.value`), "Stale edit");
+
+    const openRecovery =
+      'Array.from(document.querySelectorAll("button")).find(button => button.textContent.trim() === "Make a New Recovery Key")';
+    const recoveryDialog = `document.querySelector('dialog[aria-label="New Recovery Key"]')`;
+    const cancelRecovery = `Array.from(${recoveryDialog}.querySelectorAll("button")).find(button => button.textContent.trim() === "Cancel")`;
+    await page(`${openRecovery}.click()`);
+    await check("recovery dialog opened", () => page(`${recoveryDialog}.open`));
+    await page(`${recoveryDialog}.querySelector('button[type="submit"]').click()`);
+    await check("recovery preparation disables Cancel", () => page(`${cancelRecovery}.disabled`));
+    await page(`${recoveryDialog}.dispatchEvent(new Event("cancel", { cancelable: true }))`);
+    assert.equal(await page(`${recoveryDialog}.open`), true);
+    await page('document.querySelector("#allow-recovery").click()');
+    await check("recovery key is displayed before activation", () =>
+      page(`${recoveryDialog}.textContent.includes("fixture-recovery-key")`)
+    );
+    assert.equal(
+      await page(`${recoveryDialog}.querySelector('button[type="submit"]').disabled`),
+      true
+    );
+    assert.equal(await page(`${cancelRecovery}.disabled`), false);
+    await page(`${cancelRecovery}.click()`);
+    await check("prepared recovery key can be discarded", () => page(`!${recoveryDialog}.open`));
   }, 75_000);
 } finally {
   await fixtureServer.close();

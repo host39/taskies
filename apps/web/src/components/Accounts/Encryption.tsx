@@ -19,13 +19,26 @@ import { useUi } from "@web/components/Shell/ui";
 import { StatusNotice } from "@web/components/Status/StatusNotice";
 import { isWindows } from "@web/native";
 import { confirmed, latest, passwordKey, setupStatus, stepped, wipe } from "@web/sync/auth";
-import { type PreparedKey, STALE_PASSWORD } from "@web/sync/engine";
+import {
+  type PreparedKey,
+  type PreparedRecoveryKey,
+  RecoveryKeyConflict,
+  STALE_PASSWORD,
+} from "@web/sync/engine";
 import { useSync, useSyncState } from "@web/sync/hooks";
 import { autoUnlock } from "@web/sync/signin";
 import { type RestoreReview, readState } from "@web/sync/taskies";
 import type { Progress } from "@web/sync/types";
 import { keyPath, keySupport, knownSupport, rpId } from "@web/sync/webauthn";
-import { type FormEvent, type ReactNode, useCallback, useEffect, useId, useState } from "react";
+import {
+  type FormEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import {
   LuFingerprint,
   LuKeyRound,
@@ -1078,7 +1091,6 @@ function KeyDialog({
   );
 }
 
-/** Makes a new recovery key, optionally in place of the old ones, and shows it once. */
 function RecoveryDialog({
   open,
   account,
@@ -1093,82 +1105,101 @@ function RecoveryDialog({
   const sync = useSync();
   const old = header.slots.filter((slot) => slot.kind === "recovery_key").map((slot) => slot.id);
   const [replace, setReplace] = useState(true);
-  const [recovery, setRecovery] = useState<string | null>(null);
+  const [prepared, setPrepared] = useState<PreparedRecoveryKey | null>(null);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
+  const inFlight = useRef(false);
   const [problem, setProblem] = useState<string | null>(null);
   const replaceId = useId();
 
   const reset = () => {
     setReplace(true);
-    setRecovery(null);
+    setPrepared(null);
     setSaved(false);
     setProblem(null);
     onClose();
   };
 
-  const make = async (event: FormEvent) => {
+  const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!sync) return;
+    if (!sync || inFlight.current || (prepared && !saved)) return;
+    inFlight.current = true;
     setBusy(true);
+    setProblem(null);
     try {
-      setRecovery(await sync.newRecoveryKey(account.id, replace ? old : []));
-      setProblem(null);
+      if (prepared) {
+        await sync.confirmRecoveryKey(account.id, prepared);
+        reset();
+      } else {
+        setPrepared(await sync.prepareRecoveryKey(account.id, replace ? old : []));
+      }
     } catch (error) {
+      if (error instanceof RecoveryKeyConflict) {
+        setPrepared(null);
+        setSaved(false);
+      }
       setProblem(message(error));
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   };
 
-  // Once made, the key is in use: the dialog stays until the user says it is saved.
-  const close = recovery && !saved ? () => undefined : reset;
+  const close = () => {
+    if (!inFlight.current) reset();
+  };
 
   return (
     <Frame open={open} label="New Recovery Key" onClose={close}>
-      {!recovery ? (
-        <form onSubmit={make} className="space-y-3">
-          <p className="text-sm text-muted">
-            A recovery key unlocks this account if you forget the passphrase. It is shown once.
-          </p>
-          {old.length > 0 && (
-            <label htmlFor={replaceId} className="switch-row cursor-pointer">
-              Remove the Old Recovery Keys
-              <input
-                id={replaceId}
-                type="checkbox"
-                role="switch"
-                className="pref-switch small-switch"
-                checked={replace}
-                aria-checked={replace}
-                onChange={(event) => setReplace(event.target.checked)}
-              />
-            </label>
-          )}
-          <Problem text={problem} />
-          <div className="sheet-actions pt-1">
-            <button type="button" className="secondary-button" onClick={reset}>
-              Cancel
-            </button>
-            <button type="submit" className="primary-button" disabled={busy}>
-              {busy ? "Making key..." : "Make key"}
-            </button>
-          </div>
-        </form>
-      ) : (
-        <div className="space-y-3">
-          <p className="text-sm">
-            Your new recovery key. Print it, or keep it in a password manager.
-          </p>
-          <RecoveryKey account={account} recovery={recovery} />
-          <Saved checked={saved} onChange={setSaved} />
-          <div className="sheet-actions pt-1">
-            <button type="button" className="primary-button" disabled={!saved} onClick={reset}>
-              Done
-            </button>
-          </div>
+      <form onSubmit={submit} className="space-y-3">
+        {prepared ? (
+          <>
+            <p className="text-sm">Print the new recovery key or keep it in a password manager.</p>
+            <RecoveryKey account={account} recovery={prepared.recovery} />
+            <Saved checked={saved} onChange={setSaved} />
+          </>
+        ) : (
+          <>
+            <p className="text-sm text-muted">
+              A recovery key unlocks this account if you forget the passphrase. It is shown once.
+            </p>
+            {old.length > 0 && (
+              <label htmlFor={replaceId} className="switch-row cursor-pointer">
+                Remove the Old Recovery Keys
+                <input
+                  id={replaceId}
+                  type="checkbox"
+                  role="switch"
+                  className="pref-switch small-switch"
+                  checked={replace}
+                  aria-checked={replace}
+                  disabled={busy}
+                  onChange={(event) => setReplace(event.target.checked)}
+                />
+              </label>
+            )}
+          </>
+        )}
+        <Problem text={problem} />
+        <div className="sheet-actions pt-1">
+          <button type="button" className="secondary-button" disabled={busy} onClick={close}>
+            Cancel
+          </button>
+          <button
+            type="submit"
+            className="primary-button"
+            disabled={busy || (prepared !== null && !saved)}
+          >
+            {busy ? (
+              <Working label={prepared ? "Saving Key…" : "Making Key…"} />
+            ) : prepared ? (
+              "Activate Recovery Key"
+            ) : (
+              "Make Key"
+            )}
+          </button>
         </div>
-      )}
+      </form>
     </Frame>
   );
 }
