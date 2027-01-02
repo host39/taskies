@@ -336,39 +336,55 @@ impl Parser<'_> {
     }
 }
 
-/// Removes the tokens from the text and tidies the spaces and punctuation they leave behind.
 fn clean(text: &[char], tokens: &[Token]) -> String {
-    let mut kept = String::new();
-    for (index, c) in text.iter().enumerate() {
-        if !tokens
+    let mut title = String::new();
+    let mut start = 0;
+    for token in tokens {
+        append_title(&mut title, &text[start..token.start], start > 0);
+        start = token.end;
+    }
+    let rest = &text[start..];
+    if start > 0
+        && rest
             .iter()
-            .any(|token| token.start <= index && index < token.end)
-        {
-            kept.push(*c);
-        }
+            .all(|c| c.is_whitespace() || matches!(c, ',' | ';'))
+    {
+        return title
+            .trim_end()
+            .trim_end_matches([',', ';'])
+            .trim()
+            .to_owned();
     }
-    let mut title = kept.split_whitespace().collect::<Vec<_>>().join(" ");
-    for mark in [",", ";", "."] {
-        title = title.replace(&format!(" {mark}"), mark);
-    }
-    for (double, single) in [
-        (",,", ","),
-        (",.", "."),
-        (";.", "."),
-        (",;", ";"),
-        (";,", ";"),
-    ] {
-        while title.contains(double) {
-            title = title.replace(double, single);
-        }
-    }
-    while let Some(rest) = title.strip_suffix([',', ';']) {
-        title = rest.trim_end().to_owned();
-    }
-    while let Some(rest) = title.strip_prefix([',', ';']) {
-        title = rest.trim_start().to_owned();
-    }
+    append_title(&mut title, rest, start > 0);
     title.trim().to_owned()
+}
+
+fn append_title(title: &mut String, text: &[char], after_token: bool) {
+    let segment: String = text.iter().collect();
+    if !after_token {
+        title.push_str(&segment);
+        return;
+    }
+    let content = segment.trim_start();
+    if content.is_empty() {
+        return;
+    }
+    title.truncate(title.trim_end().len());
+    if segment.starts_with([',', ';', '.']) {
+        while title.ends_with([',', ';']) {
+            title.pop();
+        }
+        if !title.is_empty() {
+            title.push_str(content);
+        } else {
+            title.push_str(content.trim_start_matches([',', ';', '.']).trim_start());
+        }
+    } else {
+        if !title.is_empty() {
+            title.push(' ');
+        }
+        title.push_str(content);
+    }
 }
 
 /// Parses quick-add text. Known projects, sections and labels come from `catalog`; dates count

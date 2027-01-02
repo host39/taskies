@@ -13,7 +13,11 @@ Issues #130 and #131. Capturing a thought should not need the full app: type a t
 
 Both platforms read the text with `addCaptured` (`apps/web/src/capture/capture.ts`), which runs the domain's quick add parser as of when the text was typed and adds the task through the workspace, so the task rules stay in `taskies-domain`.
 
+When a capture contains only quick-add syntax, Taskies uses the typed text as its title and still applies the parsed fields.
+
 ## Desktop
+
+A desktop retry after a delayed acknowledgement uses the same capture ID so the task is added once.
 
 The desktop app (`apps/dca/src/capture.rs`) registers the global shortcut at start. It opens the capture window: borderless, always on top, centered, 600 by 80 pixels, with the field focused. The window is made on first use and hidden, not closed, afterwards.
 

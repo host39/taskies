@@ -35,6 +35,23 @@ describe("addCaptured", () => {
     expect(milk?.projectId).toBe(call?.projectId);
   });
 
+  test("keeps the original text if parsing leaves no title", async () => {
+    const at = new Date(2026, 11, 1, 9).getTime();
+    expect(
+      await addCaptured(workspace, [
+        { text: " tomorrow ", at },
+        { text: "p1", at },
+        { text: "@home", at },
+        { text: "   ", at },
+      ])
+    ).toBe(3);
+    const [date, priority, label] = workspace.getState().tasks;
+    expect(date).toMatchObject({ title: "tomorrow", due: { date: "2026-12-02" } });
+    expect(priority).toMatchObject({ title: "p1", priority: 1 });
+    expect(label?.title).toBe("@home");
+    expect(workspace.label(label?.labels[0] ?? "")?.name).toBe("home");
+  });
+
   test("applies reminder defaults to a task captured from the tray", async () => {
     await workspace.setDefaults({ reminders: [{ kind: "beforeDue", minutes: 15 }] });
 

@@ -135,6 +135,7 @@ export type TaskInput = Partial<Omit<NewTask, "sectionId" | "parentId">> & {
 
 /** Where a new task comes from besides what the user typed. */
 export type AddOptions = {
+  id?: string;
   /** The view it is added from (Today, a label, a project section, an Upcoming day). */
   context?: Context;
   /** Fields read from quick-add syntax in the title. */
@@ -359,7 +360,7 @@ export class Workspace {
         labels: [...new Set([...(fields.labels ?? []), ...created.ids])],
         order: order ?? nextOrder(siblings),
       },
-      this.id(),
+      options.id ?? this.id(),
       now
     );
     return { task, labels: created.labels };
