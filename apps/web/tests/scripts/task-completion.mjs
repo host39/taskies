@@ -39,6 +39,9 @@ try {
     await check("navigation unmounted the task", () =>
       page(`location.pathname === "/today" && !${task}`)
     );
+    await check("the completion was acknowledged after navigation", () =>
+      page('document.querySelector(".toast")?.textContent.includes("Task completed")')
+    );
     await send("Page.navigate", { url: `${origin}/completed` });
     await check("the completion was saved once", () => page(`${task}?.checked === true`));
   }, 75_000);
