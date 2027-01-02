@@ -6,6 +6,7 @@
   "type": "module",
   "imports": {
     "#pwa": "./pwa/plugin.ts",
+    "#route-paths": "./src/routes/path.ts",
     "#rstest": "./rstest.config.ts",
     "#web-scripts/*": "./scripts/*.mjs",
     "#web-test/*": "./tests/*.mjs"
