@@ -71,7 +71,7 @@ describe("drag", () => {
     expect(drop(state, task("x"), task("y"), false)).toEqual({
       kind: "task",
       id: "x",
-      placement: { projectId: "a", sectionId: "two", parentId: undefined, order: -1 },
+      placement: { beside: "y", after: false },
     });
   });
 

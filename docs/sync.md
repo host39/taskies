@@ -304,7 +304,7 @@ A CalDAV account maps each task calendar (a collection with `VTODO` in `supporte
 | `due` (date or date and time) | `DUE` (`VALUE=DATE` or local date-time with `TZID`) |
 | `start` | `DTSTART` |
 | `recurrence` | `RRULE` (the subset in `docs/recurrence.md`); "repeat after completion" stays on the device, since iCalendar defines no property for it |
-| `order` | `X-APPLE-SORT-ORDER` (used by common CalDAV clients), written when the resource has one or Taskies made it |
+| `order` | `X-APPLE-SORT-ORDER` remains an integer where Taskies created the resource or the property already exists. `X-TASKIES-SORT-ORDER` preserves exact positions when the Apple value cannot represent them or the imported resource has no Apple property |
 | `priority` 1 to 4 | `PRIORITY` 1, 5, 9 and absent (`1` to `4` are p1, `5` is p2, `6` to `9` are p3) |
 | `labels` | `CATEGORIES` |
 | `parentId` | `RELATED-TO;RELTYPE=PARENT` uses the parent’s UID in the same calendar |

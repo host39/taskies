@@ -8,6 +8,26 @@ use taskies_domain::{Due, Recurrence, Timestamp};
 use crate::ical::{Component, Property, When, millis, split_list};
 use crate::mapping::label_key;
 
+pub(crate) const APPLE_SORT_ORDER: &str = "X-APPLE-SORT-ORDER";
+pub(crate) const TASKIES_SORT_ORDER: &str = "X-TASKIES-SORT-ORDER";
+
+pub(crate) fn apple_sort_order(order: f64) -> i64 {
+    order.round() as i64
+}
+
+pub(crate) fn sort_order(todo: &Component) -> Option<f64> {
+    let order = |name| {
+        todo.property(name)
+            .and_then(|property| property.value.trim().parse::<f64>().ok())
+            .filter(|value| value.is_finite())
+    };
+    let apple = order(APPLE_SORT_ORDER);
+    // A changed Apple value can mean another client reordered the task without updating the extension.
+    order(TASKIES_SORT_ORDER)
+        .filter(|exact| apple.is_none_or(|legacy| legacy == apple_sort_order(*exact) as f64))
+        .or(apple)
+}
+
 pub(crate) fn due(property: &Property, zone: Option<&TimeZone>) -> Option<Due> {
     let (date, time) = When::read(property)?.local(zone);
     Some(Due { date, time })

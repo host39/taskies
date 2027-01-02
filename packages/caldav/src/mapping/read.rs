@@ -5,7 +5,9 @@ use taskies_domain::{Label, NewLabel, Recurrence, ReminderMode, Task};
 
 use crate::error::CaldavError;
 use crate::ical::{Component, millis, parse};
-use crate::mapping::fields::{categories, completed, due, is_parent, priority, recurrence};
+use crate::mapping::fields::{
+    categories, completed, due, is_parent, priority, recurrence, sort_order,
+};
 use crate::mapping::{Mapping, label_key, label_name, master};
 
 /// A task read from a server, with what the device must store alongside it.
@@ -29,7 +31,7 @@ pub struct Remote {
 /// Reads the task of a calendar object.
 ///
 /// `local` is the task's current copy on the device, if any: fields that CalDAV has no
-/// place for (section, reminders, estimate, order without `X-APPLE-SORT-ORDER`, "repeat after
+/// place for (section, reminders, estimate, order without a sort property, "repeat after
 /// completion") keep their local values.
 pub fn read(ics: &str, mapping: &Mapping, local: Option<&Task>) -> Result<Remote, CaldavError> {
     let calendar = parse(ics)?;
@@ -89,9 +91,7 @@ pub fn read(ics: &str, mapping: &Mapping, local: Option<&Task>) -> Result<Remote
         reminder_mode: local.map_or(ReminderMode::default(), |task| task.reminder_mode),
         estimate_minutes: local.and_then(|task| task.estimate_minutes),
         completed_at: completed(todo, modified.unwrap_or(mapping.now)),
-        order: todo
-            .property("X-APPLE-SORT-ORDER")
-            .and_then(|property| property.value.trim().parse::<f64>().ok())
+        order: sort_order(todo)
             .or_else(|| local.map(|task| task.order))
             .unwrap_or_default(),
         created_at: created

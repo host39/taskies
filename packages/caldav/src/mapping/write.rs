@@ -9,7 +9,8 @@ use crate::ical::{
     Component, Property, When, escape, format_utc, millis, parse, print, unescape, vtimezone, zone,
 };
 use crate::mapping::fields::{
-    categories, completed, due, encode_priority, is_parent, priority, recurrence, same_second,
+    APPLE_SORT_ORDER, TASKIES_SORT_ORDER, apple_sort_order, categories, completed, due,
+    encode_priority, is_parent, priority, recurrence, same_second, sort_order,
 };
 use crate::mapping::{Mapping, alarm, label_key, master};
 
@@ -290,22 +291,26 @@ impl Edit<'_> {
         }
     }
 
-    /// `X-APPLE-SORT-ORDER`, kept in step when the resource has one or Taskies made it.
     fn order(&mut self, task: &Task, fresh: bool) {
-        if !fresh && self.todo.property("X-APPLE-SORT-ORDER").is_none() {
+        let previous = sort_order(self.todo);
+        if !fresh && task.order == previous.unwrap_or_default() {
             return;
         }
-        let order = task.order.round() as i64;
+
+        let apple = fresh || self.todo.property(APPLE_SORT_ORDER).is_some();
+        let rounded = apple_sort_order(task.order);
+        if apple {
+            self.set(
+                |property| property.is(APPLE_SORT_ORDER),
+                Some(Property::new(APPLE_SORT_ORDER, rounded.to_string())),
+                |found| found[0].value.trim().parse::<i64>() == Ok(rounded),
+            );
+        }
+        let exact = !apple || task.order != rounded as f64;
         self.set(
-            |property| property.is("X-APPLE-SORT-ORDER"),
-            Some(Property::new("X-APPLE-SORT-ORDER", order.to_string())),
-            |found| {
-                found[0]
-                    .value
-                    .trim()
-                    .parse::<f64>()
-                    .is_ok_and(|value| value.round() as i64 == order)
-            },
+            |property| property.is(TASKIES_SORT_ORDER),
+            exact.then(|| Property::new(TASKIES_SORT_ORDER, task.order.to_string())),
+            |found| exact && found[0].value.trim().parse::<f64>() == Ok(task.order),
         );
     }
 }

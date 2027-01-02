@@ -13,6 +13,7 @@ import {
   createTask,
   type Label,
   type Project,
+  placeTask,
   type Task,
   updateTask,
 } from "@taskies/wasm";
@@ -270,6 +271,38 @@ function newTask(project: string, id: string, title: string, extra: Partial<Task
 
   afterAll(async () => {
     for (const made of places) await made.remove();
+  });
+
+  test("a dragged position between adjacent tasks syncs to another device", async () => {
+    const calendar = place("task-order");
+    const editor = await calendar.open(calendar.device());
+    const observer = calendar.device();
+    for (const [order, id] of ["first", "last", "moved"].entries()) {
+      editor.save(newTask(calendar.project.id, id, id, { order }));
+    }
+    await editor.sync();
+    const found = (await discover(URL_, USER, PASSWORD)).calendars.find(
+      ({ href }) => href === calendar.href
+    );
+    if (!found) throw new Error("Missing calendar on observer device");
+    observer.state = startState(
+      [{ calendar: found, projectId: calendar.project.id }],
+      calendar.home
+    );
+    await observer.sync();
+    expect(observer.find("moved")?.order).toBe(2);
+
+    for (const task of placeTask(editor.tasks, "moved", { beside: "last", after: false }, tick())) {
+      editor.save(task);
+    }
+    await editor.sync();
+    await observer.sync();
+    expect(observer.find("moved")?.order).toBe(0.5);
+    expect(observer.tasks.sort((a, b) => a.order - b.order).map((task) => task.id)).toEqual([
+      "first",
+      "moved",
+      "last",
+    ]);
   });
 
   test(

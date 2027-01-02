@@ -165,6 +165,64 @@ pub fn place(
     Ok(changed)
 }
 
+/// Places a task directly beside a neighbor, renumbering siblings if the gap is exhausted.
+pub fn place_near(
+    tasks: &[Task],
+    id: &str,
+    neighbor: &str,
+    after: bool,
+    now: Timestamp,
+) -> Result<Vec<Task>, DomainError> {
+    let target = tasks
+        .iter()
+        .find(|task| task.id == neighbor && task.id != id)
+        .ok_or_else(|| DomainError::invalid("target", "choose another task to move beside"))?;
+    let mut siblings: Vec<_> = tasks
+        .iter()
+        .filter(|task| {
+            task.id != id
+                && task.project_id == target.project_id
+                && task.section_id == target.section_id
+                && task.parent_id == target.parent_id
+        })
+        .collect();
+    let by_order = |a: &Task, b: &Task| a.order.total_cmp(&b.order).then_with(|| a.id.cmp(&b.id));
+    siblings.sort_by(|a, b| by_order(a, b));
+    let position = siblings.partition_point(|task| {
+        let rank = by_order(task, target);
+        rank.is_lt() || (after && rank.is_eq())
+    });
+    let before = position.checked_sub(1).map(|index| siblings[index].order);
+    let next = siblings.get(position).map(|task| task.order);
+    let order = order_between(before, next);
+    let has_gap = order.is_finite()
+        && before.is_none_or(|left| left < order)
+        && next.is_none_or(|right| order < right);
+    let mut changed = place(
+        tasks,
+        id,
+        Placement {
+            project_id: target.project_id.clone(),
+            section_id: target.section_id.clone(),
+            parent_id: target.parent_id.clone(),
+            order: Some(if has_gap { order } else { position as f64 }),
+        },
+        now,
+    )?;
+    if !has_gap {
+        for (index, task) in siblings.into_iter().enumerate() {
+            let order = (index + usize::from(index >= position)) as f64;
+            if task.order != order {
+                let mut task = task.clone();
+                task.order = order;
+                task.updated_at = now;
+                changed.push(task);
+            }
+        }
+    }
+    Ok(changed)
+}
+
 /// What completing a task changed.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
@@ -386,7 +444,7 @@ pub fn check_project(projects: &[Project], id: &str, parent_id: &str) -> Result<
 /// end.
 pub fn order_between(before: Option<f64>, after: Option<f64>) -> f64 {
     match (before, after) {
-        (Some(a), Some(b)) => (a + b) / 2.0,
+        (Some(a), Some(b)) => f64::midpoint(a, b),
         (Some(a), None) => a + 1.0,
         (None, Some(b)) => b - 1.0,
         (None, None) => 0.0,
