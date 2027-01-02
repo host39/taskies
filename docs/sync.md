@@ -85,6 +85,8 @@ The web app wraps its store so every local write also records the changed record
 
 Outbox entries are keyed `account|kind|id`, hold the record as it was when the change deletes it (`was`), and carry a growing `version`, so step 4 can tell an entry changed during the run. A record that moves between accounts gets an entry in both. The device-only `meta` store keeps, per `account|kind|id`, the Taskies `seq` last seen (the `base` of the next push), updated from `accepted`, `rejected` and `pull`.
 
+Idle runs read the current accounts, credentials, outbox and sync metadata without rereading workspace records when the reviewed snapshot still matches the store revision. A different revision requires a fresh snapshot before merging or acknowledging changes.
+
 Runs start on load, two seconds after the last local write, every five minutes, when the window gets focus, when the browser comes back online, and from "Sync now". One failing account shows its error in the sidebar and never blocks another. The status indicator shows synced, syncing, offline, error or signed out per account. A `401` signs the account out (the token is kept until the user signs in again or out); a `429` holds scheduled runs back for `Retry-After`, while "Sync now" still runs.
 
 ### Android Background Sync

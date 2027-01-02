@@ -232,12 +232,13 @@ export type QueueSnapshot = {
   revision: number;
 };
 
-export type SyncSnapshot = {
-  snapshot: Snapshot;
+export type SyncDeviceSnapshot = {
   device: Device;
   revision: number;
   credentialsLocked?: string;
 };
+
+export type SyncSnapshot = SyncDeviceSnapshot & { snapshot: Snapshot };
 
 export function withoutStoreRevision(device: Device): number {
   const index = device.meta.findIndex(({ id }) => id === STORE_REVISION);
@@ -260,6 +261,8 @@ export interface Store {
   loadDevice(): Promise<Device>;
   /** Reads the record payloads and their sync inputs from one committed snapshot. */
   readSync(): Promise<SyncSnapshot>;
+  /** Reads the committed device and outbox state without reading workspace rows. */
+  readSyncDevice(): Promise<SyncDeviceSnapshot>;
   /** Reads the queued rows without opening the credential store. */
   readQueue(): Promise<QueueSnapshot>;
   /**

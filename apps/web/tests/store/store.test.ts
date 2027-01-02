@@ -113,7 +113,13 @@ function fakeApp(): Invoke {
     store_load: () => read(KINDS),
     store_load_device: ({ scope }: { scope?: string } = {}) => {
       if (scope === undefined) return read(DEVICE_KINDS);
-      const rows = read(scope === "queue" ? ["outbox", "meta"] : [...DEVICE_KINDS, ...KINDS]);
+      const kinds =
+        scope === "queue"
+          ? ["outbox", "meta"]
+          : scope === "sync"
+            ? DEVICE_KINDS
+            : [...DEVICE_KINDS, ...KINDS];
+      const rows = read(kinds);
       rows.meta.push({ id: STORE_REVISION, seq: revision });
       return rows;
     },
@@ -445,6 +451,48 @@ test("refuses a different IndexedDB version without changing its records", async
     untouched.close();
     await deleteDB(name);
   }
+});
+
+test("an idle native sync checks credentials without reading workspace rows", async () => {
+  const app = fakeApp();
+  const scopes: unknown[] = [];
+  let locked = false;
+  const store = new NativeStore(async <T>(command: string, args?: Parameters<Invoke>[1]) => {
+    if (command === "store_load_device") {
+      const scope = (args as { scope?: string } | undefined)?.scope;
+      scopes.push(scope);
+      if (locked) {
+        const device = await app<Record<string, unknown>>(command, args);
+        return { ...device, secrets: [], credentialsLocked: true } as T;
+      }
+    }
+    return app<T>(command, args);
+  });
+  const workspace = await Workspace.open(store);
+  let requests = 0;
+  const sync = await Sync.open(workspace, store, {
+    taskies: {
+      async run({ account }) {
+        requests++;
+        return { state: account.state, remote: {}, meta: [], done: [], warnings: [] };
+      },
+    },
+  });
+  const account = await sync.addAccount(
+    { kind: "taskies", name: "Test", url: "https://tasks.example", order: 0 },
+    "saved"
+  );
+  scopes.length = 0;
+  await sync.run(account.id);
+  expect(requests).toBe(2);
+  expect(scopes).toEqual(["sync", "sync"]);
+
+  locked = true;
+  scopes.length = 0;
+  await sync.run(account.id);
+  expect(requests).toBe(2);
+  expect(scopes).toEqual(["sync"]);
+  expect(sync.getState().status[account.id]?.status).toBe("locked");
 });
 
 test("a locked native credential store keeps local edits and the outbox until reopening", async () => {

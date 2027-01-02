@@ -33,6 +33,7 @@ import {
   STORE_REVISION,
   StaleRecordWrite,
   type Store,
+  type SyncDeviceSnapshot,
   type SyncMeta,
   type SyncSnapshot,
   type ViewSetting,
@@ -174,6 +175,11 @@ export class IndexedDbStore implements Store {
 
   readSync(): Promise<SyncSnapshot> {
     return this.read(NAMES);
+  }
+
+  async readSyncDevice(): Promise<SyncDeviceSnapshot> {
+    const { device, revision } = await this.read(DEVICE_KINDS);
+    return { device, revision };
   }
 
   async readQueue(): Promise<QueueSnapshot> {

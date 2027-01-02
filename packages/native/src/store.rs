@@ -173,6 +173,7 @@ pub enum ReadScope {
     #[default]
     Device,
     Queue,
+    Sync,
     Workspace,
 }
 
@@ -288,7 +289,7 @@ impl Store {
     pub fn device_snapshot(&self, scope: ReadScope) -> Result<DeviceRecords, StoreError> {
         let include_revision = scope != ReadScope::Device;
         let mut kinds = match scope {
-            ReadScope::Device => DEVICE_KINDS.to_vec(),
+            ReadScope::Device | ReadScope::Sync => DEVICE_KINDS.to_vec(),
             ReadScope::Queue => vec!["outbox", "meta"],
             ReadScope::Workspace => [DEVICE_KINDS.as_slice(), KINDS.as_slice()].concat(),
         };

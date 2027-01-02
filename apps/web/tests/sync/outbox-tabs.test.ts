@@ -51,6 +51,50 @@ const acknowledge: Adapter = {
   },
 };
 
+test("idle sync reads no workspace rows without overlooking a write from another tab", async () => {
+  const { first, second, close } = await openTabs();
+  try {
+    const author = await Workspace.open(first);
+    const authorSync = await Sync.open(author, first, { taskies: acknowledge });
+    const account = await authorSync.addAccount(definition, "test-token");
+    const calls: string[] = [];
+    const reader = await Workspace.open(second);
+    const readerSync = await Sync.open(reader, second, {
+      taskies: {
+        async run(input) {
+          calls.push(...input.changes.map(({ data }) => String(data?.title ?? "")));
+          return acknowledge.run(input);
+        },
+      },
+    });
+    const readRecords = rs.spyOn(second, "readSync");
+    const loadRecords = rs.spyOn(second, "load");
+
+    await readerSync.run(account.id);
+    expect(readRecords).toHaveBeenCalledTimes(1);
+
+    readRecords.mockClear();
+    await readerSync.run(account.id);
+    await readerSync.run(account.id);
+    expect(readRecords).not.toHaveBeenCalled();
+    expect(loadRecords).not.toHaveBeenCalled();
+
+    const project = await author.addProject({ name: "Review", account: account.id });
+    await author.addTask({ title: "Another tab’s task", projectId: project.id });
+    await readerSync.run(account.id);
+    expect(readRecords).toHaveBeenCalledTimes(1);
+    expect(calls).toContain("Another tab’s task");
+    expect((await first.loadDevice()).outbox).toEqual([]);
+
+    readRecords.mockClear();
+    await readerSync.run(account.id);
+    expect(readRecords).not.toHaveBeenCalled();
+    expect(loadRecords).not.toHaveBeenCalled();
+  } finally {
+    close();
+  }
+});
+
 test.each(["acceptance", "conflict", "acceptance during a rename"] as const)(
   "an older %s cannot discard a later edit from another tab",
   async (reply) => {
