@@ -4,10 +4,11 @@ use async_trait::async_trait;
 use uuid::Uuid;
 
 use crate::domains::sharing::{
-    Access, Invitation, Joined, KeyStep, Member, NewMember, Role, ShareRepository, member_view,
+    Access, InventoryLimits, InventoryRecord, Invitation, Joined, KeyStep, ListInventory, Member,
+    NewMember, Role, ShareRepository, group_of, member_view,
 };
 use crate::domains::sync::{Kind, Record};
-use crate::shared::errors::DomainResult;
+use crate::shared::errors::{DomainError, DomainResult};
 use crate::testing::memory_records::{MemberRow, MemoryRecords, State, listed};
 
 impl State {
@@ -27,6 +28,87 @@ impl State {
 
 #[async_trait]
 impl ShareRepository for MemoryRecords {
+    async fn inventory(
+        &self,
+        user: Uuid,
+        group: Uuid,
+        limits: InventoryLimits,
+    ) -> DomainResult<Option<ListInventory>> {
+        let state = self.lock();
+        let group = group.to_string();
+        let project = state.rows.iter().find(|((owner, kind, list), record)| {
+            *kind == Kind::Projects
+                && record.data.as_ref().and_then(group_of) == Some(group.as_str())
+                && (*owner == user
+                    || state.members.iter().any(|member| {
+                        member.owner == *owner
+                            && member.list == *list
+                            && member.user == user
+                            && member.joined
+                    }))
+        });
+        let Some(((owner, _, list), _)) = project else {
+            return Ok(None);
+        };
+        let mut records: Vec<_> = state
+            .keys_in(*owner, list)
+            .into_iter()
+            .filter_map(|(kind, id)| {
+                let record = state.rows.get(&(*owner, kind, id.clone()))?;
+                Some(InventoryRecord {
+                    kind,
+                    id,
+                    seq: record.seq,
+                    updated_at: record.updated_at,
+                    data: record.data.clone()?,
+                })
+            })
+            .collect();
+        let bytes = records
+            .iter()
+            .map(|record| record.data.to_string().len() + record.id.len() + 130)
+            .sum::<usize>();
+        if i64::try_from(records.len()).unwrap_or(i64::MAX) > limits.records
+            || i64::try_from(bytes).unwrap_or(i64::MAX) > limits.bytes
+        {
+            return Err(InventoryLimits::exceeded());
+        }
+        records.sort_by_key(|record| record.seq);
+        Ok(Some(ListInventory {
+            list: list.clone(),
+            history: Uuid::nil(),
+            boundary: state.seq,
+            records,
+        }))
+    }
+
+    async fn clean_keys(
+        &self,
+        owner: Uuid,
+        absent: &[(String, Uuid)],
+        _keys: KeyStep,
+    ) -> DomainResult<()> {
+        let state = self.lock();
+        for (group, user) in absent {
+            let list = state.rows.iter().find(|((account, kind, _), record)| {
+                *account == owner
+                    && *kind == Kind::Projects
+                    && record.data.as_ref().and_then(group_of) == Some(group.as_str())
+            });
+            if list.is_none_or(|((_, _, list), _)| {
+                state.members.iter().any(|member| {
+                    member.owner == owner && member.list == *list && member.user == *user
+                })
+            }) {
+                return Err(DomainError::business_rule(
+                    "The list's memberships changed. Read the list again.",
+                    "LIST_MEMBERS_CHANGED",
+                ));
+            }
+        }
+        Ok(())
+    }
+
     async fn access(&self, user: Uuid, list: &str) -> DomainResult<Option<Access>> {
         let state = self.lock();
         if let Some(record) = state.project(user, list) {

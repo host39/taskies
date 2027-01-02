@@ -1,6 +1,7 @@
 //! Sharing a list, on the in-memory storage. `taskies-database` runs the same checks on
 //! `PostgreSQL`.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use serde_json::json;
@@ -9,6 +10,8 @@ use taskies_core::domains::sync::{Change, SyncService};
 use taskies_core::testing::MemoryRecords;
 use taskies_core::testing::e2ee::FixedVault;
 use taskies_core::testing::sharing::{SomeVaults, World};
+use taskies_core::{Kind, RecordRepository, Write};
+use taskies_crypto::MAX_GROUP_MEMBERS;
 use uuid::Uuid;
 
 async fn world() -> World {
@@ -130,4 +133,42 @@ async fn the_fiftieth_invitation_fits_but_the_next_is_refused() {
         sharing.members(owner, "home").await.expect("members").len(),
         51
     );
+}
+
+#[tokio::test]
+async fn cleanup_uses_key_holder_capacity_rather_than_the_active_member_limit() {
+    let owner = Uuid::from_u128(1);
+    let group = Uuid::from_u128(2).to_string();
+    let records = Arc::new(MemoryRecords::default());
+    let mut transaction = records.begin(owner).await.expect("begin");
+    transaction
+        .write(&[Write {
+            kind: Kind::Projects,
+            id: "list".to_owned(),
+            data: Some(json!({"group":group,"list":"list","shared":true})),
+            updated_at: 1,
+        }])
+        .await
+        .expect("list");
+    transaction.commit().await.expect("commit");
+
+    let sharing = SharingService::new(records, Arc::new(SomeVaults::default()));
+    let groups = [group.clone()];
+    let absent = (0..MAX_GROUP_MEMBERS)
+        .map(|id| Uuid::from_u128(10 + id as u128))
+        .collect();
+    let mut holders = HashMap::from([(group.clone(), absent)]);
+    sharing
+        .clean_keys(owner, &groups, &holders, KeyStep::new(()))
+        .await
+        .expect("all absent");
+    holders
+        .get_mut(&group)
+        .expect("group")
+        .push(Uuid::from_u128(1_000));
+    let oversized = sharing
+        .clean_keys(owner, &groups, &holders, KeyStep::new(()))
+        .await
+        .expect_err("too many key holders");
+    assert_eq!(oversized.code(), "VALIDATION_ERROR");
 }

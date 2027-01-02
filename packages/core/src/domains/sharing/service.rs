@@ -1,19 +1,21 @@
 //! Who is in a list, and who may change that.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 use std::time::Instant;
 
+use taskies_crypto::MAX_GROUP_MEMBERS;
 use taskies_domain::sync::INBOX_ID;
 use uuid::Uuid;
 
 use crate::domains::sharing::entities::{
-    Access, Invitation, MAX_INVITED_AS, MAX_MEMBERS, Member, Role,
+    Access, Invitation, ListInventory, MAX_INVITED_AS, MAX_MEMBERS, Member, Role,
 };
 use crate::domains::sharing::keys::KeyStep;
 use crate::domains::sharing::limit::InviteLimit;
-use crate::domains::sharing::private::group_of;
-use crate::domains::sharing::repository::{Joined, NewMember, ShareRepository};
+use crate::domains::sharing::private::{group_of, sealed_member_view};
+use crate::domains::sharing::repository::{InventoryLimits, Joined, NewMember, ShareRepository};
 use crate::domains::sync::Vaults;
 use crate::shared::errors::{DomainError, DomainResult};
 
@@ -38,6 +40,52 @@ impl SharingService {
             vaults,
             lookups: InviteLimit::default(),
         }
+    }
+
+    pub async fn inventory(&self, caller: Uuid, group: Uuid) -> DomainResult<ListInventory> {
+        let limits = InventoryLimits {
+            records: 1_000,
+            bytes: 1024 * 1024,
+        };
+        let mut inventory = self
+            .shares
+            .inventory(caller, group, limits)
+            .await?
+            .ok_or_else(|| DomainError::not_found("List group", group.to_string()))?;
+        let group = group.to_string();
+        for record in &mut inventory.records {
+            record.data = sealed_member_view(record.kind, &record.data, &group, &inventory.list)
+                .ok_or_else(|| {
+                    refused(
+                        "This list contains a record that cannot be verified.",
+                        "LIST_INVENTORY_INVALID",
+                    )
+                })?;
+        }
+        Ok(inventory)
+    }
+
+    pub async fn clean_keys(
+        &self,
+        caller: Uuid,
+        groups: &[String],
+        absent: &HashMap<String, Vec<Uuid>>,
+        keys: KeyStep,
+    ) -> DomainResult<()> {
+        let invalid = || DomainError::validation("The list key cleanup is invalid.");
+        if groups.is_empty() {
+            return Err(invalid());
+        }
+        let mut holders = Vec::new();
+        for group in groups {
+            let people = absent.get(group).ok_or_else(invalid)?;
+            // Former key holders can outnumber the list's current members.
+            if people.is_empty() || people.len() > MAX_GROUP_MEMBERS {
+                return Err(invalid());
+            }
+            holders.extend(people.iter().map(|person| (group.clone(), *person)));
+        }
+        self.shares.clean_keys(caller, &holders, keys).await
     }
 
     /// Everyone in a list, its owner first. Only the owner sees open invitations.

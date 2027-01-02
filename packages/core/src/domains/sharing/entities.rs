@@ -4,10 +4,29 @@ use std::str::FromStr;
 use serde_json::Value;
 use uuid::Uuid;
 
+use crate::domains::sync::Kind;
+
 /// Most people a list can be shared with, open invitations included.
 pub const MAX_MEMBERS: usize = 50;
 /// Longest username or email address an owner types, in characters.
 pub const MAX_INVITED_AS: usize = 254;
+
+#[derive(Debug)]
+pub struct InventoryRecord {
+    pub kind: Kind,
+    pub id: String,
+    pub seq: i64,
+    pub updated_at: i64,
+    pub data: Value,
+}
+
+#[derive(Debug)]
+pub struct ListInventory {
+    pub list: String,
+    pub history: Uuid,
+    pub boundary: i64,
+    pub records: Vec<InventoryRecord>,
+}
 
 /// What an account may do in a list.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

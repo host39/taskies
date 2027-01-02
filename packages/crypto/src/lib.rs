@@ -17,6 +17,7 @@ pub mod testing;
 #[cfg(test)]
 mod tests;
 
+pub use rsauth::MAX_MEMBERS as MAX_GROUP_MEMBERS;
 #[cfg(feature = "server")]
 pub use rsauth::vault::OsRandom;
 pub use rsauth::vault::{HeldGroup, KeyRing, Keys, RetiredKey, Trust, sealed_size};
