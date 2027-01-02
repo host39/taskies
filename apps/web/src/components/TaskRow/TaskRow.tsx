@@ -175,7 +175,12 @@ function useCompletionTick(task: Task, completion: ReturnType<typeof useCompleti
 
   const toggle = () => {
     if (pending.current) return;
-    if (task.completedAt !== null || reducedMotion() || completion.blocked > 0) {
+    if (
+      task.completedAt !== null ||
+      reducedMotion() ||
+      completion.blocked > 0 ||
+      (task.recurrence && !task.due)
+    ) {
       void completion.toggle();
       return;
     }
