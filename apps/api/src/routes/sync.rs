@@ -36,9 +36,11 @@ use crate::routes::sync::action::Action;
 pub const BODY_LIMIT: usize = 16 * 1024 * 1024;
 
 pub fn router() -> OpenApiRouter<AppState> {
-    OpenApiRouter::new()
-        .routes(routes!(status))
-        .routes(routes!(clear))
+    OpenApiRouter::new().routes(routes!(clear))
+}
+
+pub(super) fn status_route() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new().routes(routes!(status))
 }
 
 /// The routes with bodies of up to [`BODY_LIMIT`].
@@ -311,6 +313,7 @@ async fn paired_time(
 }
 
 /// The highest `seq` of the caller's records and how many live records each kind holds.
+/// Accepts an RSAuth read credential when the operator enables read credentials.
 #[utoipa::path(
     get,
     path = "/v1/sync/status",

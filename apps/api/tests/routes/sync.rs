@@ -6,7 +6,8 @@ use serde_json::{Value, json};
 use taskies_core::testing::e2ee::envelope;
 
 use crate::helpers::testing::{
-    app, call, create_managed_vault, paired_accounts, sign_up, sign_up_with_vault,
+    app, call, create_managed_vault, paired_accounts, read_credentials_app, sign_up,
+    sign_up_with_vault,
 };
 
 fn plain_label(id: &str, name: &str, updated_at: i64, base: Value) -> Value {
@@ -39,6 +40,96 @@ async fn needs_a_signed_in_caller() {
         assert_eq!(response.headers["www-authenticate"], "Bearer");
         assert!(response.body["requestId"].is_string());
     }
+}
+
+#[tokio::test]
+async fn read_credential_can_monitor_only_its_accounts_sync_status_until_revoked() {
+    let app = read_credentials_app().await;
+    let alice = sign_up_with_vault(&app, "alice").await;
+    let bob = sign_up_with_vault(&app, "bob").await;
+    for (session, changes) in [
+        (&alice, vec![label("l1", "Alice", 10, Value::Null)]),
+        (
+            &bob,
+            vec![
+                label("l1", "Bob", 10, Value::Null),
+                label("l2", "Bob's second label", 10, Value::Null),
+            ],
+        ),
+    ] {
+        let response = call(
+            &app,
+            "POST",
+            "/api/v1/sync",
+            Some(session),
+            Some(json!({ "push": changes })),
+        )
+        .await;
+        assert_eq!(response.status, StatusCode::OK);
+        assert_eq!(
+            response.body["accepted"]
+                .as_array()
+                .expect("accepted")
+                .len(),
+            changes.len()
+        );
+    }
+
+    let status_path = "/api/v1/sync/status";
+    let expected = json!({ "data": { "seq": 1, "counts": { "labels": 1 } } });
+    let existing = call(&app, "GET", status_path, Some(&alice), None).await;
+    assert_eq!(existing.status, StatusCode::OK);
+    assert_eq!(existing.body, expected);
+
+    let issued = call(
+        &app,
+        "POST",
+        "/api/auth/read-credentials",
+        Some(&alice),
+        Some(json!({ "name": "Sync monitor", "scopes": ["read"], "expiresInDays": 7 })),
+    )
+    .await;
+    assert_eq!(issued.status, StatusCode::CREATED, "{}", issued.body);
+    let credential = issued.body["data"]["token"].as_str().expect("credential");
+    let session_ended = call(&app, "POST", "/api/auth/logout", Some(&alice), None).await;
+    assert_eq!(session_ended.status, StatusCode::NO_CONTENT);
+    let ended_status = call(&app, "GET", status_path, Some(&alice), None).await;
+    assert_eq!(ended_status.status, StatusCode::UNAUTHORIZED);
+    let status = call(&app, "GET", status_path, Some(credential), None).await;
+    assert_eq!(status.status, StatusCode::OK);
+    assert_eq!(status.body, expected);
+
+    for (method, path, body) in [
+        ("POST", status_path, Some(json!({}))),
+        ("POST", "/api/v1/sync", Some(json!({}))),
+        (
+            "DELETE",
+            "/api/v1/records",
+            Some(json!({ "confirm": true })),
+        ),
+        ("GET", "/api/auth/vault", None),
+        ("GET", "/api/auth/sharing/groups", None),
+    ] {
+        let denied = call(&app, method, path, Some(credential), body).await;
+        assert_eq!(denied.status, StatusCode::UNAUTHORIZED, "{method} {path}");
+    }
+    let still_intact = call(&app, "GET", status_path, Some(credential), None).await;
+    assert_eq!(still_intact.body, expected);
+
+    let revoked = call(
+        &app,
+        "DELETE",
+        "/api/auth/read-credentials/current",
+        Some(credential),
+        None,
+    )
+    .await;
+    assert_eq!(revoked.status, StatusCode::NO_CONTENT);
+    let denied = call(&app, "GET", status_path, Some(credential), None).await;
+    assert_eq!(denied.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(denied.body["code"], "UNAUTHORIZED");
+    assert_eq!(denied.headers["www-authenticate"], "Bearer");
+    assert!(denied.body["requestId"].is_string());
 }
 
 #[tokio::test]

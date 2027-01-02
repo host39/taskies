@@ -39,6 +39,12 @@ pub fn member_view(kind: Kind, data: &Value) -> Option<Value> {
     Some(data)
 }
 
+pub fn sealed_member_view(kind: Kind, data: &Value, group: &str, list: &str) -> Option<Value> {
+    let member = member_view(kind, data)?;
+    let shared = taskies_crypto::parse_shared(&member).ok()?;
+    (shared.group == group && shared.list == list).then_some(member)
+}
+
 /// What the owner's account stores of a member's change: the known fields, with the owner's
 /// private ones as they were, so a member can neither read, change nor clear them. `None` for data
 /// that is not a record of a list.

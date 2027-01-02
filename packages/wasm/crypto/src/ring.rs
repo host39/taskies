@@ -1,3 +1,5 @@
+mod evidence;
+
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -56,6 +58,8 @@ struct Request<'a> {
 struct Rotated {
     rotation: Rotation,
     header: Header,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ring: Option<String>,
 }
 
 #[wasm_bindgen]
@@ -540,7 +544,11 @@ impl ListKeys {
                 server.as_deref(),
             )
             .map_err(thrown)?;
-        write(&Rotated { rotation, header })
+        write(&Rotated {
+            rotation,
+            header,
+            ring: None,
+        })
     }
 
     #[wasm_bindgen(js_name = enableEndToEnd)]
@@ -561,9 +569,14 @@ impl ListKeys {
                 &self.ring,
             )
             .map_err(thrown)?;
+        let ring = closing
+            .ring
+            .seal(&mut system, &keys, closing.identity.account())
+            .map_err(thrown)?;
         write(&Rotated {
             rotation: closing.rotation,
             header: closing.header,
+            ring: Some(ring),
         })
     }
 

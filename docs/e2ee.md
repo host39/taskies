@@ -119,6 +119,14 @@ After a device completes a sync that began with the new list key, it keeps its c
 
 The MCP client and Copilot plugin read list key changes together in one paged RSAuth round. A hosted tool call discards the open key ring and records when it finishes. The grant keeps the checked list bindings and sharing revision, so the next call can verify the lists again before reading records.
 
+### Verified List Copies and Approved Checkpoints
+
+On a joined list, open the sharing dialog, expand **List Cache**, and choose **Save Verified Copy** while the list is synced. Taskies stores account-sealed evidence of the exact accepted encrypted record versions. **Repair Local Cache** can restore missing tasks and sections from those verified versions. It preserves current records, pending edits, and other lists. If the inventory is incomplete, differs from the verified copy, or belongs to a different restore history, Taskies leaves the cache as it was.
+
+For an end-to-end encrypted shared list, the owner can **Prepare Approved Checkpoint** and give the text directly to a member. The member must have joined the list, opened its project on the receiving device and verified the owner's sharing code. The member selects **Use an Approved Checkpoint** and pastes the current copy received from the owner. RSAuth checks the approval against the current sharing keys. Taskies restores missing rows only after every requested row matches the approved inventory. The checkpoint contains sealed evidence and does not grant access or contain a backup of the task contents. The same encrypted versions must still be available from the server. An updated list may need a new checkpoint.
+
+The inventory supports up to 1,000 records and 1 MiB of stored records and metadata per list. Use ordinary sync if access has changed, the list exceeds the limit, or it is no longer possible to verify a copy.
+
 ## Switching Rules
 
 Changing **Who Can Open My Data** changes vault access, with key rotation when moving to **Only My Devices**. Sync uses sealed records in both directions. Keep a recovery method before closing server access. CalDAV, WebDAV and DAVx⁵ have their own storage and transport rules. Taskies requires server access in its Taskies accounts before it permits a plain calendar account to coexist on the same device.

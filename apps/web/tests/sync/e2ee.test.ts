@@ -17,6 +17,7 @@ import {
   isEnvelope,
   isSealedFile,
   isShared,
+  ListKeys,
   listGroup,
   type NewVault,
   openFile,
@@ -1759,6 +1760,47 @@ describe("a server that lies", () => {
       await expect(groups.ensureOwnedLists(["new-list"])).rejects.toThrow("cannot be reached");
     } finally {
       server.fetch = fetch;
+    }
+  }, 25_000);
+
+  test("closing server access preserves the checked group ring if sync is interrupted", async () => {
+    const server = new Server();
+    const keys = testKeys();
+    const laptop = await device(live(server), keys);
+    const group = listGroup(server.sharing.user, "shared");
+    await laptop.sync.run(laptop.id);
+    const groupKey = (await laptop.sync.groups(laptop.id)).writing(group).kid;
+
+    const fetch = server.fetch;
+    let rotated = false;
+    server.fetch = async (url, init) => {
+      const { pathname } = new URL(url);
+      if (rotated && pathname === "/api/auth/sharing/groups") {
+        return refusal(503, "SHARING_UNAVAILABLE");
+      }
+      const response = await fetch(url, init);
+      if (pathname === "/api/auth/vault/rotate" && response.ok) rotated = true;
+      return response;
+    };
+
+    await enable(laptop);
+    const saved = readState(laptop.sync.account(laptop.id)?.state);
+    expect(open(server)).toBe("end_to_end");
+    expect(saved.ring).toBeDefined();
+    const sharing = server.sharing.state;
+    if (!sharing) throw new Error("Missing sharing state after rotation");
+    const ring = ListKeys.open(
+      keys.read(),
+      server.sharing.user,
+      "end_to_end",
+      sharing,
+      0,
+      saved.ring
+    );
+    try {
+      expect(ring.key(group, groupKey).kid).toBe(groupKey);
+    } finally {
+      ring.free();
     }
   }, 25_000);
 

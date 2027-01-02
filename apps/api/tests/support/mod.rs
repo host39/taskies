@@ -115,19 +115,24 @@ pub(crate) fn test_key() -> String {
 
 /// rsauth on in-memory fakes, with open registration after the first (setup) account.
 pub(crate) async fn auth() -> RsAuth {
-    auth_with_registration(Signups::Open).await
+    auth_with_registration(Signups::Open, false).await
 }
 
 pub(crate) async fn closed_registration_app() -> Router {
-    app_on(config(), auth_with_registration(Signups::Off).await)
+    app_on(config(), auth_with_registration(Signups::Off, false).await)
 }
 
-async fn auth_with_registration(registration: Signups) -> RsAuth {
+pub(crate) async fn read_credentials_app() -> Router {
+    app_on(config(), auth_with_registration(Signups::Open, true).await)
+}
+
+async fn auth_with_registration(registration: Signups, read_credentials: bool) -> RsAuth {
     let config = AuthConfig::builder()
         .public_url(PUBLIC_URL)
         .setup_token(SETUP)
         .opaque_setup(Fakes::SETUP)
         .registration(registration)
+        .read_credentials(read_credentials)
         .build()
         .expect("valid auth config");
     // Group creation verifies the vault proof produced by the real RSAuth client.

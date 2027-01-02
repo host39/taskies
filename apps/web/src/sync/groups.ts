@@ -12,10 +12,11 @@ import {
   sharingTrustSchema,
   userResponseSchema,
 } from "@rsauth/contracts";
-import { apiRoutes, type CleanListKeysRequest } from "@taskies/contracts";
+import { apiRoutes, type CleanListKeysRequest, listInventoryBodySchema } from "@taskies/contracts";
 import type { Project } from "@taskies/wasm";
 import {
   type Access,
+  type ApprovedRecordCheckpoint,
   combineGroupPages,
   type Familiarity,
   isShared,
@@ -29,10 +30,13 @@ import {
   loadCrypto,
   openPart,
   type PublicKey,
+  type RecordEvidence,
+  type RecordSnapshotScope,
   type Replacement,
   type RetiredKey,
   type SharingState,
   type SharingUpdate,
+  type SnapshotRow,
   type VaultHeader,
 } from "@taskies/wasm/crypto";
 import type { ListInvitation } from "@web/sync/shares";
@@ -96,6 +100,15 @@ export class SharingRoutes extends AuthRoutes {
       position = rest;
       query = `from=${rest.from}&past=${rest.past}`;
     }
+  }
+
+  async inventory(input: VaultInput, group: string) {
+    return (
+      await parsed(
+        await this.send(input, apiRoutes.listInventory(group), "GET"),
+        listInventoryBodySchema
+      )
+    ).data;
   }
 
   async people(input: VaultInput, accounts: string[]) {
@@ -469,6 +482,44 @@ export class Groups {
   admitRecord(id: string, kid: string): DataKey {
     if (this.offline) throw this.offline;
     return this.lists.admit(id, kid);
+  }
+
+  async inventory(group: string) {
+    this.requireGroup(group);
+    if (this.offline) throw this.offline;
+    return this.routes.inventory(this.input, group);
+  }
+
+  saveRecordSnapshot(
+    scope: RecordSnapshotScope,
+    previous: RecordEvidence | undefined,
+    records: SnapshotRow[]
+  ): string {
+    this.requireGroup(scope.group);
+    return this.lists.saveRecordSnapshot(scope, previous, records);
+  }
+
+  verifyRecordRepair(scope: RecordSnapshotScope, sealed: string, records: SnapshotRow[]) {
+    this.requireGroup(scope.group);
+    return this.lists.verifyRecordRepair(scope, sealed, records);
+  }
+
+  approveRecordCheckpoint(scope: RecordSnapshotScope, sealed: string) {
+    this.requireGroup(scope.group);
+    return this.lists.approveRecordCheckpoint(scope, sealed);
+  }
+
+  async verifyApprovedRecordCheckpoint(
+    scope: RecordSnapshotScope,
+    checkpoint: ApprovedRecordCheckpoint,
+    records: SnapshotRow[]
+  ) {
+    this.requireGroup(scope.group);
+    const publisher = await this.person(checkpoint.approval.publisher);
+    if (publisher?.familiarity !== "verified") {
+      throw new GroupError("Compare the owner's sharing code before using their checkpoint.");
+    }
+    return this.lists.verifyApprovedRecordCheckpoint(scope, checkpoint, records);
   }
 
   beforeRecords(owned: string[]): void {
