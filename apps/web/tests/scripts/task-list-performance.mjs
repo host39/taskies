@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { createRsbuild } from "@rsbuild/core";
-import { check, withPage } from "../support/browser.mjs";
+import { check, withPage } from "#web-test/support/browser";
 
 const [url, size, only, mode] = process.argv.slice(2);
 const count = Number(size ?? (url ? 1000 : 320));

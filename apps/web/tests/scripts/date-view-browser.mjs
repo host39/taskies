@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { createRsbuild } from "@rsbuild/core";
-import { check, withPage } from "../support/browser.mjs";
+import { check, withPage } from "#web-test/support/browser";
 
 const preview = await createRsbuild({
   cwd: fileURLToPath(new URL("../../", import.meta.url)),
