@@ -99,18 +99,47 @@ export function toForm(recurrence: Recurrence | null, due: string): RepeatForm {
   };
 }
 
-/** The recurrence the fields describe, for a task due on `due`. */
-export function toRecurrence(form: RepeatForm, due: string): Recurrence {
+function writeDays(form: RepeatForm, due: string, previous: Map<string, string>, rule: string[]) {
+  if (form.frequency === "WEEKLY") {
+    const original = previous.get("BYDAY");
+    const days = WEEKDAYS.map((day) => day.code).filter((code) => form.weekdays.includes(code));
+    if (original && original === days.join(",")) rule.push(`BYDAY=${original}`);
+    else if (days.length && !(days.length === 1 && days[0] === weekday(due))) {
+      rule.push(`BYDAY=${days.join(",")}`);
+    }
+  } else if (form.frequency === "MONTHLY") {
+    if (form.monthly !== monthDay(previous)) {
+      if (form.monthly) rule.push(form.monthly);
+      return;
+    }
+    const byMonthDay = previous.get("BYMONTHDAY");
+    const byDay = previous.get("BYDAY");
+    if (byMonthDay) rule.push(`BYMONTHDAY=${byMonthDay}`);
+    if (byDay) rule.push(`BYDAY=${byDay}`);
+  } else {
+    const byDay = previous.get("BYDAY");
+    if (byDay) rule.push(`BYDAY=${byDay}`);
+  }
+}
+
+/** The recurrence the fields describe, including imported parts absent from the form. */
+export function toRecurrence(
+  form: RepeatForm,
+  due: string,
+  original: Recurrence | null = null
+): Recurrence {
+  const existing = parts(original?.rule ?? "");
+  const previous = existing.get("FREQ") === form.frequency ? existing : new Map<string, string>();
   const rule = [`FREQ=${form.frequency}`];
-  if (form.ends === "until" && form.until) rule.push(`UNTIL=${form.until.replaceAll("-", "")}`);
+  const weekStart = previous.get("WKST");
+  if (weekStart) rule.push(`WKST=${weekStart}`);
+  if (form.ends === "until" && form.until) {
+    const time = existing.get("UNTIL")?.slice(8) ?? "";
+    rule.push(`UNTIL=${form.until.replaceAll("-", "")}${time}`);
+  }
   if (form.ends === "count") rule.push(`COUNT=${Math.max(1, Math.floor(form.count))}`);
   if (form.interval > 1) rule.push(`INTERVAL=${Math.floor(form.interval)}`);
-  if (form.frequency === "WEEKLY") {
-    const days = WEEKDAYS.map((day) => day.code).filter((code) => form.weekdays.includes(code));
-    const own = days.length === 1 && days[0] === weekday(due);
-    if (days.length && !own) rule.push(`BYDAY=${days.join(",")}`);
-  }
-  if (form.frequency === "MONTHLY" && form.monthly) rule.push(form.monthly);
+  writeDays(form, due, previous, rule);
   return { rule: rule.join(";"), fromCompletion: form.fromCompletion };
 }
 
