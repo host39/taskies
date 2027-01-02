@@ -22,7 +22,7 @@ import {
   unsynced,
 } from "@web/sync/caldav";
 import { Sync } from "@web/sync/engine";
-import type { Outgoing, RunInput } from "@web/sync/types";
+import type { Fetch, Outgoing, RunInput } from "@web/sync/types";
 import { Workspace } from "@web/workspace/workspace";
 
 beforeAll(async () => {
@@ -107,7 +107,7 @@ function on(method: string, path: string, answer: (call: Call) => Response, matc
 }
 
 // The live Sync engine reserves a wire UID for a new task before it writes anything.
-const newTaskPut = /^\/cal\/tasks\/([a-f0-9-]{36})\.ics$/;
+const newTaskPut = /^\/cal\/(?:tasks|home)\/([a-f0-9-]{36})\.ics$/;
 const createRemoteTask: Route = ({ method, url, headers, body }) => {
   const uid = newTaskPut.exec(new URL(url).pathname)?.[1];
   if (method !== "PUT" || !uid || headers.get("if-none-match") !== "*") return;
@@ -198,6 +198,20 @@ function input(changes: Outgoing[], tasks: Task[] = []): RunInput {
     snapshot: snapshot(tasks),
     now: NOW,
   };
+}
+
+async function runCalendar(fetcher: Fetch, request: RunInput) {
+  const adapter = new CaldavAdapter(fetcher);
+  const current = () => true;
+  const planned = await adapter.run(request, current);
+  if (!planned.followUp) return planned;
+  const before = readState(request.account.state).reserved?.entries ?? [];
+  const after = readState(planned.state).reserved?.entries ?? [];
+  if (after.length <= before.length) return planned;
+  return adapter.run(
+    { ...request, account: { ...request.account, state: planned.state } },
+    current
+  );
 }
 
 const local = () =>
@@ -574,18 +588,19 @@ describe("CalDAV adapter", () => {
         );
       const { fetcher, calls } = davServer([
         on("PROPFIND", "/cal/tasks/", () => multistatus(PROPS)),
+        on("REPORT", "/cal/tasks/", () => multistatus(MULTIGET), "calendar-multiget"),
         on("PROPFIND", "/cal/home/", () => other(PROPS)),
         on("REPORT", "/cal/home/", () => other(REPORT), "sync-collection"),
         on("REPORT", "/cal/home/", () => other(MULTIGET), "calendar-multiget"),
         on("DELETE", "/cal/tasks/remote-1.ics", () => new Response(null, { status: 204 })),
-        on("PUT", "/cal/tasks/local-1.ics", () => new Response(null, { status: 201 })),
+        createRemoteTask,
       ]);
-      const output = await new CaldavAdapter(fetcher).run(run);
+      const output = await runCalendar(fetcher, run);
       expect(
         calls
           .filter((call) => ["PUT", "DELETE"].includes(call.method))
           .map((call) => new URL(call.url).pathname)
-      ).toEqual(["/cal/tasks/local-1.ics"]);
+      ).toEqual([expect.stringMatching(newTaskPut)]);
       expect(output.done).toEqual([outgoing(local()).entry.id]);
       expect(output.warnings.join(" ")).toMatch(/Chores.*Home/);
       expect(output.remote.tasks?.put ?? []).toEqual([]);
@@ -606,7 +621,7 @@ describe("CalDAV adapter", () => {
       run.account = { ...stored, state: output.state };
       run.changes = [blocked];
       for (let attempt = 0; attempt < 2; attempt++) {
-        const retry = await new CaldavAdapter(after.fetcher).run(run);
+        const retry = await runCalendar(after.fetcher, run);
         expect(retry.done).toEqual([]);
         expect(retry.warnings.join(" ")).toContain("stays queued");
         expect(retry.remote.tasks).toBeUndefined();
@@ -744,7 +759,7 @@ describe("CalDAV adapter", () => {
       on("REPORT", "/cal/tasks/", () => duplicate(REPORT), "sync-collection"),
       on("REPORT", "/cal/tasks/", () => duplicate(MULTIGET), "calendar-multiget"),
     ]);
-    await expect(new CaldavAdapter(fetcher).run(input([]), () => true)).rejects.toThrow("same UID");
+    await expect(runCalendar(fetcher, input([]))).rejects.toThrow("same UID");
     expect(calls.filter(({ method }) => ["PUT", "DELETE"].includes(method))).toEqual([]);
   });
 
@@ -767,9 +782,7 @@ describe("CalDAV adapter", () => {
           "calendar-multiget"
         ),
       ]);
-      await expect(new CaldavAdapter(fetcher).run(input([]))).rejects.toThrow(
-        "incomplete calendar update"
-      );
+      await expect(runCalendar(fetcher, input([]))).rejects.toThrow("incomplete calendar update");
     }
   );
 
@@ -806,9 +819,9 @@ describe("CalDAV adapter", () => {
         "calendar-multiget"
       ),
     ]);
-    const output = await new CaldavAdapter(fetcher).run(run);
+    const output = await runCalendar(fetcher, run);
     expect(output.warnings.join(" ")).toContain("Chores");
-    expect(readState(output.state).calendars[0]).toEqual(calendars[0]);
+    expect(readState(output.state).calendars[0]).toMatchObject(calendars[0]);
     expect(output.remote.tasks?.put?.[0]?.projectId).toBe("home");
     expect(output.done).toEqual([]);
     expect(calls.some(({ method }) => method === "PUT")).toBe(false);
@@ -841,7 +854,7 @@ describe("CalDAV adapter", () => {
     ]);
     const warn = rs.spyOn(console, "warn").mockImplementation(() => {});
     try {
-      const output = await new CaldavAdapter(fetcher).run(run);
+      const output = await runCalendar(fetcher, run);
       const warning = output.warnings.join(" ");
       expect(warning).toContain("Could not sync Chores");
       expect(warning).toContain(String(status));
@@ -861,7 +874,7 @@ describe("CalDAV adapter", () => {
         kind: "http",
         status,
       });
-      expect(readState(output.state).calendars[0]).toEqual(calendars[0]);
+      expect(readState(output.state).calendars[0]).toMatchObject(calendars[0]);
       expect(output.remote.tasks?.put?.[0]?.projectId).toBe("home");
       expect(output.remote.tasks?.delete).toBeUndefined();
       expect(output.done).toEqual([]);
@@ -875,7 +888,7 @@ describe("CalDAV adapter", () => {
     const { fetcher } = davServer([
       on("PROPFIND", "/cal/tasks/", () => new Response("private DAV reply", { status: 410 })),
     ]);
-    await expect(new CaldavAdapter(fetcher).run(input([]))).rejects.toThrow(
+    await expect(runCalendar(fetcher, input([]))).rejects.toThrow(
       "The task list is no longer available on the server (HTTP 410). Use Stop Syncing"
     );
   });
@@ -964,19 +977,15 @@ describe("CalDAV adapter", () => {
       on("PROPFIND", "/cal/tasks/", () => multistatus(PROPS)),
       on("REPORT", "/cal/tasks/", () => multistatus(REPORT), "sync-collection"),
       on("REPORT", "/cal/tasks/", () => multistatus(MULTIGET), "calendar-multiget"),
-      on(
-        "PUT",
-        "/cal/tasks/local-1.ics",
-        () => new Response(null, { status: 201, headers: { etag: '"e2"' } })
-      ),
+      createRemoteTask,
     ]);
     const task = local();
-    const output = await new CaldavAdapter(fetcher).run(input([outgoing(task)], [task]));
+    const output = await runCalendar(fetcher, input([outgoing(task)], [task]));
 
     expect(calls[0]?.headers.get("authorization")).toBe(`Basic ${btoa("sam:app-password")}`);
     expect(calls[0]?.headers.get("depth")).toBe("0");
     expect(output.remote.tasks?.put?.map((row) => [row.id, row.title, row.projectId])).toEqual([
-      ["remote-1", "Call the plumber", "work"],
+      [expect.any(String), "Call the plumber", "work"],
     ]);
     const put = calls.find((call) => call.method === "PUT");
     expect(put?.headers.get("if-none-match")).toBe("*");
@@ -984,10 +993,15 @@ describe("CalDAV adapter", () => {
     expect(output.done).toEqual([syncKey("c1", "tasks", "local-1")]);
     const [calendar] = (output.state as CaldavState).calendars;
     expect(calendar?.state.syncToken).toBe("t2");
-    expect(Object.keys(calendar?.state.items ?? {}).sort()).toEqual([
-      "/cal/tasks/local-1.ics",
-      "/cal/tasks/remote-1.ics",
-    ]);
+    const href = new URL(put?.url ?? "").pathname;
+    expect(href).toMatch(newTaskPut);
+    expect(calendar?.identities?.bindings).toEqual(
+      expect.arrayContaining([
+        { href, uid: newTaskPut.exec(href)?.[1], id: task.id },
+        { href: "/cal/tasks/remote-1.ics", uid: "remote-1", id: output.remote.tasks?.put?.[0]?.id },
+      ])
+    );
+    expect(output.remote.tasks?.put?.[0]?.id).not.toBe("remote-1");
   });
 
   test("a newer server copy settles a pending change in the pull and is not overwritten", async () => {
@@ -1003,6 +1017,10 @@ describe("CalDAV adapter", () => {
           {
             projectId: "work",
             name: "Chores",
+            identities: {
+              version: 1,
+              bindings: [{ href: "/cal/tasks/remote-1.ics", uid: "remote-1", id: "local-remote" }],
+            },
             state: {
               ...newSyncState("/cal/tasks/"),
               items: {
@@ -1021,16 +1039,16 @@ describe("CalDAV adapter", () => {
     ]);
     const edited = createTask(
       { projectId: "work", title: "Mine", notes: "", due: null, order: 0 },
-      "remote-1",
+      "local-remote",
       NOW
     );
-    const output = await new CaldavAdapter(fetcher).run({
+    const output = await runCalendar(fetcher, {
       ...input([outgoing(edited)], [edited]),
       account: stored,
     });
     expect(calls.some((call) => call.method === "PUT")).toBe(false);
     expect(output.remote.tasks?.put?.map((row) => row.title)).toEqual(["Plumber called"]);
-    expect(output.done).toEqual([syncKey("c1", "tasks", "remote-1")]);
+    expect(output.done).toEqual([syncKey("c1", "tasks", "local-remote")]);
   });
 
   test("a 412 fetches the server copy and the later change wins", async () => {
@@ -1041,6 +1059,10 @@ describe("CalDAV adapter", () => {
           {
             projectId: "work",
             name: "Chores",
+            identities: {
+              version: 1,
+              bindings: [{ href: "/cal/tasks/remote-1.ics", uid: "remote-1", id: "local-remote" }],
+            },
             state: {
               ...newSyncState("/cal/tasks/"),
               ctag: "c2",
@@ -1069,16 +1091,16 @@ describe("CalDAV adapter", () => {
     const edited = {
       ...createTask(
         { projectId: "work", title: "Mine", notes: "", due: null, order: 0 },
-        "remote-1",
+        "local-remote",
         NOW
       ),
     };
-    const output = await new CaldavAdapter(fetcher).run({
+    const output = await runCalendar(fetcher, {
       ...input([outgoing(edited)], [edited]),
       account: stored,
     });
     expect(output.remote.tasks?.put?.map((row) => row.title)).toEqual(["Plumber called"]);
-    expect(output.done).toEqual([syncKey("c1", "tasks", "remote-1")]);
+    expect(output.done).toEqual([syncKey("c1", "tasks", "local-remote")]);
   });
 
   test.each([true, false])(
@@ -1141,25 +1163,36 @@ describe("CalDAV adapter", () => {
         on("GET", href, () => new Response(stored, { status: 200, headers: { etag: etag() } })),
       ]);
       const adapter = new CaldavAdapter(fetcher);
-      const first = { ...local(), id: "remote-1", title: "Create locally" };
-      const created = await adapter.run(input([outgoing(first)], [first]));
+      const first = { ...local(), title: "Create locally" };
+      const initial = input([outgoing(first)], [first]);
+      initial.account.state = {
+        ...readState(initial.account.state),
+        reserved: { version: 1, entries: [{ id: first.id, uid: "remote-1", projectId: "work" }] },
+      };
+      const created = await adapter.run(initial, () => true);
       expect(calls.find(({ method }) => method === "PUT")?.headers.get("if-none-match")).toBe("*");
 
       const second = { ...first, updatedAt: NOW + 60_000, title: "Edit existing locally" };
-      const updated = await adapter.run({
-        ...input([outgoing(second)], [second]),
-        account: { ...account(), state: created.state },
-      });
+      const updated = await adapter.run(
+        {
+          ...input([outgoing(second)], [second]),
+          account: { ...account(), state: created.state },
+        },
+        () => true
+      );
       expect(calls.filter(({ method }) => method === "PUT")[1]?.headers.get("if-match")).toBe(
         '"rev-1"'
       );
       expect(readState(updated.state).calendars[0]?.state.items[href]?.etag).toBe("");
 
       const third = { ...second, updatedAt: NOW + 120_000, title: "Edit from stale local base" };
-      const outcome = await adapter.run({
-        ...input([outgoing(third)], [third]),
-        account: { ...account(), state: updated.state },
-      });
+      const outcome = await adapter.run(
+        {
+          ...input([outgoing(third)], [third]),
+          account: { ...account(), state: updated.state },
+        },
+        () => true
+      );
       const stalePut = calls.filter(({ method }) => method === "PUT")[2];
       expect(stored, `third PUT If-Match: ${stalePut?.headers.get("if-match")}`).toContain(
         "SUMMARY:Concurrent server edit"
@@ -1175,10 +1208,13 @@ describe("CalDAV adapter", () => {
 
         rehydrating = true;
         const newer = { ...third, updatedAt: Date.UTC(2031, 0, 1) };
-        const retry = await adapter.run({
-          ...input([outgoing(newer)], [newer]),
-          account: { ...account(), state: outcome.state },
-        });
+        const retry = await adapter.run(
+          {
+            ...input([outgoing(newer)], [newer]),
+            account: { ...account(), state: outcome.state },
+          },
+          () => true
+        );
         expect(calls.filter(({ method }) => method === "PUT")[2]?.headers.get("if-match")).toBe(
           '"rev-3"'
         );
@@ -1196,11 +1232,15 @@ describe("CalDAV adapter", () => {
       calendar.state.syncToken = "t2";
       calendar.state.ctag = "c2";
       calendar.state.items["/cal/tasks/remote-1.ics"] = { etag, taskId: "remote-1", ics: VTODO };
+      calendar.identities = {
+        version: 1,
+        bindings: [{ href: "/cal/tasks/remote-1.ics", uid: "remote-1", id: "local-remote" }],
+      };
       const { fetcher, calls } = davServer([
         on("PROPFIND", "/cal/tasks/", () => multistatus(PROPS)),
       ]);
-      const output = await new CaldavAdapter(fetcher).run({
-        ...input([outgoing(null, "remote-1")]),
+      const output = await runCalendar(fetcher, {
+        ...input([outgoing(null, "local-remote")]),
         account: stored,
       });
       expect(calls.map(({ method }) => method)).toEqual(["PROPFIND"]);
@@ -1221,6 +1261,10 @@ describe("CalDAV adapter", () => {
           {
             projectId: "work",
             name: "Chores",
+            identities: {
+              version: 1,
+              bindings: [{ href: "/cal/tasks/remote-1.ics", uid: "remote-1", id: "local-remote" }],
+            },
             state: {
               ...newSyncState("/cal/tasks/"),
               items: {
@@ -1238,8 +1282,8 @@ describe("CalDAV adapter", () => {
       ...snapshot(),
       projects: snapshot().projects.map((p) => ({ ...p, account: undefined })),
     };
-    const output = await new CaldavAdapter(fetcher).run({
-      ...input([outgoing(null, "remote-1")]),
+    const output = await runCalendar(fetcher, {
+      ...input([outgoing(null, "local-remote")]),
       account: stored,
       snapshot: moved,
     });
@@ -1301,7 +1345,7 @@ describe("CalDAV adapter", () => {
     const { fetcher } = davServer([
       on("PROPFIND", "/cal/tasks/", () => new Response("", { status: 401 })),
     ]);
-    await expect(new CaldavAdapter(fetcher).run(input([]))).rejects.toMatchObject({
+    await expect(runCalendar(fetcher, input([]))).rejects.toMatchObject({
       status: "signedOut",
     });
   });
@@ -1338,7 +1382,8 @@ describe("CalDAV adapter", () => {
         on("PROPPATCH", "/cal/tasks/", () => multistatus(applied)),
         check(),
       ]);
-      const output = await new CaldavAdapter(fetcher).run(
+      const output = await runCalendar(
+        fetcher,
         edited({ name: "Chores", color: "grey" }, { name: "Home & Garden", color: "blue" })
       );
       const patch = calls.find((call) => call.method === "PROPPATCH");
@@ -1354,7 +1399,8 @@ describe("CalDAV adapter", () => {
         on("PROPPATCH", "/cal/tasks/", () => multistatus(applied)),
         check(),
       ]);
-      await new CaldavAdapter(fetcher).run(
+      await runCalendar(
+        fetcher,
         edited({ name: "Chores", color: "grey" }, { name: "Chores", color: "red" })
       );
       const patch = calls.find((call) => call.method === "PROPPATCH");
@@ -1362,7 +1408,8 @@ describe("CalDAV adapter", () => {
       expect(patch?.body).toContain("#DB4035FF");
 
       const quiet = davServer([check()]);
-      await new CaldavAdapter(quiet.fetcher).run(
+      await runCalendar(
+        quiet.fetcher,
         edited({ name: "Chores", color: "red" }, { name: "Chores", color: "red" })
       );
       expect(quiet.calls.some((call) => call.method === "PROPPATCH")).toBe(false);
@@ -1370,7 +1417,8 @@ describe("CalDAV adapter", () => {
 
     test("a picked calendar keeps its colour; the project's colour becomes the start", async () => {
       const { calls, fetcher } = davServer([check()]);
-      const output = await new CaldavAdapter(fetcher).run(
+      const output = await runCalendar(
+        fetcher,
         edited({ name: "Chores" }, { name: "Chores", color: "teal" })
       );
       expect(calls.some((call) => call.method === "PROPPATCH")).toBe(false);
@@ -1385,7 +1433,8 @@ describe("CalDAV adapter", () => {
         on("PROPPATCH", "/cal/tasks/", () => multistatus(refused)),
         check(),
       ]);
-      const output = await new CaldavAdapter(fetcher).run(
+      const output = await runCalendar(
+        fetcher,
         edited({ name: "Chores", color: "grey" }, { name: "Errands", color: "grey" })
       );
       expect(output.warnings.join(" ")).toContain(
@@ -1399,7 +1448,8 @@ describe("CalDAV adapter", () => {
         on("PROPPATCH", "/cal/tasks/", () => new Response("down", { status: 503 })),
         check(),
       ]);
-      const output = await new CaldavAdapter(fetcher).run(
+      const output = await runCalendar(
+        fetcher,
         edited({ name: "Chores", color: "grey" }, { name: "Errands", color: "grey" })
       );
       expect(output.warnings.join(" ")).toContain("It is tried again at the next sync.");
@@ -1444,11 +1494,7 @@ describe("CalDAV adapter", () => {
     const lists = () => [
       on("PROPFIND", "/cal/home/", () => multistatus(NEW_PROPS)),
       on("REPORT", "/cal/home/", () => multistatus(EMPTY), "sync-collection"),
-      on(
-        "PUT",
-        "/cal/home/rake.ics",
-        () => new Response(null, { status: 201, headers: { etag: '"r1"' } })
-      ),
+      createRemoteTask,
     ];
 
     test("a project that joins the account gets a calendar and its tasks go up", async () => {
@@ -1456,7 +1502,7 @@ describe("CalDAV adapter", () => {
         on("MKCALENDAR", "/cal/home/", () => new Response(null, { status: 201 })),
         ...lists(),
       ]);
-      const output = await new CaldavAdapter(fetcher).run(joined("/cal/"));
+      const output = await runCalendar(fetcher, joined("/cal/"));
 
       const made = calls.find((call) => call.method === "MKCALENDAR");
       expect(made?.url).toBe("https://dav.example.com/cal/home/");
@@ -1474,9 +1520,7 @@ describe("CalDAV adapter", () => {
 
     test("a missing home stops calendar creation before any request", async () => {
       const { calls, fetcher } = davServer([]);
-      await expect(new CaldavAdapter(fetcher).run(joined())).rejects.toThrow(
-        "calendar home is missing"
-      );
+      await expect(runCalendar(fetcher, joined())).rejects.toThrow("calendar home is missing");
       expect(calls).toEqual([]);
     });
 
@@ -1485,7 +1529,7 @@ describe("CalDAV adapter", () => {
         on("MKCALENDAR", "/cal/home/", () => new Response(null, { status: 405 })),
         ...lists(),
       ]);
-      const output = await new CaldavAdapter(fetcher).run(joined("/cal/"));
+      const output = await runCalendar(fetcher, joined("/cal/"));
       expect(calls.some((call) => call.method === "PUT")).toBe(true);
       expect(readState(output.state).calendars.map((calendar) => calendar.projectId)).toContain(
         "home"
@@ -1497,7 +1541,7 @@ describe("CalDAV adapter", () => {
       const { calls, fetcher } = davServer([
         on("MKCALENDAR", "/cal/home/", () => new Response(refused, { status: 403 })),
       ]);
-      const output = await new CaldavAdapter(fetcher).run(joined("/cal/"));
+      const output = await runCalendar(fetcher, joined("/cal/"));
       expect(calls.some((call) => call.method === "PUT")).toBe(false);
       expect(output.done).not.toContain(syncKey("c1", "tasks", "rake"));
       expect(output.warnings.join(" ")).toContain(
@@ -1520,6 +1564,7 @@ describe("CalDAV adapter", () => {
 
 describe("CalDAV reminder ownership", () => {
   const href = "/cal/tasks/remote-1.ics";
+  const uid = "remote-1";
   const display = (minutes: number, description: string) =>
     [
       "BEGIN:VALARM",
@@ -1554,7 +1599,7 @@ describe("CalDAV reminder ownership", () => {
         "calendar-multiget"
       ),
     ]);
-    const result = await new CaldavAdapter(fetcher).run(input([]));
+    const result = await runCalendar(fetcher, input([]));
     const pulled = result.remote.tasks?.put?.[0];
     if (!pulled) throw new Error("Missing calendar task");
     const task: Task = {
@@ -1562,10 +1607,6 @@ describe("CalDAV reminder ownership", () => {
       updatedAt: NOW,
       reminders: localReminders,
       reminderMode: "nonstop",
-    };
-    readState(result.state).calendars[0].identities = {
-      version: 1,
-      bindings: [{ href, id: task.id, uid: task.id }],
     };
     return {
       ...input([outgoing(task)], [task]),
@@ -1605,7 +1646,7 @@ describe("CalDAV reminder ownership", () => {
     delete stored.alarms;
     expect(delivery(task, initial.account)).toBe(task);
     const { calls, fetcher } = davServer([on("PROPFIND", "/cal/tasks/", () => multistatus(PROPS))]);
-    const output = await new CaldavAdapter(fetcher).run({
+    const output = await runCalendar(fetcher, {
       ...initial,
       changes: [],
       snapshot: snapshot([task]),
@@ -1656,17 +1697,17 @@ describe("CalDAV reminder ownership", () => {
     stored.state.items[otherHref] = {
       ...item,
       taskId: other.id,
-      ics: item.ics.replace(task.id, other.id),
+      ics: item.ics.replace(uid, other.id),
     };
     stored.identities?.bindings.push({ href: otherHref, id: other.id, uid: other.id });
     stored.alarms = [
-      { href, etag: '"old"', taskId: task.id, reminders: [{ kind: "atDue" }] },
+      { href, etag: '"old"', taskId: uid, reminders: [{ kind: "atDue" }] },
       { href: otherHref, etag: item.etag, taskId: other.id, reminders: [imported] },
     ];
     expect(delivery(task, initial.account)).toBe(task);
     expect(delivery(other, initial.account).reminders).toEqual([imported]);
     const { fetcher } = davServer([on("PROPFIND", "/cal/tasks/", () => multistatus(PROPS))]);
-    const output = await new CaldavAdapter(fetcher).run({
+    const output = await runCalendar(fetcher, {
       ...initial,
       changes: [],
       snapshot: snapshot([task, other]),
@@ -1683,7 +1724,7 @@ describe("CalDAV reminder ownership", () => {
     const task = { ...initial.snapshot.tasks[0], reminders: [] };
     expect(delivery(task, initial.account)).toBe(task);
     const { fetcher } = davServer([on("PROPFIND", "/cal/tasks/", () => multistatus(PROPS))]);
-    const output = await new CaldavAdapter(fetcher).run({
+    const output = await runCalendar(fetcher, {
       ...initial,
       changes: [],
       snapshot: snapshot([task]),
@@ -1698,13 +1739,14 @@ describe("CalDAV reminder ownership", () => {
     const [stored] = readState(initial.account.state).calendars;
     const task = { ...initial.snapshot.tasks[0], reminders: [] };
     delete stored.identities;
-    expect(delivery(task, initial.account)).toBe(task);
+    const matchingWireUid = { ...task, id: uid };
+    expect(delivery(matchingWireUid, initial.account)).toBe(matchingWireUid);
   });
 
   test("a held duplicate UID cannot add a calendar alarm to a private task", async () => {
     const initial = await copy();
     const task = { ...initial.snapshot.tasks[0], reminders: [{ kind: "atDue" } as const] };
-    const state = { ...readState(initial.account.state), ambiguous: [task.id] };
+    const state = { ...readState(initial.account.state), ambiguous: [uid] };
     expect(delivery(task, { ...initial.account, state })).toBe(task);
     expect(delivery(task, initial.account).reminders).toEqual([imported, ...task.reminders]);
   });
@@ -1742,7 +1784,7 @@ describe("CalDAV reminder ownership", () => {
         "calendar-multiget"
       ),
     ]);
-    const output = await new CaldavAdapter(fetcher).run({
+    const output = await runCalendar(fetcher, {
       ...initial,
       changes: [],
       snapshot: snapshot([task]),
@@ -1774,7 +1816,7 @@ describe("CalDAV reminder ownership", () => {
         "calendar-multiget"
       ),
     ]);
-    const output = await new CaldavAdapter(fetcher).run(initial);
+    const output = await runCalendar(fetcher, initial);
     expect(output.remote.tasks?.put?.[0]).toMatchObject({
       reminders: localReminders,
       reminderMode: "nonstop",
@@ -1803,7 +1845,7 @@ describe("CalDAV reminder ownership", () => {
       ),
       on("GET", href, () => new Response(newer, { headers: { etag: '"e2"' } })),
     ]);
-    const output = await new CaldavAdapter(fetcher).run({
+    const output = await runCalendar(fetcher, {
       ...initial,
       changes: [pending],
       snapshot: snapshot([task]),
@@ -1830,7 +1872,7 @@ describe("CalDAV reminder ownership", () => {
   test("an outbox entry without explicit trigger edits never writes a VALARM", async () => {
     const initial = await copy();
     const { calls, fetcher } = davServer([on("PROPFIND", "/cal/tasks/", () => multistatus(PROPS))]);
-    const output = await new CaldavAdapter(fetcher).run(initial);
+    const output = await runCalendar(fetcher, initial);
     expect(calls.map(({ method }) => method)).toEqual(["PROPFIND"]);
     expect(output.done).toEqual([initial.changes[0].entry.id]);
     expect(readState(output.state).calendars[0].state.items[href].ics).toBe(original);
@@ -1865,7 +1907,7 @@ describe("CalDAV reminder ownership", () => {
         ),
         on("GET", href, () => new Response(changed, { headers: { etag: '"e2"' } })),
       ]);
-      const output = await new CaldavAdapter(fetcher).run({
+      const output = await runCalendar(fetcher, {
         ...initial,
         changes: [outgoing(task)],
         snapshot: snapshot([task]),
@@ -1908,7 +1950,7 @@ describe("CalDAV reminder ownership", () => {
           ),
           on("GET", href, () => new Response(calendar(expected), { headers: { etag: '"e2"' } })),
         ]);
-        const output = await new CaldavAdapter(fetcher).run({
+        const output = await runCalendar(fetcher, {
           ...initial,
           changes: [outgoing(task)],
           snapshot: snapshot([task]),
@@ -2153,14 +2195,21 @@ describe("CalDAV moves between two calendars", () => {
       expect(writes[1].headers.get("if-match")).toBe('"e1"');
       expect(server.destination()?.body).toContain("X-KEEP:opaque");
       expect(outbox).toEqual([]);
-      const read = await new CaldavAdapter(server.fetcher).run({
+      const read = await runCalendar(server.fetcher, {
         ...input([]),
         account: lists(false, true),
         snapshot: { ...server.before, tasks: [] },
       });
       expect(read.remote.tasks?.put).toMatchObject([
-        { id: "remote-1", projectId: "home", title: "Changed during move" },
+        { projectId: "home", title: "Changed during move" },
       ]);
+      const id = read.remote.tasks?.put?.[0]?.id;
+      expect(id).toEqual(expect.any(String));
+      expect(id).not.toBe("remote-1");
+      expect(
+        readState(read.state).calendars.find(({ projectId }) => projectId === "home")?.identities
+          ?.bindings
+      ).toContainEqual(expect.objectContaining({ id, uid: "remote-1" }));
     });
   }
 
@@ -2642,7 +2691,7 @@ test.each(["confirmed", "unconfirmed", "paginated"])(
       ),
       on("REPORT", "/cal/tasks/", () => multistatus(first), "sync-collection"),
     ]);
-    const run = new CaldavAdapter(fetcher).run(request, () => true);
+    const run = runCalendar(fetcher, request);
     if (scenario === "unconfirmed") {
       await expect(run).rejects.toThrow("did not confirm");
       return;

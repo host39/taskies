@@ -118,7 +118,7 @@ export type RunOutput = {
 export type CurrentChange = (entry: OutboxEntry) => boolean;
 
 export interface Adapter {
-  run(input: RunInput, current?: CurrentChange): Promise<RunOutput>;
+  run(input: RunInput, current: CurrentChange): Promise<RunOutput>;
   /** Remove a verified original only if every source revision is still current. */
   retire?(input: RunInput): Promise<boolean>;
   /** Attachment files, for backends that store them (Taskies); CalDAV keeps them local. */
