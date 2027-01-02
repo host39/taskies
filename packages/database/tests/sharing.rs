@@ -326,7 +326,7 @@ async fn concurrent_pushes_into_each_others_lists_all_arrive(pool: PgPool) {
                 let synced = sync_after_contention(&sync, first, cursor, &[]).await;
                 cursor = synced.cursor;
                 seen.extend(synced.pull.into_iter().map(|record| record.id));
-                tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+                tokio::time::sleep(Duration::from_millis(2)).await;
             }
             seen
         })
@@ -344,7 +344,7 @@ async fn concurrent_pushes_into_each_others_lists_all_arrive(pool: PgPool) {
     for push in pushes {
         assert_eq!(push.await.expect("joined").accepted.len(), 1);
     }
-    let seen = tokio::time::timeout(std::time::Duration::from_secs(20), watcher)
+    let seen = tokio::time::timeout(Duration::from_secs(20), watcher)
         .await
         .expect("everything arrived")
         .expect("joined");
@@ -498,7 +498,7 @@ async fn the_key_step_runs_before_the_account_lock(pool: PgPool) {
             .await
     });
 
-    tokio::time::timeout(std::time::Duration::from_secs(5), waiting)
+    tokio::time::timeout(Duration::from_secs(5), waiting)
         .await
         .expect("key step while owner lock is held")
         .expect("key step ran");
@@ -597,7 +597,7 @@ async fn a_replaced_key_waits_for_the_sync_and_the_other_way_round(pool: PgPool)
     let mut update =
         Box::pin(sqlx::query("UPDATE group_version SET version = 2").execute(&mut *rotation));
     assert!(
-        tokio::time::timeout(std::time::Duration::from_millis(100), &mut update)
+        tokio::time::timeout(Duration::from_millis(100), &mut update)
             .await
             .is_err()
     );
@@ -606,7 +606,7 @@ async fn a_replaced_key_waits_for_the_sync_and_the_other_way_round(pool: PgPool)
 
     let mut waiting_sync = Box::pin(records.begin_shared(owner, &groups));
     assert!(
-        tokio::time::timeout(std::time::Duration::from_millis(100), &mut waiting_sync)
+        tokio::time::timeout(Duration::from_millis(100), &mut waiting_sync)
             .await
             .is_err()
     );
