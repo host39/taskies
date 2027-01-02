@@ -126,6 +126,7 @@ The bridge has the same powers as the person's session: an AI client that runs i
 | Auth | `Authorization: Bearer <access token>` from its own [sign-in](#sign-in); `401` with `WWW-Authenticate: Bearer resource_metadata="<url>/.well-known/oauth-protected-resource/mcp"` without a valid one |
 | Other methods | `405`: there is no GET stream and no MCP session, so a request never depends on an earlier one |
 | Origin | A request to `/mcp` with an `Origin` header is refused (`403`) unless the origin is listed, so web pages cannot reach it through a person's browser |
+| Share | Each account can have 16 requests open, from all its AI clients together. One more gets `429` |
 
 Notifications (`notifications/initialized`) get `202`.
 
@@ -142,7 +143,7 @@ Notifications (`notifications/initialized`) get `202`.
 
 The HTTP listener accepts up to 1,024 connections and waits 10 seconds for headers. The request deadline is 60 seconds for sign-in and 180 seconds for MCP. Each visitor address has a budget of ten sign-in attempts, refilled over 15 minutes. A proxy setup needs [trusted addresses on both services](./deployment-container.md#mcp) so that other visitors keep their own budgets.
 
-The hosted server runs one tool at a time. Each call reads up to 32 MiB of API response bodies in total, including vault, sharing and sync responses. This limits the input. Parsed records and the tool’s working copy use additional memory. A call releases the records and group keys on completion, cancellation or timeout. The next tool pulls again. The grant keeps the sharing revision and checked list ownership. For larger accounts, use the [stdio transport](#stdio).
+The hosted server runs one tool at a time, and accounts take turns. An account has one call in line for the tool, and its other calls wait behind that one. Every other account gets at most one turn before each of them. Each call reads up to 32 MiB of API response bodies in total, including vault, sharing and sync responses. This limits the input. Parsed records and the tool’s working copy use additional memory. A call releases the records and group keys on completion, cancellation or timeout. The next tool pulls again. The grant keeps the sharing revision and checked list ownership. For larger accounts, use the [stdio transport](#stdio).
 
 For accounts the API can open, the connector requests a fresh key for each tool through `POST /api/auth/vault/open`. It checks the key against the vault and the connection’s original key ID, then drops the current and retired keys with the call. A reset, a different key ID or a switch to **Only My Devices** ends the connection at the next tool call or token refresh.
 

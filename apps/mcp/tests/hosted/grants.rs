@@ -76,8 +76,8 @@ fn waiting_codes_are_bounded_per_account() {
         .expect("another account");
 }
 
-pub(crate) fn connected(authority: &Authority) -> Tokens {
-    let code = authority.approve(waiting("alice")).0.expect("room");
+pub(crate) fn connected(authority: &Authority, account: &str) -> Tokens {
+    let code = authority.approve(waiting(account)).0.expect("room");
     redeem(authority, &code)
 }
 
@@ -96,7 +96,7 @@ fn redeem(authority: &Authority, code: &str) -> Tokens {
 #[tokio::test(start_paused = true)]
 async fn refresh_rechecks_idle_time_after_the_session_check() {
     let authority = Authority::default();
-    let tokens = connected(&authority);
+    let tokens = connected(&authority, "alice");
     tokio::time::advance(IDLE - Duration::from_secs(1)).await;
     assert!(authority.holder(&tokens.refresh).is_ok());
     tokio::time::advance(Duration::from_secs(1)).await;
@@ -109,7 +109,7 @@ async fn refresh_rechecks_idle_time_after_the_session_check() {
 #[tokio::test(start_paused = true)]
 async fn idle_connections_end_before_the_session_check() {
     let authority = Authority::default();
-    let tokens = connected(&authority);
+    let tokens = connected(&authority, "alice");
     tokio::time::advance(IDLE).await;
     let Err(ended) = authority.holder(&tokens.refresh) else {
         panic!("idle connection must end");
@@ -121,7 +121,7 @@ async fn idle_connections_end_before_the_session_check() {
 #[tokio::test(start_paused = true)]
 async fn access_cannot_revive_an_idle_connection() {
     let authority = Authority::default();
-    let tokens = connected(&authority);
+    let tokens = connected(&authority, "alice");
     tokio::time::advance(IDLE).await;
     let Err(ended) = authority.grant(&tokens.access) else {
         panic!("idle connection must end");
