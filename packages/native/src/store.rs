@@ -10,8 +10,9 @@
 pub(crate) mod credentials;
 
 use std::collections::{BTreeMap, HashSet};
+use std::fmt;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
@@ -167,7 +168,15 @@ pub struct DeviceRecords {
     credentials_message: Option<String>,
 }
 
-#[derive(Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+impl fmt::Debug for DeviceRecords {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.debug_struct("DeviceRecords")
+            .field("credentials_locked", &self.credentials_locked)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum ReadScope {
     #[default]
@@ -179,6 +188,12 @@ pub enum ReadScope {
 #[derive(Clone)]
 pub struct Store {
     connection: Arc<Mutex<Connection>>,
+}
+
+impl fmt::Debug for Store {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.debug_struct("Store").finish_non_exhaustive()
+    }
 }
 
 // Android keeps app-private rows until the keyring confirms durable writes. Check in
@@ -277,7 +292,7 @@ impl Store {
         // SQLite rolls back an open transaction when it is dropped.
         self.connection
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Keep the workspace, outbox and account boundaries usable while the OS store is locked.

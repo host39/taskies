@@ -23,7 +23,7 @@ done
 installed_app=false
 installed_tests=false
 # Invoked by the EXIT trap.
-# shellcheck disable=SC2329
+# shellcheck disable=SC2317,SC2329
 cleanup() {
   if "$installed_tests"; then adb uninstall "$tests" >/dev/null || true; fi
   if "$installed_app"; then adb uninstall "$app" >/dev/null || true; fi

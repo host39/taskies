@@ -1,5 +1,6 @@
 //! Temporary plaintext is created only when a person opens a file in another app.
 
+use std::fmt;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -18,6 +19,12 @@ const MAX_BYTES: usize = 25 * 1024 * 1024;
 pub struct Opened {
     dir: TempDir,
     pub path: PathBuf,
+}
+
+impl fmt::Debug for Opened {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.debug_struct("Opened").finish_non_exhaustive()
+    }
 }
 
 impl Opened {
