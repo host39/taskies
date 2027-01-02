@@ -575,7 +575,7 @@ export class Reminders {
     }
     if (action === "complete") {
       const currentRing = this.ringing.get(taskId);
-      const completed = await this.workspace.completeReminder(
+      const completed = await this.workspace.completeOccurrence(
         taskId,
         queuedOccurrence ?? undefined
       );
