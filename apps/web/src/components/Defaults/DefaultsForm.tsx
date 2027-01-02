@@ -1,4 +1,5 @@
 import type { Recurrence, TaskDefaults, TimeDefault } from "@taskies/wasm";
+import { fieldLimits } from "@taskies/wasm";
 import { Dialog } from "@web/components/Dialog/Dialog";
 import { LabelPicker } from "@web/components/Pickers/LabelPicker";
 import { ReminderList } from "@web/components/Reminders/RemindersEditor";
@@ -352,11 +353,12 @@ function Days({ value, onChange }: { value: number; onChange: (days: number) => 
           inputMode="numeric"
           className="pref-input"
           min={0}
-          max={3650}
+          max={fieldLimits().defaultDays}
           value={value}
           onChange={(event) => {
             const days = Number(event.target.value);
-            if (Number.isFinite(days) && days >= 0 && days <= 3650) onChange(days);
+            if (Number.isFinite(days) && days >= 0 && days <= fieldLimits().defaultDays)
+              onChange(days);
           }}
         />
       }
@@ -443,7 +445,7 @@ function Notes({
         className="text-field min-h-20 resize-y"
         placeholder="Text every new task starts with"
         value={text}
-        maxLength={2000}
+        maxLength={fieldLimits().taskNotes}
         onChange={(event) => setText(event.target.value)}
         onBlur={() => {
           if (text !== value) onSave(text);

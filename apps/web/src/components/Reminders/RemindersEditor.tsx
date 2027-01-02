@@ -1,4 +1,4 @@
-import { type Due, firstRings, type Reminder, type ReminderMode } from "@taskies/wasm";
+import { type Due, fieldLimits, firstRings, type Reminder, type ReminderMode } from "@taskies/wasm";
 import { DateTimeReminders } from "@web/components/Reminders/DateTimeReminders";
 import { RingNote, useRingAccess } from "@web/components/Reminders/RingAccess";
 import { useUi } from "@web/components/Shell/ui";
@@ -21,9 +21,6 @@ const FIXED: readonly { kind: "atStart" | "atDue" | "overdue"; label: string }[]
   { kind: "atDue", label: "When due" },
   { kind: "overdue", label: "When overdue" },
 ];
-
-/** The longest "before due" offset: 30 days, in minutes. */
-const MAX_MINUTES = 43200;
 
 /** A reminder in words: "When due", "2 hours before due". */
 export function reminderText(reminder: Reminder): string {
@@ -73,7 +70,10 @@ export function toggled(reminders: Reminder[], reminder: Reminder): Reminder[] {
 
 /** `reminders` with a "before due" offset added (once; the offset is capped at 30 days). */
 export function addBefore(reminders: Reminder[], minutes: number): Reminder[] {
-  const next: Reminder = { kind: "beforeDue", minutes: Math.min(minutes, MAX_MINUTES) };
+  const next: Reminder = {
+    kind: "beforeDue",
+    minutes: Math.min(minutes, fieldLimits().beforeDueMinutes),
+  };
   return reminders.some((item) => sameReminder(item, next)) ? reminders : [...reminders, next];
 }
 
@@ -237,7 +237,7 @@ function AddBefore({ onAdd }: { onAdd: (minutes: number) => void }) {
         aria-label="Reminder amount"
         className="chip w-16 max-md:h-12 max-md:w-full max-md:rounded-xl max-md:text-base"
         min={1}
-        max={999}
+        max={Math.floor(fieldLimits().beforeDueMinutes / unit)}
         value={amount}
         onChange={(event) => setAmount(Math.max(1, Math.floor(Number(event.target.value) || 1)))}
       />

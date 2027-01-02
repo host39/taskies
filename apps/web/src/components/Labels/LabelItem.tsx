@@ -1,4 +1,5 @@
 import type { Label } from "@taskies/wasm";
+import { fieldLimits } from "@taskies/wasm";
 import { ConfirmDialog } from "@web/components/Dialog/ConfirmDialog";
 import { Menu } from "@web/components/Menu/Menu";
 import { ColorDialog } from "@web/components/Pickers/ColorDialog";
@@ -40,7 +41,7 @@ export function LabelItem({ label, count }: LabelItemProps) {
             autoFocus
             aria-label="Label name"
             className="text-field py-1.5"
-            maxLength={60}
+            maxLength={fieldLimits().title}
             {...rename.input}
           />
         </form>

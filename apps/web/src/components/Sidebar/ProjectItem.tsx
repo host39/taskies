@@ -1,6 +1,7 @@
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import type { Project } from "@taskies/wasm";
+import { fieldLimits } from "@taskies/wasm";
 import { useDragging } from "@web/components/Drag/useDragging";
 import { useRename } from "@web/components/Rename/useRename";
 import { toggleCollapsed } from "@web/components/Shell/collapsed";
@@ -67,7 +68,7 @@ export function ProjectItem({ project, count, depth, subprojects, collapsed }: P
             autoFocus
             aria-label="Project name"
             className="text-field py-1.5"
-            maxLength={120}
+            maxLength={fieldLimits().title}
             {...rename.input}
           />
         </form>

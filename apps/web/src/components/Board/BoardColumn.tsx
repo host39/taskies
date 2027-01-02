@@ -1,6 +1,7 @@
 import { useDroppable } from "@dnd-kit/core";
 import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import type { Column, Section, Task } from "@taskies/wasm";
+import { fieldLimits } from "@taskies/wasm";
 import { BoardCard } from "@web/components/Board/BoardCard";
 import { ErrorBoundary } from "@web/components/Error/ErrorBoundary";
 import { Menu, type MenuItem } from "@web/components/Menu/Menu";
@@ -196,7 +197,7 @@ function SectionTitle({
         autoFocus
         aria-label="Section name"
         className="text-field py-1 font-bold"
-        maxLength={120}
+        maxLength={fieldLimits().title}
         {...rename.input}
       />
     </form>

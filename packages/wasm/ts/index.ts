@@ -201,6 +201,22 @@ export function planHabit(
   return wasm.planHabit(schedules, completed, today);
 }
 
+type FieldLimits = Readonly<{
+  title: number;
+  taskNotes: number;
+  timeEntryNote: number;
+  beforeDueMinutes: number;
+  defaultDays: number;
+  recurrenceNumber: number;
+}>;
+
+let limits: FieldLimits | undefined;
+
+export function fieldLimits(): FieldLimits {
+  limits ??= Object.freeze(wasm.fieldLimits() as FieldLimits);
+  return limits;
+}
+
 export function syncPushBodyLimit(): number {
   return wasm.syncPushBodyLimit();
 }

@@ -21,7 +21,7 @@ pub(crate) fn check_source_id(id: &str) -> Result<(), crate::DomainError> {
     Ok(())
 }
 
-/// Longest title, in characters, for tasks and projects.
+/// Maximum characters in a task title or a project, section, label, or filter name.
 pub const MAX_TITLE: usize = 500;
 
 /// Trims a title and checks that it is not empty and not too long.

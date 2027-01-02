@@ -50,6 +50,20 @@ fn millis(now: f64) -> i64 {
     now as i64
 }
 
+#[wasm_bindgen(js_name = fieldLimits)]
+pub fn field_limits() -> Result<JsValue, JsError> {
+    use taskies_domain::{commands, defaults, model};
+
+    write(&serde_json::json!({
+        "title": commands::MAX_TITLE,
+        "taskNotes": commands::MAX_NOTES,
+        "timeEntryNote": time::MAX_NOTE,
+        "beforeDueMinutes": model::MAX_BEFORE,
+        "defaultDays": defaults::MAX_DAYS,
+        "recurrenceNumber": recurrence::MAX_NUMBER,
+    }))
+}
+
 #[wasm_bindgen(js_name = syncPushBodyLimit)]
 pub fn sync_push_body_limit() -> usize {
     sync::PUSH_BODY_LIMIT

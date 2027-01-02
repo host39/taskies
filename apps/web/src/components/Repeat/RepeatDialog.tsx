@@ -1,4 +1,10 @@
-import { describeRecurrence, parseRrule, type Recurrence, recurrencePresets } from "@taskies/wasm";
+import {
+  describeRecurrence,
+  fieldLimits,
+  parseRrule,
+  type Recurrence,
+  recurrencePresets,
+} from "@taskies/wasm";
 import { Dialog } from "@web/components/Dialog/Dialog";
 import { message } from "@web/components/Shell/ui";
 import { addDays } from "@web/views/dates";
@@ -80,7 +86,7 @@ function Fields({ value, due, onSave, onClose }: Omit<RepeatDialogProps, "open">
           id={ids.interval}
           type="number"
           min={1}
-          max={10000}
+          max={fieldLimits().recurrenceNumber}
           data-autofocus
           className="text-field w-20"
           value={form.interval}
@@ -207,7 +213,7 @@ function Fields({ value, due, onSave, onClose }: Omit<RepeatDialogProps, "open">
             id={ids.count}
             type="number"
             min={1}
-            max={10000}
+            max={fieldLimits().recurrenceNumber}
             className="text-field w-20 py-1"
             disabled={form.ends !== "count"}
             value={form.count}
