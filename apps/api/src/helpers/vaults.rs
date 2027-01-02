@@ -5,7 +5,7 @@ use std::fmt;
 
 use async_trait::async_trait;
 use rsauth::vault::{
-    Access, Caller, GroupState, KeyRing, Keys, Trust, to_group, to_keys, to_sharing,
+    Access, Caller, GroupState, KeyRing, Keys, Trust, VaultError, to_group, to_keys, to_sharing,
 };
 use rsauth::{AuthError, AuthResult, GroupId, JobSharing, JobVault, RsAuth, UserId, VaultStatus};
 use sqlx::{PgConnection, Postgres, Transaction};
@@ -49,7 +49,7 @@ impl AuthVaults {
         let access = Access::Server;
         let (identity, mut trust) = to_sharing(&sharing.get().await?)
             .open(keys, &vault.user().to_string(), 0, access)
-            .map_err(|_| AuthError::ServerKeyLost)?;
+            .map_err(|error| job_key_error("identity", &error))?;
         let mut answers = Vec::new();
         for id in ids {
             if let Some(group) = private_group(&sharing, id).await? {
@@ -64,12 +64,28 @@ impl AuthVaults {
         let _ = ring.begin(access, &trust);
         let refused = ring
             .retry(caller, &mut trust, answers)
-            .map_err(|_| AuthError::ServerKeyLost)?;
+            .map_err(|error| job_key_error("group-ring", &error))?;
         for (group, error) in refused {
             tracing::warn!(group, %error, "api.vault.milestones.group-refused");
         }
         Ok((ring, trust))
     }
+}
+
+fn job_key_error(stage: &'static str, error: &VaultError) -> AuthError {
+    let cause = match error {
+        VaultError::Invalid(_) => "invalid_format",
+        VaultError::UnknownScheme(_)
+        | VaultError::UnknownVaultScheme(_)
+        | VaultError::UnknownAlgorithm(_) => "unsupported_format",
+        VaultError::OtherKey => "key_mismatch",
+        VaultError::Damaged => "damaged",
+        VaultError::Seal => "invalid_seal",
+        VaultError::Restored | VaultError::Rollback => "stale_state",
+        _ => "key_unavailable",
+    };
+    tracing::warn!(stage, cause, "api.vault.milestones.key-unavailable");
+    AuthError::ServerKeyLost
 }
 
 async fn private_group(sharing: &JobSharing<'_>, id: GroupId) -> AuthResult<Option<GroupState>> {
@@ -121,7 +137,8 @@ impl Vaults for AuthVaults {
                 UserId::from(user),
                 "Milestones paired records",
                 async move |vault| {
-                    let keys = to_keys(vault.key()).map_err(|_| AuthError::ServerKeyLost)?;
+                    let keys = to_keys(vault.key())
+                        .map_err(|error| job_key_error("account-key", &error))?;
                     let (ring, trust) = self.private_lists(vault, &keys, groups).await?;
                     let locked: BTreeSet<_> = ring
                         .groups()
