@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { RsbuildPlugin } from "@rsbuild/core";
-import routes from "../src/routes/path";
+import routes from "#route-paths";
 
 /** Files above this size are saved for offline use when the app first asks for them. */
 const PRECACHE_LIMIT = 4 * 1024 * 1024;
