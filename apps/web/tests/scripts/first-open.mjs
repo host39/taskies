@@ -1,7 +1,7 @@
 // Measure the page that opens in a fresh profile. The service worker's separate
 // requests to prepare the rest of the app for offline use do not block this screen.
 import assert from "node:assert/strict";
-import { check, withPage } from "../support/browser.mjs";
+import { check, withPage } from "#web-test/support/browser";
 
 const origin = new URL(process.argv[2]);
 assert.equal(origin.hostname, "127.0.0.1");

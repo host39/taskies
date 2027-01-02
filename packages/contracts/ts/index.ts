@@ -19,9 +19,14 @@ import type { ListInventoryRecord } from "@contracts/generated/ListInventoryReco
 import type { ListInvitation } from "@contracts/generated/ListInvitation";
 import type { ListMember } from "@contracts/generated/ListMember";
 import type { MemberRoleRequest } from "@contracts/generated/MemberRoleRequest";
+import type { PairedDeletionTarget } from "@contracts/generated/PairedDeletionTarget";
+import type { PairedPlanningFields } from "@contracts/generated/PairedPlanningFields";
 import type { PairedTaskCompletion } from "@contracts/generated/PairedTaskCompletion";
 import type { PairedTaskCreate } from "@contracts/generated/PairedTaskCreate";
+import type { PairedTaskDelete } from "@contracts/generated/PairedTaskDelete";
+import type { PairedTaskLink } from "@contracts/generated/PairedTaskLink";
 import type { PairedTaskNotes } from "@contracts/generated/PairedTaskNotes";
+import type { PairedTaskPlanning } from "@contracts/generated/PairedTaskPlanning";
 import type { PairedTaskTitle } from "@contracts/generated/PairedTaskTitle";
 import type { PairedTimeSnapshot } from "@contracts/generated/PairedTimeSnapshot";
 import type { PushChange } from "@contracts/generated/PushChange";
@@ -42,11 +47,6 @@ import type { SyncResponse } from "@contracts/generated/SyncResponse";
 import type { SyncStatus } from "@contracts/generated/SyncStatus";
 import type { UploadedAttachment } from "@contracts/generated/UploadedAttachment";
 import { z } from "zod";
-import type { PairedDeletionTarget } from "./generated/PairedDeletionTarget";
-import type { PairedPlanningFields } from "./generated/PairedPlanningFields";
-import type { PairedTaskDelete } from "./generated/PairedTaskDelete";
-import type { PairedTaskLink } from "./generated/PairedTaskLink";
-import type { PairedTaskPlanning } from "./generated/PairedTaskPlanning";
 
 export type { AcceptedChange } from "@contracts/generated/AcceptedChange";
 export type { BackupInfo } from "@contracts/generated/BackupInfo";
@@ -68,10 +68,15 @@ export type { ListInvitation } from "@contracts/generated/ListInvitation";
 export type { ListMember } from "@contracts/generated/ListMember";
 export type { ListResponse } from "@contracts/generated/ListResponse";
 export type { MemberRoleRequest } from "@contracts/generated/MemberRoleRequest";
+export type { PairedDeletionTarget } from "@contracts/generated/PairedDeletionTarget";
 export type { PairedLabelRequest } from "@contracts/generated/PairedLabelRequest";
+export type { PairedPlanningFields } from "@contracts/generated/PairedPlanningFields";
 export type { PairedTaskCompletion } from "@contracts/generated/PairedTaskCompletion";
 export type { PairedTaskCreate } from "@contracts/generated/PairedTaskCreate";
+export type { PairedTaskDelete } from "@contracts/generated/PairedTaskDelete";
+export type { PairedTaskLink } from "@contracts/generated/PairedTaskLink";
 export type { PairedTaskNotes } from "@contracts/generated/PairedTaskNotes";
+export type { PairedTaskPlanning } from "@contracts/generated/PairedTaskPlanning";
 export type { PairedTaskTitle } from "@contracts/generated/PairedTaskTitle";
 export type { PairedTimeRequest } from "@contracts/generated/PairedTimeRequest";
 export type { PairedTimeSnapshot } from "@contracts/generated/PairedTimeSnapshot";
@@ -92,11 +97,6 @@ export type { SyncRequest } from "@contracts/generated/SyncRequest";
 export type { SyncResponse } from "@contracts/generated/SyncResponse";
 export type { SyncStatus } from "@contracts/generated/SyncStatus";
 export type { UploadedAttachment } from "@contracts/generated/UploadedAttachment";
-export type { PairedDeletionTarget } from "./generated/PairedDeletionTarget";
-export type { PairedPlanningFields } from "./generated/PairedPlanningFields";
-export type { PairedTaskDelete } from "./generated/PairedTaskDelete";
-export type { PairedTaskLink } from "./generated/PairedTaskLink";
-export type { PairedTaskPlanning } from "./generated/PairedTaskPlanning";
 
 export const rootResponseSchema = z.object({
   status: z.string(),

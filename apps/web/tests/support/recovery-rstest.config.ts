@@ -1,5 +1,5 @@
 import { defineConfig } from "@rstest/core";
-import base from "../../rstest.config";
+import base from "#rstest";
 
 export default defineConfig({
   ...base,

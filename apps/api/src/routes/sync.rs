@@ -381,7 +381,7 @@ fn to_change(change: PushChange) -> Change {
 /// Adds display names for joined lists. The sync has already committed, so a directory
 /// lookup failure can only omit names from this response.
 async fn with_share_names(state: &AppState, synced: Synced<RawData>) -> SyncResponse {
-    let names = super::sharing::names(
+    let names = crate::routes::sharing::names(
         state,
         synced
             .shares

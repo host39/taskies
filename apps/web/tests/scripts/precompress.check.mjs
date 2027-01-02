@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { brotliDecompressSync, gunzipSync } from "node:zlib";
-import { precompress } from "../../scripts/precompress.mjs";
+import { precompress } from "#web-scripts/precompress";
 
 test("precompresses only published assets and keeps their original bytes", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "taskies-precompress-"));

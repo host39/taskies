@@ -6,7 +6,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, join } from "node:path";
 import { createChallenge, pbkdf2, verifySolution } from "altcha/lib";
-import { check, withPage } from "../../support/browser.mjs";
+import { check, withPage } from "#web-test/support/browser";
 
 const dist = new URL("../../../dist/", import.meta.url);
 const token = "disposable-browser-recovery-proof";

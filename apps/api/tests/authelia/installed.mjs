@@ -2,7 +2,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { login } from "./portal.mjs";
+import { login } from "#api-test/authelia/portal";
 
 const [work, portFile] = process.argv.slice(2);
 const accounts = new Map([

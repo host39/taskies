@@ -56,6 +56,9 @@ importers:
 
   apps/apk:
     devDependencies:
+      '@taskies/wasm':
+        specifier: workspace:*
+        version: link:../../packages/wasm
       '@tauri-apps/cli':
         specifier: ^2.13.1
         version: 2.13.1

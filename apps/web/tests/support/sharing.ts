@@ -14,7 +14,7 @@ import type {
 } from "@rsauth/contracts";
 import { apiRoutes, type CleanListKeysRequest } from "@taskies/contracts";
 import type { SharingState, SharingUpdate, VaultHeader } from "@taskies/wasm/crypto";
-import { USER } from "./vault";
+import { USER } from "@test/vault";
 
 type Signed = { header: string; signature: string };
 type Positioned<T> = { value: T; position: number };

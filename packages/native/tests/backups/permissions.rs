@@ -10,7 +10,7 @@ fn replacing_a_backup_keeps_the_file_private() {
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))
                 .expect("set permissive mode");
         }
-        super::write(directory.path(), NAME, contents).expect("write backup");
+        crate::backups::files::write(directory.path(), NAME, contents).expect("write backup");
         assert_eq!(std::fs::read(&path).expect("contents"), contents);
         let mode = path.metadata().expect("metadata").permissions().mode();
         assert_eq!(mode & 0o777, 0o600);

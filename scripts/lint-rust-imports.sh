@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# Enforces the `rust-imports` rule: absolute `crate::` paths, never `use super::...`, except the
-# `use super::*;` that opens a colocated `#[cfg(test)] mod tests`.
+# Enforces absolute Rust paths in imports and inline references. Test modules can open with
+# `use super::*;` in an inline module or a test file included with `#[path]`.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-matches="$(grep -rnE --include='*.rs' --exclude-dir=target --exclude-dir=node_modules '^[[:space:]]*(pub(\([a-z]+\))?[[:space:]]+)?use[[:space:]]+super::' apps packages |
-  grep -vE 'use[[:space:]]+super::\*;' || true)"
+matches="$(grep -rnE --include='*.rs' --exclude-dir=target --exclude-dir=node_modules \
+  '(^|[^[:alnum:]_])super[[:space:]]*::' apps packages |
+  grep -vE '^[^:]+:[0-9]+:[[:space:]]*(//|use[[:space:]]+super[[:space:]]*::\*;[[:space:]]*$)' || true)"
 
 if [[ -n "$matches" ]]; then
   echo "Use crate:: paths instead of super:: (see .claude/rules/rust-imports.md):" >&2

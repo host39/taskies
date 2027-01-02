@@ -5,9 +5,8 @@ import { writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { connect as connectMcp } from "../support/mcp-client.mjs";
-
-import { login } from "./portal.mjs";
+import { login } from "#api-test/authelia/portal";
+import { connect as connectMcp } from "#api-test/support/mcp-client";
 
 const forward = process.env.AUTHELIA_TEST_MODE === "forward";
 const multi = process.env.AUTHELIA_TEST_MODE === "multi";

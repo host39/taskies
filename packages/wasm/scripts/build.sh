@@ -4,7 +4,7 @@
 # it as a module of its own, which the web app loads only on the backup screen, and so are CalDAV
 # sync (taskies-caldav-wasm), loaded only for CalDAV accounts, EteSync sync (taskies-etesync-wasm), loaded only for EteSync accounts, and end-to-end
 # encryption (taskies-crypto-wasm), loaded for Taskies accounts, and the MCP tools
-# (taskies-tools-wasm), loaded only when the desktop app serves AI apps. CalDAV builds in a cargo run of
+# (taskies-tools-wasm), loaded on demand by the in-app AI helper. CalDAV builds in a cargo run of
 # its own so its bundled time zone database (a jiff feature) does not reach the other modules
 # through feature unification. The wasm-bindgen CLI must match the crate's pinned version (see Cargo.toml); `make tools` installs
 # it.

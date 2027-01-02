@@ -4,7 +4,7 @@ Taskies seals account records and files from the first sign-in. In **Who Can Ope
 
 Milestones link edits use this server access for authenticated requests. Changed tasks stay in the same encrypted format and sync to other devices. **Only My Devices** pauses these edits and leaves the linked data in place. [Connected Apps](./integrations.md#connect-milestones) explains how to set up a link.
 
-This RSAuth update requires a fresh server database. Use the export workflow before replacing a development deployment, then connect a fresh Taskies profile to the new server. Existing encrypted list key rings use an earlier format. Taskies keeps unreadable state for recovery rather than silently discarding it. See [Data on the Server](server-data.md) for what the server stores and [Privacy](privacy.md) for data sent to linked services.
+Taskies preserves unreadable encrypted state for recovery. See [Data on the Server](server-data.md) for stored records and [Privacy](privacy.md) for data sent to linked services.
 
 An administrator can set `AUTH_END_TO_END_BY_DEFAULT=true` to start new accounts with **Only My Devices**. On the first sync, open **End-to-End Encryption** in the account settings, save the recovery key, and confirm setup before syncing. The setting applies to new accounts.
 

@@ -463,7 +463,7 @@ jobs:
           curl -fsSL --retry 3 -o "$archive" https://github.com/axllent/mailpit/releases/download/v1.35.1/mailpit-linux-amd64.tar.gz
           echo "f4c0d62fcb32faa9747037990dc7667a255224055c9ed482511448fd85e94e20  $archive" | sha256sum -c -
           tar -xzf "$archive" -C "$RUNNER_TEMP" mailpit
-          PUBLIC_API_URL=http://127.0.0.1:5590 pnpm --filter @taskies/web build
+          pnpm --filter @taskies/web build
           MAILPIT_BIN="$RUNNER_TEMP/mailpit" bash apps/web/tests/support/recovery-server.sh
 
       - name: Sign in to the web app and hosted MCP with real Authelia
@@ -471,7 +471,7 @@ jobs:
           AUTHELIA_TEST_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
           CHROME_BIN: google-chrome
         run: |
-          PUBLIC_API_URL=http://127.0.0.1:5486 pnpm --filter @taskies/web build
+          pnpm --filter @taskies/web build
           AUTHELIA_TEST_MODE=hosted bash apps/api/tests/authelia/run.sh
           AUTHELIA_TEST_MODE=forward bash apps/api/tests/authelia/run.sh
 

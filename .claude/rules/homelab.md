@@ -11,4 +11,4 @@ paths:
 
 Apply [deployment guidance](../skills/homelab-deploy/SKILL.md) to the [API image](../../apps/api/Dockerfile) and [server entry point](../../apps/api/src/bin/server.rs).
 
-Keep the [operator commands](../../docs/deployment-container.md) and [environment reference](../../docs/env.md) aligned with the binary. Verify `AUTO_MIGRATE` and `server migrate` against the shared [SQLx path](migrations.md). The web bundle is served separately. The same image carries `taskies-mcp`.
+Keep the [operator commands](../../docs/deployment-container.md) and [environment reference](../../docs/env.md) aligned with the binary. Verify `AUTO_MIGRATE` and `server migrate` against the shared [SQLx path](migrations.md). The image serves the production web bundle from `TASKIES_WEB_DIR` and also carries `taskies-mcp`.

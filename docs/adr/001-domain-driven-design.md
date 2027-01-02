@@ -6,9 +6,9 @@ Accepted
 
 ## Context
 
-This repository is a starter template used to bootstrap new full-stack projects. Even though it ships with only health-check endpoints, every project that grows out of it should share the same architecture so engineers can move between codebases without re-learning where logic lives.
+Taskies has a React application for web, desktop and Android, plus the API that synchronizes records and serves shared account operations.
 
-We follow a clean / domain-driven layering where business logic is independent of frameworks (axum, Rsbuild) and infrastructure (sqlx, Postgres). Dependencies point inward: adapters depend on the domain, never the reverse.
+Business logic stays independent of web frameworks and persistence. Adapters depend on the domain. The shared task rules in `packages/domain` run natively in Rust consumers and through WebAssembly in the React app.
 
 ## Decision
 
@@ -24,12 +24,18 @@ flowchart TB
   subgraph packages [Packages]
     Contracts["packages/contracts - DTOs, OpenAPI, TS bindings"]
     Core["packages/core - entities / services / ports"]
+    Domain["packages/domain - shared task rules"]
+    Wasm["packages/wasm - browser bindings"]
     DB["packages/database - sqlx repositories"]
     MW["packages/middleware"]
     Log["packages/logger"]
   end
 
-  Web -->|HTTP + @taskies/contracts| Contracts
+  Web -->|HTTP| API
+  Web -->|@taskies/contracts| Contracts
+  Web --> Wasm
+  Wasm --> Domain
+  Core --> Domain
   API --> Contracts
   API --> Core
   API --> DB
@@ -42,34 +48,31 @@ flowchart TB
   Log --> Core
 ```
 
-- **`packages/core`**: the domain. Entities enforce invariants; application services orchestrate use cases; repository *traits* (ports) describe persistence needs. No framework or database crates.
+- **`packages/domain`** owns task validation, recurrence, filters and defaults.
+- **`packages/core`** implements server use cases and declares repository ports. Entities enforce server-side invariants. Neither package depends on the HTTP framework or the database.
 - **`packages/database`**: infrastructure. Implements the repository traits with sqlx, owns migrations, seed, and the readonly role.
 - **`packages/contracts`**: transport DTOs shared by the API (serialization, OpenAPI) and the web app (generated TypeScript types plus Zod schemas). See [ADR-004](./004-contracts-and-type-sharing.md).
 - **`packages/middleware`, `packages/logger`**: cross-cutting adapters that depend on core's ports and types.
 - **`apps/api`**: HTTP adapter. The composition root wires dependencies; routes map requests to services; middleware translates domain errors to HTTP responses.
-- **`apps/web`**: UI adapter. Talks to the API over HTTP and reuses the contract schemas.
+- **`apps/web`** uses API contracts and the shared task rules through `@taskies/wasm`. It talks to the server over HTTP.
 
 The rules are enforced by Cargo (a crate only sees what its `Cargo.toml` lists) and by `pnpm boundaries`, which checks that those lists never cross a forbidden edge.
 
-### How to Add a Domain End to End
+### Sync as an Example
 
-Suppose you are adding a `Widget` domain (the `/add-domain` skill has the detailed checklist):
+1. Shared record validation lives under [`packages/domain/src/sync`](../../packages/domain/src/sync).
+2. Server record versions and decisions live in [`record.rs`](../../packages/core/src/domains/sync/entities/record.rs). [`record_repository.rs`](../../packages/core/src/domains/sync/repositories/record_repository.rs) defines persistence ports, and [`sync_service.rs`](../../packages/core/src/domains/sync/services/sync_service.rs) coordinates the exchange.
+3. [`sqlx_record_repository.rs`](../../packages/database/src/repositories/records/sqlx_record_repository.rs) implements the ports. The API connects the service and repository in [`bootstrap.rs`](../../apps/api/src/helpers/bootstrap.rs).
+4. [`packages/contracts/src/sync.rs`](../../packages/contracts/src/sync.rs) defines wire contracts. The [sync route](../../apps/api/src/routes/sync.rs) maps them to service calls through the [API router](../../apps/api/src/routes/mod.rs).
+5. [`apps/web/src/sync/taskies.ts`](../../apps/web/src/sync/taskies.ts) exchanges the records. The app applies filters and view rules to its local copy.
 
-1. **Entity**: `packages/core/src/domains/widget/entities/widget.rs`, the `Widget` type with construction rules and behaviour.
-2. **Repository port**: `packages/core/src/domains/widget/repositories/widget_repository.rs`, an `async_trait` (`get`, `list`, `save`, `delete`).
-3. **Service**: `packages/core/src/domains/widget/services/widget_service.rs`, use cases over `Arc<dyn WidgetRepository>`.
-4. **Domain barrel**: `packages/core/src/domains/widget/mod.rs`, then re-export from `packages/core/src/lib.rs`.
-5. **Migration**. Follow the [SQLx migration rule](../../.claude/rules/migrations.md) and verify the schema on an isolated PostgreSQL instance.
-6. **Repository implementation**: `packages/database/src/repositories/widgets/sqlx_widget_repository.rs`, re-exported from `repositories/mod.rs`.
-7. **Contract**: `packages/contracts/src/widget.rs` DTOs, `make contracts`, and Zod schemas in `packages/contracts/ts/index.ts`.
-8. **API route**: `apps/api/src/routes/widgets.rs` with `#[utoipa::path]` handlers, merged in `routes/mod.rs`; the service is built in the composition root and stored in `AppState`.
-9. **Web**: `apps/web/src/api/routes/widgets.ts` for the typed client and a page under `apps/web/src/routes/widgets/`.
+The [add-domain skill](../../.claude/skills/add-domain/SKILL.md) covers creating a new domain and verifying each layer.
 
 ## Consequences
 
 ### Positive
 
-- Consistent structure across every project bootstrapped from this template.
+- Shared task behavior across the API and installed or browser apps.
 - Business logic is unit-testable without a database or HTTP server.
 - Swapping infrastructure (a different database driver or auth provider) is localized to adapter crates.
 
@@ -80,7 +83,6 @@ Suppose you are adding a `Widget` domain (the `/add-domain` skill has the detail
 
 ### Neutral
 
-- The template ships health-only apps; the structure exists before the first real domain, by design.
 - API shapes are defined separately from domain entities and mapped at the boundary.
 
 ## References

@@ -52,7 +52,6 @@ update-latest:
 
 setup: install
 	cp -n apps/api/.env.sample apps/api/.env.local 2>/dev/null || true
-	cp -n apps/web/.env.example apps/web/.env.local 2>/dev/null || true
 	pnpm db:start
 	$(MAKE) --no-print-directory migrate
 	$(MAKE) --no-print-directory seed

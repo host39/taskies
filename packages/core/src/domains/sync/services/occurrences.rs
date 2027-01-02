@@ -7,6 +7,7 @@ use std::fmt;
 use taskies_domain::model::{Due, LinkApp, Recurrence, Task};
 use uuid::Uuid;
 
+use crate::domains::sync::services::sync_service::encrypted_account;
 use crate::{DomainError, DomainResult, Kind, Record, SyncService, Write};
 
 const RECEIPT: &str = "occurrenceReceipt";
@@ -182,9 +183,7 @@ fn paired_task(record: &Record) -> DomainResult<(Task, Option<Receipt>)> {
         return Err(DomainError::not_found("Task", &record.id));
     };
     if crate::domains::sync::encrypted(data) {
-        return Err(super::sync_service::encrypted_account(
-            "OCCURRENCE_UNAVAILABLE",
-        ));
+        return Err(encrypted_account("OCCURRENCE_UNAVAILABLE"));
     }
     let task: Task = serde_json::from_value(data.clone())
         .map_err(|error| DomainError::internal("occurrence.task.invalid", error))?;

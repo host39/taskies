@@ -1,7 +1,5 @@
-// Typed entry point to the MCP tools compiled to WebAssembly (`docs/mcp.md`, "Desktop"). It is a
-// module of its own, separate from the domain in `index.ts`: only the desktop app loads it, and
-// only while AI apps are on. Call `loadTools()` before `answerMcp`; after that it is synchronous
-// and pure, and the caller stores the writes it returns.
+// The in-app AI helper loads these WebAssembly tools on demand (`docs/assistant.md`).
+// After `loadTools()`, calls run synchronously. The caller applies any returned writes.
 
 import init, * as wasm from "#pkg/taskies_tools_wasm.js";
 

@@ -35,7 +35,7 @@ The server checks one sync request in one transaction. Conflicts resolve per rec
 | App | Purpose and why it is separate | Depends on |
 | --- | --- | --- |
 | `apps/api` | axum server and composition root. Serves the API and, in the container image, the web bundle | core, database, domain, backup, contracts, middleware, logger, storage, http, RSAuth |
-| `apps/web` | React UI used by the browser and every shell | contracts, wasm |
+| `apps/web` | React UI used by the browser and every shell | Taskies contracts and Wasm, RSAuth contracts and vault |
 | `apps/dca`, `apps/apk` | Tauri shells with platform calls and their own toolchain | native, domain quiet-hours rules on Android |
 | `apps/mcp` | MCP server over stdio or HTTP, a sync client of the API | client, tools, http, RSAuth |
 | `apps/copilot` | WebAssembly plugin for Copilot's host | client, tools, plugin kit |
@@ -47,7 +47,7 @@ The server checks one sync request in one transaction. Conflicts resolve per rec
 | `caldav` | CalDAV sync without network, for WebAssembly | domain |
 | `etesync` | Etebase protocol without network, for WebAssembly | none |
 | `crypto` | Taskies labels on RSAuth's record and file formats | RSAuth |
-| `tools` | MCP tools and JSON-RPC messages shared by four callers | domain |
+| `tools` | MCP tools and JSON-RPC messages for hosted or local MCP, the Copilot plugin and the in-app AI helper | domain |
 | `client` | API client logic shared by `mcp` and `copilot` | crypto, domain, tools, RSAuth |
 | `wasm` (with `backup`, `caldav`, `etesync`, `crypto`, `tools` modules) | Browser bindings, split so modules load on demand | the crate each one binds |
 | `core` | Server services and ports | domain, backup, crypto |
