@@ -1,13 +1,15 @@
 mod support;
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::json;
 use sqlx::PgPool;
 use taskies_core::testing::MemoryBlobs;
 use taskies_core::testing::e2ee::{envelope, file};
-use taskies_core::{AttachmentService, BlobStore, Kind, QUOTA_EXCEEDED, RecordRepository, Write};
+use taskies_core::{
+    AttachmentService, BlobKey, BlobStore, Kind, QUOTA_EXCEEDED, RecordRepository, Write,
+};
 use taskies_database::SqlxRecordRepository;
 
 #[sqlx::test(migrations = false)]
@@ -63,5 +65,58 @@ async fn uploads_share_the_account_reservation_across_api_instances(
     first.delete(owner, accepted).await?;
     second.upload(owner, refused, bytes(refused), None).await?;
     assert_eq!(blobs.list(owner).await?[0].size, quota);
+    Ok(())
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires a disposable PostgreSQL service with database creation privileges"]
+async fn old_attachment_survives_a_recent_server_side_deletion(
+    pool: PgPool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let [owner] = support::accounts(&pool).await;
+    let records = Arc::new(SqlxRecordRepository::new(pool));
+    let blobs = Arc::new(MemoryBlobs::default());
+    let service = AttachmentService::new(records.clone(), blobs.clone(), 32_000);
+    let id = "undo-file";
+    let key = BlobKey::new(owner, id);
+    let orphan = BlobKey::new(owner, "no-record");
+    let write = |data| Write {
+        kind: Kind::Attachments,
+        id: id.into(),
+        data,
+        updated_at: 1,
+    };
+    let mut tx = records.begin(owner).await?;
+    tx.write(&[write(Some(envelope("attachments", id, &json!({"id": id}))))])
+        .await?;
+    tx.commit().await?;
+    blobs.put(&key, file(id, b"undo").into()).await?;
+    blobs
+        .put(&orphan, file("no-record", b"orphan").into())
+        .await?;
+    let mut tx = records.begin(owner).await?;
+    tx.write(&[write(None)]).await?;
+    tx.commit().await?;
+
+    let now = i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis())?;
+    let grace = 24 * 60 * 60 * 1_000;
+    assert_eq!(service.clean(now, grace).await?, 1);
+    assert!(blobs.get(&key).await?.is_some());
+    assert!(blobs.get(&orphan).await?.is_none());
+
+    let mut tx = records.begin(owner).await?;
+    tx.write(&[write(Some(envelope("attachments", id, &json!({"id": id}))))])
+        .await?;
+    tx.commit().await?;
+    assert_eq!(
+        service.download(owner, id).await?.1.size,
+        file(id, b"undo").len() as u64
+    );
+    let mut tx = records.begin(owner).await?;
+    tx.write(&[write(None)]).await?;
+    tx.commit().await?;
+
+    assert_eq!(service.clean(now + grace + 60_000, grace).await?, 1);
+    assert!(blobs.get(&key).await?.is_none());
     Ok(())
 }

@@ -377,15 +377,22 @@ impl RecordRepository for SqlxRecordRepository {
         .map_err(query_error("database.records.groups.failed"))
     }
 
-    async fn ids(&self, user: Uuid, kind: Kind) -> DomainResult<Vec<String>> {
+    async fn retained_ids(
+        &self,
+        user: Uuid,
+        kind: Kind,
+        deleted_since: Option<i64>,
+    ) -> DomainResult<Vec<String>> {
         sqlx::query_scalar(
-            "SELECT id FROM records WHERE user_id = $1 AND kind = $2 AND data IS NOT NULL",
+            "SELECT id FROM records WHERE user_id = $1 AND kind = $2
+             AND (data IS NOT NULL OR attachment_deleted_at >= $3)",
         )
         .bind(user)
         .bind(kind.as_str())
+        .bind(deleted_since)
         .fetch_all(&self.pool)
         .await
-        .map_err(query_error("database.records.ids.failed"))
+        .map_err(query_error("database.records.retained-ids.failed"))
     }
 }
 
@@ -434,7 +441,8 @@ impl SqlxRecordTransaction {
         let times: Vec<i64> = writes.iter().map(|write| write.updated_at).collect();
 
         let rows: Vec<(String, String, i64)> = sqlx::query_as(
-            "INSERT INTO records (user_id, kind, id, data, seq, updated_at, paired_deletion, paired_receipt)
+            "INSERT INTO records (user_id, kind, id, data, seq, updated_at, paired_deletion, paired_receipt,
+                                  attachment_deleted_at)
              SELECT $1, change.kind, change.id, change.data::jsonb, nextval('records_seq'),
                     change.updated_at,
                     CASE WHEN change.kind = 'tasks' AND change.data IS NULL THEN
@@ -442,6 +450,10 @@ impl SqlxRecordTransaction {
                     END,
                     CASE WHEN change.kind = 'tasks' AND change.data IS NOT NULL THEN
                         COALESCE(change.metadata::jsonb, previous.paired_receipt)
+                    END,
+                    CASE WHEN change.kind = 'attachments' AND change.data IS NULL THEN
+                        COALESCE(previous.attachment_deleted_at,
+                                 (EXTRACT(EPOCH FROM statement_timestamp()) * 1000)::bigint)
                     END
              FROM UNNEST($2::text[], $3::text[], $4::text[], $5::bigint[], $6::text[])
                   WITH ORDINALITY AS change (kind, id, data, updated_at, metadata, position)
@@ -450,7 +462,8 @@ impl SqlxRecordTransaction {
              ORDER BY change.position
              ON CONFLICT (user_id, kind, id) DO UPDATE
              SET data = EXCLUDED.data, seq = EXCLUDED.seq, updated_at = EXCLUDED.updated_at,
-                 paired_deletion = EXCLUDED.paired_deletion, paired_receipt = EXCLUDED.paired_receipt
+                 paired_deletion = EXCLUDED.paired_deletion, paired_receipt = EXCLUDED.paired_receipt,
+                 attachment_deleted_at = EXCLUDED.attachment_deleted_at
              RETURNING kind, id, seq",
         )
         .bind(owner)

@@ -35,7 +35,7 @@ Invalid or missing variables stop the process with a dotted key and every offend
 | `ATTACHMENTS_DIR` | No | `data/attachments` | Folder for attachment files with `local` storage, one subfolder per user |
 | `RECORDS_QUOTA_MB` | No | `256` | PostgreSQL record storage per owner in MiB. Growth beyond the [budget](./deployment-container.md) returns `507 QUOTA_EXCEEDED`. Set the same value on every replica. |
 | `ATTACHMENTS_QUOTA_MB` | No | `1024` | Storage per user in MiB; an upload past it answers `507 QUOTA_EXCEEDED` |
-| `ATTACHMENTS_GRACE_HOURS` | No | `24` | How long a file whose attachment record is deleted or missing stays before the hourly cleanup removes it |
+| `ATTACHMENTS_GRACE_HOURS` | No | `24` | Hourly cleanup grace measured from the server-accepted deletion, or from the file write when no record exists |
 | `BACKUP_KEY` | No | none | The age post-quantum secret key (`AGE-SECRET-KEY-PQ-1...`) server backups are encrypted to; without it (or `BACKUP_KEY_FILE`) server backups are off ([Backups](#backups)) |
 | `BACKUP_KEY_FILE` | No | none | A file holding that key instead (for example a mounted secret), kept apart from the database; not with `BACKUP_KEY` |
 | `BACKUP_DIR` | No | `data/backups` | The folder on the server that server backup files are written to, one subfolder per user; the only backup destination |

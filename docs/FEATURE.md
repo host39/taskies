@@ -773,7 +773,7 @@ Preview eligible files in the app and offer **Save File** when a preview is unav
 
 Status: **Supported**.
 
-The file is a separate immutable byte object under its attachment ID. A device waits until an attachment record is acknowledged before uploading the file, and encrypts bytes under a separate key needed to open them. Verified file downloads are on demand. The server uses authenticated, account-scoped storage on disk or an S3-compatible provider. It defaults to 1,024 MiB per account for attachments. An hourly job removes files whose live metadata is absent after the grace period, 24 hours by default. File size, quota and checksum failures are surfaced without silently removing the local file. API payloads use a safe download name and prevent browsers from executing returned markup.
+The file is a separate immutable byte object under its attachment ID. A device waits until an attachment record is acknowledged before uploading the file, and encrypts bytes under a separate key needed to open them. Verified file downloads are on demand. The server uses authenticated, account-scoped storage on disk or an S3-compatible provider. It defaults to 1,024 MiB per account for attachments. An hourly job removes files after a grace period of 24 hours by default. The grace starts when the server accepts a deletion, or when the file is written if no attachment record exists. Undo within the grace period can restore an unopened file its metadata references. File size, quota and checksum failures are surfaced without silently removing the local file. API payloads use a safe download name and prevent browsers from executing returned markup.
 
 ### F-151 — Attachments Across Providers and Backups
 
