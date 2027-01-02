@@ -1,27 +1,32 @@
 import type { Collection } from "@taskies/wasm/caldav";
-import type { FormEvent } from "react";
+import { useState } from "react";
 
 type Props = {
   calendars: Collection[];
-  picked: ReadonlySet<string>;
   busy: boolean;
   error?: string;
-  toggle: (id: string, selected: boolean) => void;
-  onSubmit: (event: FormEvent) => void;
+  onChoose: (chosen: Collection[]) => Promise<void>;
   onCancel: () => void;
 };
 
-export function AddCalDavLists({
-  calendars,
-  picked,
-  busy,
-  error,
-  toggle,
-  onCancel,
-  onSubmit,
-}: Props) {
+export function AddCalDavLists({ calendars, busy, error, onCancel, onChoose }: Props) {
+  const [picked, setPicked] = useState(
+    () => new Set(calendars.filter(({ readOnly }) => !readOnly).map(({ href }) => href))
+  );
+  const toggle = (id: string, selected: boolean) => {
+    const next = new Set(picked);
+    if (selected) next.add(id);
+    else next.delete(id);
+    setPicked(next);
+  };
   return (
-    <form onSubmit={onSubmit} className="space-y-3">
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        void onChoose(calendars.filter(({ href }) => picked.has(href)));
+      }}
+      className="space-y-3"
+    >
       <fieldset>
         <legend className="text-base font-semibold">Task lists to sync</legend>
         <p className="mt-1 text-sm text-muted">
