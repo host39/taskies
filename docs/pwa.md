@@ -19,6 +19,12 @@ The web app can be installed from the browser (Chrome and Edge on Android, Linux
 
 The worker is not registered in development or in the Tauri apps, which carry their own files.
 
+## First Visit
+
+The initial page loads Settings on demand. The Anthropic SDK loads when the AI Helper sends its first request to an Anthropic-backed server. CI measures the combined gzip size of the scripts named by the initial page and rejects builds above 420 KB. The first release with this budget measured about 405 KB for those scripts. This count excludes the domain WebAssembly, styles, and files the worker prepares in the background.
+
+Before the first offline visit, the service worker prepares up to 16 MB of build files on disk and 4.7 MB of gzip transfers. The measured release build contains 15.3 MB on disk and transfers about 4.46 MB. This includes the code for editing and viewing tasks, working with saved backups, and using encrypted data and connected calendars offline. The Anthropic SDK and the AI Helper's tools module are fetched when needed because sending a message requires an online provider.
+
 ## What Works Offline
 
 Everything. Tasks and lists are in IndexedDB on the device ([sync.md](sync.md)), and changes go to the server when it is back.

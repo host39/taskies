@@ -1,4 +1,3 @@
-import { AnthropicProvider } from "@web/assistant/anthropic";
 import { OpenAiProvider } from "@web/assistant/openai";
 import { type Provider, type ProviderConfig, ProviderError } from "@web/assistant/types";
 import { baseUrl } from "@web/sync/auth";
@@ -126,9 +125,28 @@ export class Providers {
         },
         120_000
       );
-    return config.kind === "anthropic"
-      ? new AnthropicProvider("server-managed", config.model, server, relay)
-      : new OpenAiProvider("", config.model, server, config.name, relay);
+    if (config.kind === "compatible") {
+      return new OpenAiProvider("", config.model, server, config.name, relay);
+    }
+    let provider: Promise<Provider> | undefined;
+    return {
+      async reply(request) {
+        provider ??= import(
+          /* webpackChunkName: "assistant-anthropic" */ "@web/assistant/anthropic"
+        )
+          .then(
+            ({ AnthropicProvider }) =>
+              new AnthropicProvider("server-managed", config.model, server, relay)
+          )
+          .catch(() => {
+            provider = undefined;
+            throw new ProviderError(
+              "Could not load the AI Provider. Check the connection and try again."
+            );
+          });
+        return (await provider).reply(request);
+      },
+    };
   }
 
   private select(active: Active | undefined, loading: boolean): void {
