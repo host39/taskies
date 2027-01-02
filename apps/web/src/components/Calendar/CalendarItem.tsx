@@ -23,17 +23,24 @@ export function describeEntry(entry: CalendarEntry, task: Task): string {
   return parts.join(", ");
 }
 
+export function useCalendarDrag(entry: CalendarEntry, task: Task) {
+  return useDraggable({
+    // Disabled projections also register with dnd-kit, so they cannot share the actual task's ID.
+    id: entry.projected
+      ? `calendar-occurrence:${JSON.stringify([task.id, entry.date])}`
+      : dragId("task", task.id),
+    data: { type: "task", id: task.id, label: task.title },
+    disabled: entry.projected,
+  });
+}
+
 /**
  * A task on a calendar day. A click opens the task. The real entry drags to another day (mouse,
  * touch, or its keyboard handle); a projected occurrence of a recurring task is read-only.
  */
 export function CalendarItem({ entry, task, className }: CalendarItemProps) {
   const { openTask } = useUi();
-  const draggable = useDraggable({
-    id: dragId("task", task.id),
-    data: { type: "task", id: task.id, label: task.title },
-    disabled: entry.projected,
-  });
+  const draggable = useCalendarDrag(entry, task);
   const { onKeyDown, ...pointer } = draggable.listeners ?? {};
   const style = { "--edge": priorityColor(task.priority) } as CSSProperties;
   return (

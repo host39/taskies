@@ -293,7 +293,7 @@ Upcoming offers calendar presentations with week, month and year navigation, dat
 
 Status: **Supported**.
 
-The calendar can display future occurrences of a saved recurring task without creating separate task records. Occurrences respect the selected range and recurrence end, with a projection limit of 1,000 occurrences. Completing the real occurrence advances the task. Projected instances remain previews of its schedule.
+The calendar can display future occurrences of a saved recurring task without creating separate task records. Occurrences respect the selected range and recurrence end, with a projection limit of 1,000 occurrences. Completing the real occurrence advances the task. The actual occurrence can be moved to another day while future occurrences are visible. Dragging a projected occurrence leaves the schedule unchanged.
 
 ### F-022 Search Tasks and Navigate Results
 

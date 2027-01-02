@@ -1,13 +1,11 @@
-import { useDraggable } from "@dnd-kit/core";
 import type { CalendarDay, CalendarEntry, Task } from "@taskies/wasm";
-import { describeEntry } from "@web/components/Calendar/CalendarItem";
+import { describeEntry, useCalendarDrag } from "@web/components/Calendar/CalendarItem";
 import { DayCell } from "@web/components/Calendar/DayCell";
 import { useUi } from "@web/components/Shell/ui";
 import { SourceTag, useSource } from "@web/components/TaskRow/source";
 import { TaskToggle } from "@web/components/TaskRow/TaskToggle";
 import { dayNumber, weekdayNames } from "@web/views/calendar";
 import { shortDate, shortTime } from "@web/views/dates";
-import { dragId } from "@web/views/drag";
 import { LuGripVertical, LuPlus, LuRepeat } from "react-icons/lu";
 
 type WeekViewProps = {
@@ -70,11 +68,7 @@ export function WeekView({ days, tasks, today, onAdd }: WeekViewProps) {
 function WeekCard({ entry, task }: { entry: CalendarEntry; task: Task }) {
   const { openTask } = useUi();
   const source = useSource(task);
-  const draggable = useDraggable({
-    id: dragId("task", task.id),
-    data: { type: "task", id: task.id, label: task.title },
-    disabled: entry.projected,
-  });
+  const draggable = useCalendarDrag(entry, task);
   const { onKeyDown, ...pointer } = draggable.listeners ?? {};
   return (
     <div
