@@ -6,7 +6,7 @@
 use tauri::Runtime;
 use tauri::plugin::{Builder, TauriPlugin};
 
-pub fn init<R: Runtime>() -> TauriPlugin<R> {
+pub(crate) fn init<R: Runtime>() -> TauriPlugin<R> {
     Builder::new("alarms")
         .setup(|_app, api| {
             api.register_android_plugin("app.taskies", "AlarmPlugin")?;
@@ -21,7 +21,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
     reason = "JNI requires an unmangled symbol for this Kotlin entry point"
 )]
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_taskies_QuietWindowNative_project<'local>(
+pub(crate) extern "system" fn Java_app_taskies_QuietWindowNative_project<'local>(
     mut env: jni::EnvUnowned<'local>,
     _class: jni::objects::JClass<'local>,
     after: jni::objects::JString<'local>,
@@ -62,7 +62,7 @@ pub extern "system" fn Java_app_taskies_QuietWindowNative_project<'local>(
     reason = "JNI requires an unmangled symbol for this Kotlin entry point"
 )]
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_taskies_IntervalNative_project<'local>(
+pub(crate) extern "system" fn Java_app_taskies_IntervalNative_project<'local>(
     mut env: jni::EnvUnowned<'local>,
     _class: jni::objects::JClass<'local>,
     probes: jni::objects::JString<'local>,
@@ -100,7 +100,7 @@ pub extern "system" fn Java_app_taskies_IntervalNative_project<'local>(
     reason = "JNI requires an unmangled symbol for this Kotlin entry point"
 )]
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_taskies_SnoozeNative_plan<'local>(
+pub(crate) extern "system" fn Java_app_taskies_SnoozeNative_plan<'local>(
     mut env: jni::EnvUnowned<'local>,
     _class: jni::objects::JClass<'local>,
     choice: jni::objects::JString<'local>,
