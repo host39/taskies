@@ -62,7 +62,9 @@ The API keeps attachment files in one of two stores (crate `taskies-storage`, th
 
 All API processes use the same PostgreSQL account lock while they check the attachment quota and publish files. The quota counts stored attachment bytes, including files awaiting cleanup. Replacing a file counts its new size once. Local atomic replacement briefly needs space for both copies. A backup restore checks all missing files against the available quota before writing any. If they do not fit, free space and retry the restore.
 
-Local attachment and backup storage creates directories with mode `0700` and files with mode `0600` on Unix. Existing directories and files retain their permissions until replaced. Cancelling a write removes its temporary file. At startup and hourly, the cleanup jobs reclaim abandoned upload files at least one hour old. They leave active writes alone.
+Local attachment and backup storage creates directories with mode `0700` and files with mode `0600` on Unix. Existing directories and files retain their permissions until replaced. Cancelling a write removes its temporary file. Hourly cleanup starts one hour after the server starts and reclaims abandoned upload files at least one hour old. It leaves active writes alone.
+
+Use separate locations for attachments and backups. New, empty locations are marked with the database installation ID and their storage purpose. Keep the markers when copying or restoring storage. Periodic cleanup, vault-reset cleanup and scheduled backups refuse a missing marker on existing storage or a marker for another installation or purpose. Periodic cleanup also stops before deleting anything if more than half of the stored files in the scanned location would be removed because they have no database record. An attachment file written after its recorded deletion is kept because that record may come from an older database backup. Inspect the database connection, database backups and storage location when the server logs a refusal.
 
 A restored database without its files serves `404` for the missing ones until a device uploads them again.
 

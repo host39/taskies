@@ -1,5 +1,6 @@
 -- baseline: revert everything the .up.sql file does.
 
+DROP TABLE storage_installation;
 DROP TABLE backups;
 DROP TABLE backup_settings;
 DROP TABLE record_exits;

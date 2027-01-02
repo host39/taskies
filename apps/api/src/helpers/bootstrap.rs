@@ -13,9 +13,10 @@ use taskies_core::{AttachmentService, BackupService, BlobStore, BoxError, Clock,
 use taskies_database::operations::migrate;
 use taskies_database::{
     DbPool, Env, SqlxBackupRepository, SqlxRecordRepository, SqlxShareRepository,
+    storage_installation,
 };
 use taskies_logger::LoggerOptions;
-use taskies_storage::{LocalBlobs, S3Blobs};
+use taskies_storage::{LocalBlobs, S3Blobs, verify_installation};
 
 use crate::config::{AppConfig, StorageConfig};
 use crate::helpers::system::SystemClock;
@@ -42,6 +43,34 @@ pub struct ApiContext {
     pub attachments: Arc<AttachmentService>,
     /// Server backups, for the scheduler and the cleanup job.
     pub backups: Arc<BackupService>,
+    cleanup: CleanupStores,
+}
+
+#[derive(Clone)]
+struct CleanupStores {
+    attachments: Arc<dyn BlobStore>,
+    backups: Arc<dyn BlobStore>,
+}
+
+async fn cleanup_matches(db: &DbPool, storage: &dyn BlobStore, store: &str) -> bool {
+    let result: Result<(), BoxError> = async {
+        let installation = storage_installation(db).await?;
+        verify_installation(storage, installation, store).await?;
+        Ok(())
+    }
+    .await;
+    if let Err(error) = result {
+        tracing::error!(store, error = %error, "api.storage.cleanup-refused");
+        return false;
+    }
+    true
+}
+
+fn cleanup_interval() -> tokio::time::Interval {
+    let mut timer =
+        tokio::time::interval_at(tokio::time::Instant::now() + CLEAN_INTERVAL, CLEAN_INTERVAL);
+    timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    timer
 }
 
 impl fmt::Debug for ApiContext {
@@ -109,12 +138,28 @@ impl ApiContext {
         if config.backups.key.is_none() {
             tracing::info!("api.backups.off");
         }
+        let files = Arc::new(LocalBlobs::new(config.backups.dir.clone()));
+        let cleanup = CleanupStores {
+            attachments: blobs.clone(),
+            backups: files.clone(),
+        };
+        cleanup_matches(&db, cleanup.attachments.as_ref(), "attachments").await;
+        cleanup_matches(&db, cleanup.backups.as_ref(), "backups").await;
+        if let StorageConfig::Local(dir) = &config.attachments.storage
+            && let (Ok(attachments), Ok(backups)) = (
+                tokio::fs::canonicalize(dir).await,
+                tokio::fs::canonicalize(&config.backups.dir).await,
+            )
+            && attachments == backups
+        {
+            return Err("Attachment and backup storage must use distinct directories.".into());
+        }
         let backups = Arc::new(backup_service(
             &config,
             Ports {
                 records: records.clone(),
                 blobs: blobs.clone(),
-                files: Arc::new(LocalBlobs::new(config.backups.dir.clone())),
+                files,
                 repository: Arc::new(SqlxBackupRepository::new(db.clone())),
                 vaults,
             },
@@ -140,6 +185,7 @@ impl ApiContext {
             auth,
             attachments,
             backups,
+            cleanup,
         })
     }
 
@@ -179,6 +225,8 @@ impl ApiContext {
         let vault = Arc::clone(self.auth.vault());
         let attachments = Arc::clone(&self.attachments);
         let backups = Arc::clone(&self.backups);
+        let db = self.db.clone();
+        let storage = self.cleanup.clone();
         tokio::spawn(async move {
             let mut hourly = tokio::time::interval(CLEAN_INTERVAL);
             #[expect(
@@ -188,10 +236,16 @@ impl ApiContext {
             let mut since = Default::default();
             loop {
                 hourly.tick().await;
+                let attachments_match =
+                    cleanup_matches(&db, storage.attachments.as_ref(), "attachments").await;
+                let backups_match = cleanup_matches(&db, storage.backups.as_ref(), "backups").await;
+                if !attachments_match && !backups_match {
+                    continue;
+                }
                 let mut from = since;
                 let mut after = None;
                 let mut next = since;
-                let mut failed = false;
+                let mut failed = !attachments_match || !backups_match;
                 loop {
                     let resets = match vault.started_over(from, after).await {
                         Ok(resets) => resets,
@@ -205,14 +259,17 @@ impl ApiContext {
                     for reset in resets {
                         let user = reset.user_id.as_uuid();
                         let before = reset.at.as_millisecond();
-                        for (store, result) in [
-                            ("attachments", attachments.clean_before(user, before).await),
-                            ("backups", backups.clean_before(user, before).await),
-                        ] {
-                            if let Err(error) = result {
-                                tracing::warn!(store, error = %error, "api.vault.cleanup-failed");
-                                failed = true;
-                            }
+                        if attachments_match
+                            && let Err(error) = attachments.clean_before(user, before).await
+                        {
+                            tracing::warn!(store = "attachments", error = %error, "api.vault.cleanup-failed");
+                            failed = true;
+                        }
+                        if backups_match
+                            && let Err(error) = backups.clean_before(user, before).await
+                        {
+                            tracing::warn!(store = "backups", error = %error, "api.vault.cleanup-failed");
+                            failed = true;
                         }
                         from = reset.at;
                         after = Some(reset.user_id);
@@ -233,14 +290,19 @@ impl ApiContext {
 
         let service = Arc::clone(&self.attachments);
         let grace = i64::try_from(self.config.attachments.grace.as_millis()).unwrap_or(i64::MAX);
+        let db = self.db.clone();
+        let storage = Arc::clone(&self.cleanup.attachments);
         tokio::spawn(async move {
-            let mut hourly = tokio::time::interval(CLEAN_INTERVAL);
+            let mut hourly = cleanup_interval();
             loop {
                 hourly.tick().await;
+                if !cleanup_matches(&db, storage.as_ref(), "attachments").await {
+                    continue;
+                }
                 match service.clean(SystemClock.now(), grace).await {
                     Ok(0) => {}
                     Ok(deleted) => tracing::info!(deleted, "api.attachments.cleaned"),
-                    Err(error) => tracing::warn!(error = %error, "api.attachments.clean-failed"),
+                    Err(error) => tracing::error!(error = %error, "api.attachments.clean-failed"),
                 }
             }
         });
@@ -253,10 +315,15 @@ impl ApiContext {
             return;
         }
         let service = Arc::clone(&self.backups);
+        let db = self.db.clone();
+        let storage = Arc::clone(&self.cleanup.backups);
         tokio::spawn(async move {
             let mut minutely = tokio::time::interval(BACKUP_INTERVAL);
             loop {
                 minutely.tick().await;
+                if !cleanup_matches(&db, storage.as_ref(), "backups").await {
+                    continue;
+                }
                 match service.tick(SystemClock.now()).await {
                     Ok(results) => {
                         for (user, result) in results {
@@ -275,14 +342,19 @@ impl ApiContext {
             }
         });
         let service = Arc::clone(&self.backups);
+        let db = self.db.clone();
+        let storage = Arc::clone(&self.cleanup.backups);
         tokio::spawn(async move {
-            let mut hourly = tokio::time::interval(CLEAN_INTERVAL);
+            let mut hourly = cleanup_interval();
             loop {
                 hourly.tick().await;
+                if !cleanup_matches(&db, storage.as_ref(), "backups").await {
+                    continue;
+                }
                 match service.clean(SystemClock.now(), BACKUP_GRACE).await {
                     Ok(0) => {}
                     Ok(deleted) => tracing::info!(deleted, "api.backups.cleaned"),
-                    Err(error) => tracing::warn!(error = %error, "api.backups.clean-failed"),
+                    Err(error) => tracing::error!(error = %error, "api.backups.clean-failed"),
                 }
             }
         });

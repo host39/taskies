@@ -275,24 +275,33 @@ impl RecordRepository for MemoryRecords {
             .collect())
     }
 
-    async fn retained_ids(
-        &self,
-        user: Uuid,
-        kind: Kind,
-        deleted_since: Option<i64>,
-    ) -> DomainResult<Vec<String>> {
+    async fn ids(&self, user: Uuid, kind: Kind) -> DomainResult<Vec<String>> {
         Ok(self
             .lock()
             .rows
             .iter()
             .filter(|((owner, row_kind, _), record)| {
-                *owner == user
-                    && *row_kind == kind
-                    && (record.data.is_some()
-                        || (kind == Kind::Attachments
-                            && deleted_since.is_some_and(|since| record.updated_at >= since)))
+                *owner == user && *row_kind == kind && record.data.is_some()
             })
             .map(|((_, _, id), _)| id.clone())
+            .collect())
+    }
+
+    async fn attachment_cleanup_index(
+        &self,
+        user: Uuid,
+    ) -> DomainResult<Vec<(String, Option<i64>)>> {
+        Ok(self
+            .lock()
+            .rows
+            .iter()
+            .filter(|((owner, kind, _), _)| *owner == user && *kind == Kind::Attachments)
+            .map(|((_, _, id), record)| {
+                (
+                    id.clone(),
+                    record.data.is_none().then_some(record.updated_at),
+                )
+            })
             .collect())
     }
 }

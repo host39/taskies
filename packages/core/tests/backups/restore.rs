@@ -96,6 +96,10 @@ impl BlobStore for InterruptedUpload {
         self.0.put(key, bytes).await
     }
 
+    async fn put_if_absent(&self, key: &BlobKey, bytes: Bytes) -> DomainResult<bool> {
+        self.0.put_if_absent(key, bytes).await
+    }
+
     async fn get(&self, key: &BlobKey) -> DomainResult<Option<Blob>> {
         self.0.get(key).await
     }
@@ -509,4 +513,40 @@ async fn reset_cleanup_retries_offline_backup_storage_and_keeps_current_snapshot
         .preview(user(), snapshot.id)
         .await
         .expect("still readable");
+}
+
+#[tokio::test]
+async fn backup_sweep_refuses_a_large_unindexed_batch_before_deleting_any_file() {
+    let setup = setup();
+    let first = setup.service.run(user(), NOON).await.unwrap();
+    let orphaned_user = Uuid::from_u128(2);
+    let unknown = ["old-1", "old-2"].map(|id| BlobKey::new(orphaned_user, id));
+    for key in &unknown {
+        setup
+            .files
+            .put(key, Bytes::from_static(b"orphan"))
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        setup
+            .service
+            .clean(NOON + HOUR, HOUR)
+            .await
+            .unwrap_err()
+            .code(),
+        "STORAGE_CLEANUP_LIMIT"
+    );
+    for key in &unknown {
+        assert!(setup.files.get(key).await.unwrap().is_some());
+    }
+
+    let second = setup.service.run(user(), NOON + HOUR).await.unwrap();
+    assert_eq!(setup.service.clean(NOON + HOUR, HOUR).await.unwrap(), 2);
+    for key in &unknown {
+        assert!(setup.files.get(key).await.unwrap().is_none());
+    }
+    for snapshot in [first, second] {
+        assert!(setup.service.preview(user(), snapshot.id).await.is_ok());
+    }
 }

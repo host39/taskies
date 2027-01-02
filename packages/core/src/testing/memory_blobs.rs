@@ -2,6 +2,7 @@
 //! can age files.
 
 use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 use std::fmt;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -53,6 +54,17 @@ impl BlobStore for MemoryBlobs {
         self.lock()
             .insert((key.user, key.name().to_owned()), (bytes, now));
         Ok(())
+    }
+
+    async fn put_if_absent(&self, key: &BlobKey, bytes: Bytes) -> DomainResult<bool> {
+        let now = self.now.load(Ordering::SeqCst);
+        match self.lock().entry((key.user, key.name().to_owned())) {
+            Entry::Occupied(_) => Ok(false),
+            Entry::Vacant(slot) => {
+                slot.insert((bytes, now));
+                Ok(true)
+            }
+        }
     }
 
     async fn get(&self, key: &BlobKey) -> DomainResult<Option<Blob>> {

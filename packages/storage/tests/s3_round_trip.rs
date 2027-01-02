@@ -3,7 +3,7 @@
 use bytes::Bytes;
 use futures_util::StreamExt;
 use taskies_core::BlobKey;
-use taskies_storage::{BlobStore, S3Blobs, S3Config};
+use taskies_storage::{BlobStore, S3Blobs, S3Config, verify_installation};
 use uuid::Uuid;
 
 fn fixture(name: &str) -> String {
@@ -23,10 +23,45 @@ async fn round_trip_on_s3() {
         path_style: true,
     };
     let blobs = S3Blobs::new(&config).expect("S3 test client");
+    let installation = Uuid::new_v4();
+    verify_installation(&blobs, installation, "attachments")
+        .await
+        .expect("bind empty bucket");
+    verify_installation(&blobs, installation, "attachments")
+        .await
+        .expect("same installation");
+    assert_eq!(
+        verify_installation(&blobs, Uuid::new_v4(), "attachments")
+            .await
+            .expect_err("wrong installation")
+            .code(),
+        "STORAGE_INSTALLATION_MISMATCH"
+    );
     let user = Uuid::new_v4();
     let key = BlobKey::new(user, "a1");
     assert!(blobs.get(&key).await.expect("get").is_none());
     assert!(!blobs.delete(&key).await.expect("delete"));
+    assert!(
+        blobs
+            .put_if_absent(&key, Bytes::from_static(b"first"))
+            .await
+            .expect("first create")
+    );
+    assert!(
+        !blobs
+            .put_if_absent(&key, Bytes::from_static(b"second"))
+            .await
+            .expect("collision")
+    );
+    assert_eq!(
+        blobs
+            .get(&key)
+            .await
+            .expect("get")
+            .expect("first intact")
+            .size,
+        5
+    );
 
     let large: Vec<u8> = (0..300_000_u32).map(|index| (index % 251) as u8).collect();
     blobs
@@ -81,4 +116,12 @@ async fn round_trip_on_s3() {
         .to_string();
     assert!(!error.contains("X-Amz-Signature"), "{error}");
     assert!(!error.contains(&config.access_key_id), "{error}");
+    for file in blobs.list(Uuid::nil()).await.expect("installation marker") {
+        assert!(
+            blobs
+                .delete(&file.key)
+                .await
+                .expect("clean isolated marker")
+        );
+    }
 }

@@ -134,6 +134,21 @@ impl BlobStore for S3Blobs {
         }
     }
 
+    async fn put_if_absent(&self, key: &BlobKey, bytes: Bytes) -> DomainResult<bool> {
+        let failed = internal("storage.s3.create.failed");
+        let url = self.requests.put(key, &Timestamp::now());
+        let response = self
+            .transport
+            .send_conditional(Method::PUT, &url, bytes, TIMEOUT, true)
+            .await
+            .map_err(failed)?;
+        match response.status() {
+            status if status.is_success() => Ok(true),
+            StatusCode::PRECONDITION_FAILED => Ok(false),
+            _ => Err(failed(failure(response).await)),
+        }
+    }
+
     async fn get(&self, key: &BlobKey) -> DomainResult<Option<Blob>> {
         let failed = internal("storage.s3.get.failed");
         let url = self.requests.get(key, &Timestamp::now());

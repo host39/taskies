@@ -41,6 +41,15 @@ impl LocalBlobs {
     fn path(&self, key: &BlobKey) -> PathBuf {
         self.folder(key.user).join(key.name())
     }
+
+    async fn pending(&self, key: &BlobKey) -> DomainResult<Pending> {
+        let folder = self.folder(key.user);
+        let target = self.path(key);
+        spawn_blocking(move || Pending::create(&folder, target))
+            .await
+            .map_err(|error| failed(error.into()))?
+            .map_err(failed)
+    }
 }
 
 fn missing(error: &io::Error) -> bool {
@@ -81,6 +90,11 @@ impl Pending {
             published: false,
         })
     }
+
+    async fn flush(&mut self) -> DomainResult<()> {
+        self.file.flush().await.map_err(failed)?;
+        self.file.sync_all().await.map_err(failed)
+    }
 }
 
 fn failed(error: io::Error) -> DomainError {
@@ -94,8 +108,7 @@ impl StagedBlob for Pending {
     }
 
     async fn publish(mut self: Box<Self>) -> DomainResult<()> {
-        self.file.flush().await.map_err(failed)?;
-        self.file.sync_all().await.map_err(failed)?;
+        self.flush().await?;
         // No cancellation point between publication and releasing ownership.
         std::fs::rename(&self.path, &self.target).map_err(failed)?;
         self.published = true;
@@ -167,13 +180,7 @@ fn modified(metadata: &std::fs::Metadata) -> i64 {
 #[async_trait]
 impl BlobStore for LocalBlobs {
     async fn stage(&self, key: &BlobKey) -> DomainResult<Option<Box<dyn StagedBlob>>> {
-        let folder = self.folder(key.user);
-        let target = self.path(key);
-        let pending = spawn_blocking(move || Pending::create(&folder, target))
-            .await
-            .map_err(|error| failed(error.into()))?
-            .map_err(failed)?;
-        Ok(Some(Box::new(pending)))
+        Ok(Some(Box::new(self.pending(key).await?)))
     }
 
     async fn put(&self, key: &BlobKey, bytes: Bytes) -> DomainResult<()> {
@@ -183,6 +190,17 @@ impl BlobStore for LocalBlobs {
             .expect("local disk stages every write");
         pending.write(&bytes).await?;
         pending.publish().await
+    }
+
+    async fn put_if_absent(&self, key: &BlobKey, bytes: Bytes) -> DomainResult<bool> {
+        let mut pending = self.pending(key).await?;
+        pending.write(&bytes).await?;
+        pending.flush().await?;
+        match std::fs::hard_link(&pending.path, &pending.target) {
+            Ok(()) => Ok(true),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+            Err(error) => Err(failed(error)),
+        }
     }
 
     async fn get(&self, key: &BlobKey) -> DomainResult<Option<Blob>> {

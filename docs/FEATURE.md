@@ -777,7 +777,7 @@ Preview eligible files in the app and offer **Save File** when a preview is unav
 
 Status: **Supported**.
 
-The file is a separate immutable byte object under its attachment ID. A device waits until an attachment record is acknowledged before uploading the file, and encrypts bytes under a separate key needed to open them. Verified file downloads are on demand. The server uses authenticated, account-scoped storage on disk or an S3-compatible provider. It defaults to 1,024 MiB per account for attachments. An hourly job removes files after a grace period of 24 hours by default. The grace starts when the server accepts a deletion, or when the file is written if no attachment record exists. Undo within the grace period can restore an unopened file its metadata references. File size, quota and checksum failures are surfaced without silently removing the local file. API payloads use a safe download name and prevent browsers from executing returned markup.
+The file is a separate immutable byte object under its attachment ID. A device waits until an attachment record is acknowledged before uploading the file, and encrypts bytes under a separate key needed to open them. Verified file downloads are on demand. The server uses authenticated, account-scoped storage on disk or an S3-compatible provider. It defaults to 1,024 MiB per account for attachments. An hourly job removes files after a grace period of 24 hours by default. The grace starts when the server accepts a deletion, or when the file is written if no attachment record exists. Undo within the grace period can restore an unopened file its metadata references. Server cleanup verifies the database installation marker in its storage location. Its hourly sweep stops before deleting anything if more than half of that location contains eligible files with no database record. File size, quota and checksum failures are surfaced without silently removing the local file. API payloads use a safe download name and prevent browsers from executing returned markup.
 
 ### F-151 — Attachments Across Providers and Backups
 
@@ -863,7 +863,7 @@ An operator can enable server backups with an age key and a local backup directo
 
 Status: **Supported**.
 
-Allow only one backup, restore, retention change or cleanup at a time per account per API process. A conflict returns `429 BACKUP_RATE_LIMITED`. Deployments with multiple API processes route an account’s backup work to one process for this guarantee. Manual backups and restores have separate cooldowns, each 10 minutes by default. An immediate Undo is permitted once. The operator can set the cooldown to zero and concurrent incompatible work still conflicts.
+Allow only one backup, restore, retention change or cleanup at a time per account per API process. A conflict returns `429 BACKUP_RATE_LIMITED`. Deployments with multiple API processes route an account’s backup work to one process for this guarantee. The hourly backup sweep uses a storage location marked with the same database installation ID and the backup purpose. It refuses to delete files if an apparent orphan count exceeds half of that location. Manual backups and restores have separate cooldowns, each 10 minutes by default. An immediate Undo is permitted once. The operator can set the cooldown to zero and concurrent incompatible work still conflicts.
 
 ### F-162 — Server Backup Restore and Undo
 
