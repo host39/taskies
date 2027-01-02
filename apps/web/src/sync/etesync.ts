@@ -282,6 +282,7 @@ type Run = {
   client: Client;
   secret: EtesyncSecret;
   remote: Change;
+  gone: Set<string>;
   labels: Label[];
   warnings: string[];
   done: (taskId: string) => void;
@@ -308,7 +309,7 @@ function sort(items: EtesyncItem[], context: Run): { fetched: DavResponse[]; rem
 /** Adds what a merge brought in to the run's changes. */
 function take(pulled: Pulled, context: Run): void {
   for (const task of pulled.tasks) remoteRow(context.remote, "tasks", task.id, task);
-  for (const id of pulled.deleted) remoteRow(context.remote, "tasks", id, null);
+  for (const id of pulled.deleted) context.gone.add(id);
   for (const label of pulled.labels) {
     remoteRow(context.remote, "labels", label.id, label);
     context.labels.push(label);
@@ -337,6 +338,7 @@ export class EtesyncAdapter implements Adapter {
       client: new Client(this.fetcher, account.url, stored.token),
       secret: stored,
       remote: {},
+      gone: new Set(),
       labels: [...snapshot.labels],
       warnings: [],
       done: (id) => done.add(syncKey(account.id, "tasks", id)),
@@ -398,6 +400,12 @@ export class EtesyncAdapter implements Adapter {
       synced.push({ ...patched, state });
     }
 
+    if (context.gone.size) {
+      const remaining = new Set(synced.flatMap((list) => [...taskIds(list.state)]));
+      for (const id of context.gone) {
+        if (!remaining.has(id)) remoteRow(context.remote, "tasks", id, null);
+      }
+    }
     const settled = new Set(done);
     const result = await this.writeChanges(
       context,
@@ -699,7 +707,7 @@ export class EtesyncAdapter implements Adapter {
     }
     for (const task of snapshot.tasks) {
       if (task.projectId !== projectId) continue;
-      remoteRow(context.remote, "tasks", task.id, null);
+      context.gone.add(task.id);
       context.done(task.id);
     }
   }
