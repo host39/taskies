@@ -12,7 +12,7 @@ An administrator can set `AUTH_END_TO_END_BY_DEFAULT=true` to start new accounts
 
 [RSAuth](https://github.com/atb00ker/rsauth/blob/aaa6c80082f223c59db29a8d1d11a91b7eb31aa9/docs/integration.md#14-encrypting-application-data) creates and manages the account vault and sharing key. The vault header records who can open the vault. Each client remembers the last verified vault state for that server and account. Before opening or writing data, it uses RSAuth to compare that memory, the header and the verified history of retired keys.
 
-With server access enabled, a signed-in device can open through `/api/auth/vault/open` without a separate passphrase. A new device with an **Only My Devices** vault needs an unlock method established on an open device. The client pauses if it cannot verify that the vault belongs to the account it remembers. **Start Over** deletes the account’s synced data, including lists it owns and shares with other people. Earlier data may still be available on a previously synced device or in a backup.
+With server access enabled, a signed-in device can open through `/api/auth/vault/open` without a separate passphrase. A new device with an **Only My Devices** vault needs an unlock method established on an open device. The client pauses if it cannot verify that the vault belongs to the account it remembers. **Start Over** deletes the account’s synced data, including its server backups and lists it owns and shares with other people. Earlier data may still be available on a previously synced device or in an exported backup.
 
 ### Open From Another Device
 

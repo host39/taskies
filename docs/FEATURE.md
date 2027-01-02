@@ -567,7 +567,7 @@ Choose an available recovery method before closing server access. Moving to devi
 
 Status: **Supported**.
 
-**Start Over** deletes the account’s synchronized data and vault state, including owned lists shared with others. Show the destructive effect, require confirmation and recent sign-in with an additional factor where required, and bind the reset to the key ID reviewed. If the vault has since changed, stop and ask for a new review. Cancelling leaves the account untouched. A user who still has an unlocked device can export first. Data encrypted only under a lost key stays unrecoverable. An operator must back up the server’s RSAuth encryption key separately from its database to recover server-openable accounts when no unlocked device or other method remains. After an intentional reset, a recovered export can enter the workspace through the explicit list import workflow.
+**Start Over** deletes the account’s synchronized data and vault state, including server backups and owned lists shared with others. Show the destructive effect, require confirmation and recent sign-in with an additional factor where required, and bind the reset to the key ID reviewed. If the vault has since changed, stop and ask for a new review. Cancelling leaves the account untouched. A user who still has an unlocked device can export first. Data encrypted only under a lost key stays unrecoverable. An operator must back up the server’s RSAuth encryption key separately from its database to recover server-openable accounts when no unlocked device or other method remains. After an intentional reset, a recovered export can enter the workspace through the explicit list import workflow.
 
 ### F-120 — Server-Visible Metadata and Authorized Work
 
@@ -719,7 +719,7 @@ Taskies accounts on the same server can share a specific list, its sections, tas
 
 Status: **Supported**.
 
-The owner looks up an active account by username or verified email before inviting it, limited to 20 lookups per 10 minutes. Only the owner sees invitations still pending for the list. The recipient sees the owner and proposed role and can open the encrypted invitation to see the list name. Join and decline are separate actions. A recipient can decline all of an account’s open invitations in one transaction. Members see joined participants and their roles and can leave. A pending invitation, accepted membership and available list key must each be reconciled before the client uses the list.
+The owner looks up an active account by username or verified email before inviting it, limited to 20 lookups per 10 minutes. Only the owner sees invitations still pending for the list. The recipient sees the owner and proposed role and can open the encrypted invitation to see the list name. Join and decline are separate actions. A recipient can decline all of an account’s open invitations in one transaction. Members see joined participants and their roles and can leave after confirming that the list and its tasks, including their time entries and attachments on those tasks, will no longer be accessible. A pending invitation, accepted membership and available list key must each be reconciled before the client uses the list.
 
 ### F-142 — List Keys, Verification, and Trust Changes
 

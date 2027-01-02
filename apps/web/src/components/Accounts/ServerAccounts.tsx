@@ -72,7 +72,7 @@ const actions: Record<Change, { label: string; detail: string }> = {
   delete: {
     label: "Delete Account",
     detail:
-      "This permanently removes the sign-in account. Confirm that any needed data has been backed up first.",
+      "This permanently deletes the sign-in account, its lists and sections, tasks, files, time entries, labels, filters, saved views, synced settings, server backups and the backup schedule. This removes its membership in other lists. People with access to its shared lists lose that access.",
   },
 };
 

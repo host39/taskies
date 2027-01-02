@@ -359,6 +359,12 @@ function ImportPreview({
     Object.keys(opened.manifest.counts).filter((name) => name in opened.data)
   );
 
+  const removals = collectionOrder(
+    Object.keys(plan.report.collections).filter(
+      (name) => (plan.report.collections[name]?.removed ?? 0) > 0
+    )
+  );
+
   return (
     <form className="flex flex-col gap-3" onSubmit={onApply}>
       <PrefGroup title="Preview">
@@ -408,7 +414,7 @@ function ImportPreview({
         <PrefOption
           name={`${id}-mode`}
           title="Replace Everything"
-          summary="Delete all data on this device and use the backup instead."
+          summary="Replace matching records and remove records missing from the backup."
           checked={mode === "replace"}
           onChange={() => onMode("replace")}
         />
@@ -417,15 +423,26 @@ function ImportPreview({
             <p className="flex gap-2 text-sm">
               <LuTriangleAlert aria-hidden size={18} className="mt-0.5 shrink-0 text-overdue" />
               <span>
-                This deletes everything that is not in the backup:{" "}
-                {plan.report.collections.tasks?.removed ?? 0} tasks and{" "}
-                {plan.report.collections.projects?.removed ?? 0} projects. You can undo it right
-                after importing.
+                Changes and deletions to synced data can reach the account’s server, other devices
+                and people with access to affected shared lists. You can undo the import right after
+                it finishes.
               </span>
             </p>
+            {removals.length > 0 && (
+              <div className="text-sm">
+                <p className="font-semibold">Records to Remove</p>
+                <ul className="list-disc space-y-0.5 pl-5">
+                  {removals.map((name) => (
+                    <li key={name}>
+                      {collectionName(name)} ({plan.report.collections[name]?.removed})
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
             <div>
               <label className="field-label" htmlFor={`${id}-confirm`}>
-                Type {CONFIRM_WORD} to confirm
+                Type {CONFIRM_WORD} to Confirm
               </label>
               <input
                 id={`${id}-confirm`}
@@ -448,7 +465,7 @@ function ImportPreview({
           className="pref-button sm:self-auto"
           disabled={mode === "replace" && typed !== CONFIRM_WORD}
         >
-          {mode === "replace" ? "Replace everything" : "Import"}
+          {mode === "replace" ? "Replace Everything" : "Import"}
         </button>
       </div>
     </form>

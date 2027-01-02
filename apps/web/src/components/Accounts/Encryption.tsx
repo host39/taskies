@@ -347,9 +347,10 @@ export function Encryption({ account }: { account: Account }) {
             void run(() => restart.authorize(() => sync.startOver(account.id, restartKey)));
         }}
       >
-        This permanently deletes the lists and tasks stored by this account. People you shared an
-        owned list with will lose access to that list. Other devices stop syncing until you confirm
-        the reset there.
+        This permanently deletes this account’s encryption vault, lists and sections, tasks, files,
+        time entries, labels, filters, saved views, synced settings, server backups and the backup
+        schedule. It removes the account from lists it joined, and other people lose access to lists
+        it shared. Other devices stop syncing until you confirm the reset there.
       </ConfirmDialog>
       {restart.dialog}
       <ChangeDialog

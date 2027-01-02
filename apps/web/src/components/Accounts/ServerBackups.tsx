@@ -222,7 +222,7 @@ function RestoreText({ preview }: { preview: BackupPreview }) {
       {preview.keyChanged && (
         <p className="mt-2 text-overdue">
           The encryption key changed since this backup. Its records open if the key was replaced,
-          and are then encrypted with the current one. After starting over, they do not open.
+          and are then encrypted with the current one.
         </p>
       )}
     </>

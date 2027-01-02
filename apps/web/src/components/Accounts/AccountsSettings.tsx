@@ -544,10 +544,15 @@ function RemoveDialog({
           </p>
         ) : (
           <p className="text-sm text-muted">
-            Removing this account keeps its server data. Taskies will try to sync once more before
-            deleting its local projects.
+            Removing this account keeps its server data. If you choose to delete its local projects,
+            Taskies tries to sync once more, then removes their sections, tasks, time entries and
+            attachments from this device.
           </p>
         )}
+        <p className="text-sm text-muted">
+          Both options delete this account’s assistant chats on this device and remove the account’s
+          data access from other assistant conversations.
+        </p>
         {progress && (
           <p role="status" className="text-sm text-muted">
             {progress}
