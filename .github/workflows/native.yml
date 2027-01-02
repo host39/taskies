@@ -378,12 +378,14 @@ jobs:
           bash apps/apk/tests/sign-with-sdk.sh
 
       - name: Build the APK
+        id: apk
         if: github.event_name != 'release'
         run: |
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           make apk
 
       - name: Build the unsigned release APK
+        id: release-apk
         if: github.event_name == 'release'
         env:
           ANDROID_RELEASE_TAG: ${{ github.event.release.tag_name }}
@@ -401,6 +403,7 @@ jobs:
           bash gradlew :app:lint
 
       - name: Lint Android Rust
+        if: ${{ !cancelled() && (steps.apk.outcome == 'success' || steps.release-apk.outcome == 'success') }}
         run: |
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           ndk_bin="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
