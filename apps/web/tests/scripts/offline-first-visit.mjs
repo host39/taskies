@@ -77,6 +77,8 @@ try {
     await check("the task in Inbox", () =>
       page('document.body.textContent.includes("Offline after the first visit")')
     );
+    // The task shows before it is saved, and Quick Add closes after that.
+    await check("Quick Add to close", () => page("!document.querySelector('dialog[open]')"));
     await send("Page.reload");
     await check("the saved task after a second offline reload", () =>
       page('document.body.textContent.includes("Offline after the first visit")')
