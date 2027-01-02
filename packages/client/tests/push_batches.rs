@@ -70,7 +70,7 @@ impl Api for Server {
 #[test]
 fn sends_large_writes_in_accepted_batches() {
     let server = Server::default();
-    let keys = Keys::generate(&mut |bytes| server.fill(bytes));
+    let keys = Keys::generate(&mut |bytes: &mut [u8]| server.fill(bytes));
     let mut cache = Cache::sealed(keys, vec![], Access::Server);
     let notes = "日".repeat(25_000);
     let puts: Vec<_> = (0..180)
