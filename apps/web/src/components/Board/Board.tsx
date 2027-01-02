@@ -20,13 +20,14 @@ import {
   type Task,
 } from "@taskies/wasm";
 import { BoardColumn } from "@web/components/Board/BoardColumn";
+import { ActiveTaskDrag, LARGE_TASK_LIST } from "@web/components/Drag/TaskSort";
 import { AddSection } from "@web/components/Section/AddSection";
 import { useUi } from "@web/components/Shell/ui";
 import type { ViewSettings } from "@web/components/View/useViewOptions";
 import { scrollBehavior } from "@web/motion";
 import { boardOptions, dropMove, nextColumn, toDefaults, toggleKey } from "@web/views/board";
-import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useWorkspace, useWorkspaceValue } from "@web/workspace/hooks";
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { LuChevronLeft, LuChevronRight, LuGripVertical } from "react-icons/lu";
 
 /** What a card or a column carries while dragging. */
@@ -76,9 +77,18 @@ const instructions =
  * move changes. On a phone each column takes the screen width and a swipe snaps to the next one;
  * the switcher above jumps to a column and follows the swipes.
  */
-export function Board({ view, settings, tasks, label, projectId, mixed = false }: BoardProps) {
+export const Board = memo(function Board({
+  view,
+  settings,
+  tasks,
+  label,
+  projectId,
+  mixed = false,
+}: BoardProps) {
   const workspace = useWorkspace();
-  const state = useWorkspaceState();
+  const all = useWorkspaceValue((state) => state.tasks);
+  const projectSections = useWorkspaceValue((state) => state.sections);
+  const labels = useWorkspaceValue((state) => state.labels);
   const { today, run } = useUi();
   const { options } = settings;
   const board = boardOptions(view, options);
@@ -93,16 +103,21 @@ export function Board({ view, settings, tasks, label, projectId, mixed = false }
   const sections = useMemo(
     () =>
       by === "section" && projectId
-        ? state.sections.filter((section) => section.projectId === projectId)
+        ? projectSections.filter((section) => section.projectId === projectId)
         : [],
-    [by, projectId, state.sections]
+    [by, projectId, projectSections]
   );
   const scope = useMemo<BoardScope>(
-    () => ({ today, sections, labels: by === "label" ? state.labels : [] }),
-    [today, sections, by, state.labels]
+    () => ({ today, sections, labels: by === "label" ? labels : [] }),
+    [today, sections, by, labels]
   );
   const columns = useMemo(() => boardColumns(tasks, by, scope), [tasks, by, scope]);
-  const byId = useMemo(() => new Map(state.tasks.map((task) => [task.id, task])), [state.tasks]);
+  const byId = useMemo(() => new Map(all.map((task) => [task.id, task])), [all]);
+  const order = JSON.stringify(columns.map(({ key }) => key));
+  const columnOrder = useMemo(
+    () => (JSON.parse(order) as string[]).map((key) => ({ key })),
+    [order]
+  );
   const current = columns.find((column) => column.key === shown) ?? columns[0];
 
   const sensors = useSensors(
@@ -119,13 +134,13 @@ export function Board({ view, settings, tasks, label, projectId, mixed = false }
   /** Ctrl+Left / Ctrl+Right on a card: the next column, keeping focus on the card. */
   const shift = useCallback(
     (id: string, column: string, step: -1 | 1) => {
-      const to = nextColumn(columns, column, step);
+      const to = nextColumn(columnOrder, column, step);
       if (!to) return;
       focus.current = { id, column: to };
       setShown(to);
       move({ id, from: column, to });
     },
-    [columns, move]
+    [columnOrder, move]
   );
 
   // After a keyboard move, the card is in its new column: focus it there.
@@ -244,26 +259,29 @@ export function Board({ view, settings, tasks, label, projectId, mixed = false }
         onDragEnd={end}
         onDragCancel={() => setActive(null)}
       >
-        <div ref={strip} className="board-columns" onScroll={follow}>
-          {columns.map((column, index) => (
-            <BoardColumn
-              key={column.key}
-              column={column}
-              tasks={byId}
-              collapsed={board.collapsed.includes(column.key)}
-              mixed={mixed}
-              sortable={manual}
-              defaults={defaults(column)}
-              section={sections.find((section) => section.id === column.key)}
-              sections={sections}
-              first={index === 0}
-              last={index === columns.length - 1}
-              onCollapse={() => collapse(column.key)}
-              onShift={shift}
-            />
-          ))}
-          {by === "section" && projectId && <AddColumn projectId={projectId} />}
-        </div>
+        <ActiveTaskDrag.Provider value={active !== null}>
+          <div ref={strip} className="board-columns" onScroll={follow}>
+            {columns.map((column, index) => (
+              <BoardColumn
+                key={column.key}
+                column={column}
+                tasks={byId}
+                collapsed={board.collapsed.includes(column.key)}
+                mixed={mixed}
+                sortable={manual}
+                windowed={tasks.length > LARGE_TASK_LIST}
+                defaults={defaults(column)}
+                section={sections.find((section) => section.id === column.key)}
+                sections={sections}
+                first={index === 0}
+                last={index === columns.length - 1}
+                onCollapse={() => collapse(column.key)}
+                onShift={shift}
+              />
+            ))}
+            {by === "section" && projectId && <AddColumn projectId={projectId} />}
+          </div>
+        </ActiveTaskDrag.Provider>
         <DragOverlay dropAnimation={null}>
           {active && (
             <div className="drag-ghost">
@@ -275,7 +293,7 @@ export function Board({ view, settings, tasks, label, projectId, mixed = false }
       </DndContext>
     </section>
   );
-}
+});
 
 /** "Add Section" after the last column of a project board. */
 function AddColumn({ projectId }: { projectId: string }) {

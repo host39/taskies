@@ -1,7 +1,6 @@
-import type { DraggableAttributes, DraggableSyntheticListeners } from "@dnd-kit/core";
-import { useSortable } from "@dnd-kit/sortable";
-import { CSS } from "@dnd-kit/utilities";
 import { type Attachment, describeRecurrence, type Task } from "@taskies/wasm";
+import { type TaskDrag, TaskSort } from "@web/components/Drag/TaskSort";
+import { ErrorBoundary } from "@web/components/Error/ErrorBoundary";
 import { Menu, type MenuItem } from "@web/components/Menu/Menu";
 import { toggleCollapsed } from "@web/components/Shell/collapsed";
 import { OpenTaskContext, useUi } from "@web/components/Shell/ui";
@@ -11,8 +10,9 @@ import { SourceTag, useSource, useWaiting } from "@web/components/TaskRow/source
 import { type Swipe, swipeAction, useSwipe } from "@web/components/TaskRow/swipe";
 import { TaskCheck } from "@web/components/TaskRow/TaskCheck";
 import { useTaskKeys } from "@web/components/TaskRow/useTaskKeys";
-import { SpentMark, useSpentShown } from "@web/components/Time/SpentMark";
+import { SpentMark } from "@web/components/Time/SpentMark";
 import { timerItems } from "@web/components/Time/timerItems";
+import { useSpentShown } from "@web/components/Time/useSpentTime";
 import { reducedMotion } from "@web/motion";
 import { useRole } from "@web/sync/hooks";
 import { colorHex } from "@web/views/colors";
@@ -29,7 +29,6 @@ import {
   type CSSProperties,
   type KeyboardEvent,
   memo,
-  type Ref,
   useContext,
   useEffect,
   useRef,
@@ -79,51 +78,38 @@ export type TaskRowProps = {
   parent?: string;
   /** The row can be dragged and indented (project and Inbox lists). */
   sortable?: boolean;
-};
-
-type Drag = {
-  ref: Ref<HTMLLIElement>;
-  handle: Ref<HTMLButtonElement>;
-  style: CSSProperties;
-  attributes: DraggableAttributes;
-  listeners: DraggableSyntheticListeners;
-  dragging: boolean;
-  /** Where a drop from another group would land: a line above or below the row. */
-  line: "before" | "after" | null;
+  windowed?: boolean;
 };
 
 /** One task: a round checkbox tinted by priority, the title, and its details. */
 export const TaskRow = memo(function TaskRow(props: TaskRowProps) {
-  return props.sortable ? <SortableRow {...props} /> : <Row {...props} />;
+  const viewOnly = useRole(props.task.projectId) === "viewer";
+  return (
+    <ErrorBoundary part="task">
+      {props.sortable ? (
+        <SortableRow {...props} viewOnly={viewOnly} />
+      ) : (
+        <Row {...props} viewOnly={viewOnly} />
+      )}
+    </ErrorBoundary>
+  );
 });
 
-function SortableRow(props: TaskRowProps) {
-  const viewOnly = useRole(props.task.projectId) === "viewer";
-  const sortable = useSortable({
-    disabled: { draggable: viewOnly },
-    id: dragId("task", props.task.id),
-    data: { type: "task", id: props.task.id, label: props.task.title },
-  });
-  // A drop from another group does not shift rows (see `groupStrategy`), so the row it is
-  // over shows a line where the task will go.
-  const across = sortable.isOver && !sortable.isDragging && !sortable.transform;
-  const line = across ? (sortable.activeIndex < sortable.index ? "after" : "before") : null;
+type RowAccess = TaskRowProps & { viewOnly: boolean };
+
+function SortableRow(props: RowAccess) {
   return (
-    <Row
-      {...props}
-      drag={{
-        line,
-        ref: sortable.setNodeRef,
-        handle: sortable.setActivatorNodeRef,
-        style: {
-          transform: CSS.Translate.toString(sortable.transform),
-          transition: sortable.transition,
-        },
-        attributes: sortable.attributes,
-        listeners: sortable.listeners,
-        dragging: sortable.isDragging,
+    <TaskSort
+      options={{
+        disabled: { draggable: props.viewOnly },
+        id: dragId("task", props.task.id),
+        data: { type: "task", id: props.task.id, label: props.task.title },
       }}
-    />
+      windowed={props.windowed ?? false}
+      showLine
+    >
+      {(drag) => <Row {...props} drag={drag} />}
+    </TaskSort>
   );
 }
 
@@ -202,7 +188,7 @@ function useCompletionTick(task: Task, completion: ReturnType<typeof useCompleti
   return { ticking, toggle };
 }
 
-function Row({
+const Row = memo(function Row({
   task,
   depth = 0,
   subtasks = 0,
@@ -210,14 +196,14 @@ function Row({
   project,
   parent,
   sortable = false,
+  viewOnly,
   drag,
-}: TaskRowProps & { drag?: Drag }) {
+}: RowAccess & { drag?: TaskDrag }) {
   const workspace = useWorkspace();
   const { openTask, run, today, deleteRecords } = useUi();
   const compact = useCompact();
   const done = task.completedAt !== null;
   const later = startsLater(task, today);
-  const viewOnly = useRole(task.projectId) === "viewer";
   const canIndent = useWorkspaceValue(({ tasks }) => sortable && indentTargets(tasks).has(task.id));
   const activeTimer = useWorkspaceValue(({ timeEntries }) => runningEntry(timeEntries, task.id));
   const canOutdent = sortable && task.parentId !== null;
@@ -292,6 +278,9 @@ function Row({
       className={`group/row relative ${drag?.dragging ? "opacity-40" : ""} ${swipe.offset ? "overflow-x-clip" : ""}`}
       {...drag?.listeners}
       onKeyDown={onKeyDown}
+      onFocus={drag?.focus}
+      onBlur={drag?.blur}
+      onPointerEnter={drag?.pointerEnter}
     >
       {swipe.offset !== 0 && (
         <SwipeBack offset={swipe.offset} width={swipe.width} done={done} style={indentStyle} />
@@ -358,7 +347,7 @@ function Row({
             </span>
             {project && <ProjectMark project={project} />}
           </span>
-          <TaskMeta task={task} parent={parent} />
+          {(!drag || drag.detailed) && <TaskMeta task={task} parent={parent} />}
         </button>
         <Menu
           label={`Options for ${task.title}`}
@@ -369,7 +358,7 @@ function Row({
       {keys.dialogs}
     </li>
   );
-}
+});
 
 const SWIPE_LABEL: Record<Swipe, { icon: typeof LuCheck; className: string }> = {
   complete: { icon: LuCheck, className: "justify-start bg-today text-canvas" },

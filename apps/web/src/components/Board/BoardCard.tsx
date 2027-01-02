@@ -1,6 +1,6 @@
-import { useSortable } from "@dnd-kit/sortable";
-import { CSS } from "@dnd-kit/utilities";
 import type { Task } from "@taskies/wasm";
+import { type TaskDrag, TaskSort } from "@web/components/Drag/TaskSort";
+import { ErrorBoundary } from "@web/components/Error/ErrorBoundary";
 import { Menu, type MenuItem } from "@web/components/Menu/Menu";
 import { OpenTaskContext, useUi } from "@web/components/Shell/ui";
 import { completeAllItems, useCompletion } from "@web/components/TaskRow/completion";
@@ -10,7 +10,7 @@ import { useTaskKeys } from "@web/components/TaskRow/useTaskKeys";
 import { timerItems } from "@web/components/Time/timerItems";
 import { colorHex } from "@web/views/colors";
 import { dueTone } from "@web/views/select";
-import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
+import { useWorkspace, useWorkspaceValue } from "@web/workspace/hooks";
 import { type KeyboardEvent, memo, useContext } from "react";
 import { LuArrowLeft, LuArrowRight, LuGripVertical, LuTrash2 } from "react-icons/lu";
 
@@ -22,6 +22,7 @@ type BoardCardProps = {
   mixed: boolean;
   /** The column keeps manual order (a sorted board only moves cards between columns). */
   sortable: boolean;
+  windowed: boolean;
   /** The column is the board's first or last: no move further that way. */
   first: boolean;
   last: boolean;
@@ -32,27 +33,42 @@ type BoardCardProps = {
  * A task on a board: checkbox, title (opens the details), and its due date, priority, labels and
  * subtask progress. Ctrl (Cmd on a Mac) with Left or Right moves it to the next column.
  */
-export const BoardCard = memo(function BoardCard({
+export const BoardCard = memo(function BoardCard(props: BoardCardProps) {
+  const { task, column, sortable, windowed } = props;
+  return (
+    <ErrorBoundary part="task">
+      <TaskSort
+        options={{
+          id: `card:${column}:${task.id}`,
+          data: { type: "card", id: task.id, column, label: task.title },
+        }}
+        windowed={windowed}
+        animate={sortable}
+      >
+        {(drag) => <Card {...props} drag={drag} />}
+      </TaskSort>
+    </ErrorBoundary>
+  );
+});
+
+const Card = memo(function Card({
   task,
   column,
   mixed,
-  sortable,
   first,
   last,
   onShift,
-}: BoardCardProps) {
+  drag,
+}: Omit<BoardCardProps, "sortable" | "windowed"> & { drag: TaskDrag }) {
   const workspace = useWorkspace();
-  const { projects } = useWorkspaceState();
   const { openTask, run, today, deleteRecords } = useUi();
-  const drag = useSortable({
-    id: `card:${column}:${task.id}`,
-    data: { type: "card", id: task.id, column, label: task.title },
-  });
   const selected = useContext(OpenTaskContext) === task.id;
   const completion = useCompletion(task);
   const done = task.completedAt !== null;
   const overdue = !done && dueTone(task, today) === "overdue";
-  const project = mixed ? projects.find((item) => item.id === task.projectId) : undefined;
+  const project = useWorkspaceValue(({ projects }) =>
+    mixed ? projects.find((item) => item.id === task.projectId) : undefined
+  );
 
   const keys = useTaskKeys(task, () => void completion.toggle());
   const onKeyDown = (event: KeyboardEvent<HTMLLIElement>) => {
@@ -93,21 +109,21 @@ export const BoardCard = memo(function BoardCard({
 
   return (
     <li
-      ref={drag.setNodeRef}
-      style={{
-        transform: CSS.Translate.toString(drag.transform),
-        transition: sortable ? drag.transition : undefined,
-      }}
+      ref={drag.ref}
+      style={drag.style}
       data-card={task.id}
       data-column={column}
       data-overdue={overdue || undefined}
       data-selected={selected || undefined}
-      className={`board-card group/row ${drag.isDragging ? "opacity-40" : ""}`}
+      className={`board-card group/row ${drag.dragging ? "opacity-40" : ""}`}
       {...drag.listeners}
       onKeyDown={onKeyDown}
+      onFocus={drag.focus}
+      onBlur={drag.blur}
+      onPointerEnter={drag.pointerEnter}
     >
       <button
-        ref={drag.setActivatorNodeRef}
+        ref={drag.handle}
         type="button"
         data-grip
         className="drag-handle absolute top-2 -left-0.5"
@@ -130,7 +146,7 @@ export const BoardCard = memo(function BoardCard({
         >
           {task.title}
         </span>
-        <TaskMeta task={task} />
+        {drag.detailed && <TaskMeta task={task} />}
         {project && (
           <span className="mt-1 flex items-center gap-1.5 text-xs text-muted">
             <span

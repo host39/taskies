@@ -17,7 +17,7 @@ import { ViewSwitch } from "@web/components/View/ViewSwitch";
 import { colorHex } from "@web/views/colors";
 import { withLabel } from "@web/views/labels";
 import { hideLater } from "@web/views/start";
-import { useWorkspaceState } from "@web/workspace/hooks";
+import { useWorkspaceValue } from "@web/workspace/hooks";
 import { useMemo } from "react";
 import { useParams } from "react-router-dom";
 
@@ -30,7 +30,8 @@ export default function LabelPage() {
 
 /** The tasks with one label, across projects. */
 function LabelView({ id }: { id: string }) {
-  const { labels, tasks } = useWorkspaceState();
+  const labels = useWorkspaceValue((state) => state.labels);
+  const tasks = useWorkspaceValue((state) => state.tasks);
   const { today } = useUi();
   const view = `label:${id}`;
   const settings = useViewOptions(view);

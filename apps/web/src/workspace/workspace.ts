@@ -88,6 +88,7 @@ import {
 import { digest } from "@web/sync/digest";
 import { projectAccounts } from "@web/sync/outbox";
 import { dueDateTime, localDate, localDateTime, rescheduledLabel } from "@web/views/dates";
+import { descendantTasks } from "@web/views/tree";
 import { type DeletionPlan, type DeletionTarget, planDeletion } from "@web/workspace/deletion";
 import { pendingGuard, reviewStored } from "@web/workspace/recovery";
 import { copyProject } from "@web/workspace/transfer";
@@ -482,10 +483,20 @@ export class Workspace {
     if (linked && (await linked)) return true;
     if (matches && !matches(this.task(id))) return false;
     const clock = new Date(now);
-    const { changed, rescheduled } = completeTree(this.state.tasks, id, now, localDateTime(clock));
+    const { changed, rescheduled } = completeTree(
+      this.completionScope(id),
+      id,
+      now,
+      localDateTime(clock)
+    );
     const label = rescheduled ? rescheduledLabel(rescheduled, localDate(clock)) : "Task completed";
     await this.commit(label, { tasks: { put: changed } });
     return true;
+  }
+
+  private completionScope(id: string): Task[] {
+    const task = this.task(id);
+    return task ? [task, ...descendantTasks(this.state.tasks, id)] : [];
   }
 
   /**
@@ -498,7 +509,12 @@ export class Workspace {
     const linked = this.recorder?.complete?.(id, now, true);
     if (linked && (await linked)) return;
     const clock = new Date(now);
-    const { changed, rescheduled } = completeAll(this.state.tasks, id, now, localDateTime(clock));
+    const { changed, rescheduled } = completeAll(
+      this.completionScope(id),
+      id,
+      now,
+      localDateTime(clock)
+    );
     const label = rescheduled
       ? rescheduledLabel(rescheduled, localDate(clock))
       : changed.length > 1

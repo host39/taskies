@@ -15,7 +15,7 @@ import { ViewOptionsMenu } from "@web/components/View/ViewOptionsMenu";
 import { ViewSwitch } from "@web/components/View/ViewSwitch";
 import { inProject, openCount } from "@web/views/select";
 import { hideLater } from "@web/views/start";
-import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
+import { useWorkspace, useWorkspaceValue } from "@web/workspace/hooks";
 import { useMemo } from "react";
 
 const VIEW = "inbox";
@@ -23,7 +23,7 @@ const ALL: Filter[] = [{ kind: "all" }];
 
 export default function InboxPage() {
   const workspace = useWorkspace();
-  const { tasks } = useWorkspaceState();
+  const tasks = useWorkspaceValue((state) => state.tasks);
   const { today } = useUi();
   const settings = useViewOptions(VIEW);
   const { options } = settings;

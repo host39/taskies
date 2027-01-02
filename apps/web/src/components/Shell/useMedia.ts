@@ -1,18 +1,18 @@
-import { useCallback, useSyncExternalStore } from "react";
+import { useCallback, useMemo, useSyncExternalStore } from "react";
 
 /** Whether a media query matches; follows changes. `server` is the answer without a browser. */
 export function useMedia(query: string, server = false): boolean {
+  const media = useMemo(() => globalThis.matchMedia?.(query), [query]);
   const subscribe = useCallback(
     (onChange: () => void) => {
-      const list = globalThis.matchMedia?.(query);
-      list?.addEventListener("change", onChange);
-      return () => list?.removeEventListener("change", onChange);
+      media?.addEventListener("change", onChange);
+      return () => media?.removeEventListener("change", onChange);
     },
-    [query]
+    [media]
   );
   return useSyncExternalStore(
     subscribe,
-    () => globalThis.matchMedia?.(query).matches ?? server,
+    () => media?.matches ?? server,
     () => server
   );
 }

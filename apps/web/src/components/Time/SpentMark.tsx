@@ -30,12 +30,3 @@ export function SpentMark({ task }: { task: Task }) {
     </span>
   );
 }
-
-/** Whether `SpentMark` shows anything for the task: time logged, an estimate, or a timer. */
-export function useSpentShown(task: Task): boolean {
-  const spent = useSpentTime(task.id);
-  const running = useWorkspaceValue(
-    ({ timeEntries }) => runningEntry(timeEntries, task.id) !== undefined
-  );
-  return spent > 0 || task.estimateMinutes !== undefined || running;
-}

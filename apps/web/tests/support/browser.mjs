@@ -48,7 +48,7 @@ export async function check(label, predicate) {
   throw new Error(`Timed out waiting for ${label}.`);
 }
 
-export async function withPage(run, timeoutMs = 30_000) {
+export async function withPage(run, timeoutMs = 30_000, browserArgs = []) {
   const profile = await mkdtemp(join(tmpdir(), "taskies-browser-"));
   const browser = spawn(
     process.env.CHROME_BIN || "chromium",
@@ -59,6 +59,7 @@ export async function withPage(run, timeoutMs = 30_000) {
       "--remote-debugging-pipe",
       `--user-data-dir=${profile}`,
       ...(process.env.CHROME_NO_SANDBOX === "1" ? ["--no-sandbox"] : []),
+      ...browserArgs,
       "about:blank",
     ],
     { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] }

@@ -4,8 +4,8 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import type { Task } from "@taskies/wasm";
+import { LARGE_TASK_LIST } from "@web/components/Drag/TaskSort";
 import { useDragging } from "@web/components/Drag/useDragging";
-import { ErrorBoundary } from "@web/components/Error/ErrorBoundary";
 import { AddTask } from "@web/components/QuickAdd/AddTask";
 import { collapsedIds, useCollapsed } from "@web/components/Shell/collapsed";
 import type { Defaults } from "@web/components/Shell/ui";
@@ -16,7 +16,6 @@ import { useWorkspaceValue } from "@web/workspace/hooks";
 import { useMemo } from "react";
 
 const NONE: ReadonlySet<string> = new Set();
-const LARGE_LIST_THRESHOLD = 200;
 
 /**
  * The nested rows of a list: subtasks under their parents, minus collapsed children and the
@@ -62,7 +61,7 @@ export function useTaskSorting(rowsByGroup: Row[][]) {
   return useMemo(() => {
     const groups: string[][] = JSON.parse(order);
     const items = groups.flat();
-    return { items, strategy: groupStrategy(groups), large: items.length > LARGE_LIST_THRESHOLD };
+    return { items, strategy: groupStrategy(groups), large: items.length > LARGE_TASK_LIST };
   }, [order]);
 }
 
@@ -95,23 +94,21 @@ export function TaskRows({
   const titles = useMemo(() => new Map(tasks?.map((task) => [task.id, task.title])), [tasks]);
   const keys = useCollapsed();
   if (rows.length === 0) return null;
+  const windowed = large || rows.length > LARGE_TASK_LIST;
   return (
-    <ul
-      aria-label={label}
-      className={large || rows.length > LARGE_LIST_THRESHOLD ? "task-rows-large" : undefined}
-    >
+    <ul aria-label={label} className={windowed ? "task-rows-large" : undefined}>
       {rows.map((row) => (
-        <ErrorBoundary part="task" key={row.task.id}>
-          <TaskRow
-            task={row.task}
-            depth={row.depth}
-            subtasks={row.children}
-            collapsed={keys.has(`task:${row.task.id}`)}
-            project={mixed ? projectsById.get(row.task.projectId) : undefined}
-            parent={row.task.parentId ? titles.get(row.task.parentId) : undefined}
-            sortable={sortable}
-          />
-        </ErrorBoundary>
+        <TaskRow
+          key={row.task.id}
+          task={row.task}
+          depth={row.depth}
+          subtasks={row.children}
+          collapsed={keys.has(`task:${row.task.id}`)}
+          project={mixed ? projectsById.get(row.task.projectId) : undefined}
+          parent={row.task.parentId ? titles.get(row.task.parentId) : undefined}
+          sortable={sortable}
+          windowed={windowed}
+        />
       ))}
     </ul>
   );
