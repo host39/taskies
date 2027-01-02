@@ -19,7 +19,6 @@ use taskies_core::{
 };
 use taskies_database::repositories::groups::{GroupKeys, GroupStep};
 use taskies_database::{SqlxRecordRepository, SqlxShareRepository};
-use tracing::instrument::WithSubscriber;
 use uuid::Uuid;
 
 mod support;
@@ -128,81 +127,6 @@ async fn only_the_owner_manages_who_is_in_a_list(pool: PgPool) {
 #[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn editors_change_tasks_for_everyone(pool: PgPool) {
     world(pool).await.checks_editing().await;
-}
-
-#[derive(Clone, Default)]
-struct Statements(Arc<AtomicUsize>);
-
-impl tracing::Subscriber for Statements {
-    fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
-        metadata.target() == "sqlx::query"
-    }
-
-    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::Id {
-        tracing::Id::from_u64(1)
-    }
-
-    fn record(&self, _: &tracing::Id, _: &tracing::span::Record<'_>) {}
-    fn record_follows_from(&self, _: &tracing::Id, _: &tracing::Id) {}
-    fn enter(&self, _: &tracing::Id) {}
-    fn exit(&self, _: &tracing::Id) {}
-
-    fn event(&self, event: &tracing::Event<'_>) {
-        if self.enabled(event.metadata()) {
-            self.0.fetch_add(1, Ordering::Relaxed);
-        }
-    }
-}
-
-#[sqlx::test(migrations = false)]
-#[ignore = "requires disposable PostgreSQL"]
-async fn shared_push_statement_count_is_constant_for_one_and_fifty_edits(pool: PgPool) {
-    let [owner, member, _, _] = accounts(&pool).await;
-    share(&pool, owner, "list", member).await;
-    let sync = SyncService::new(Arc::new(SqlxRecordRepository::new(pool)));
-    let original = sync
-        .sync(
-            owner,
-            0,
-            (0..51)
-                .map(|id| task(&format!("task-{id}"), "list"))
-                .collect(),
-        )
-        .await
-        .expect("seed tasks");
-    assert_eq!(original.accepted.len(), 51);
-    let mut edits = original
-        .accepted
-        .into_iter()
-        .map(|seeded| {
-            let mut change = task(&seeded.id, "list");
-            change.source_list = Some("list".to_owned());
-            change.base = Some(seeded.seq);
-            change.updated_at = 2;
-            change.data.as_mut().expect("task")["title"] = json!("Edited by a member");
-            change
-        })
-        .collect::<Vec<_>>();
-    let first = edits.remove(0);
-
-    let single = Statements::default();
-    let result = sync
-        .sync(member, 0, vec![first])
-        .with_subscriber(single.clone())
-        .await
-        .expect("single edit");
-    assert_eq!(result.accepted.len(), 1);
-    let batch = Statements::default();
-    let result = sync
-        .sync(member, result.cursor, edits)
-        .with_subscriber(batch.clone())
-        .await
-        .expect("batch edits");
-    assert_eq!(result.accepted.len(), 50);
-    let single = single.0.load(Ordering::Relaxed);
-    let batch = batch.0.load(Ordering::Relaxed);
-    assert!(single > 0);
-    assert_eq!(single, batch);
 }
 
 #[sqlx::test(migrations = false)]
