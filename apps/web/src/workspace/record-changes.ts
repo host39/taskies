@@ -1,6 +1,5 @@
 import type { Attachment, ListData, Task, TimeEntry } from "@taskies/wasm";
 import { type Change, KINDS, type Rows, type Snapshot } from "@web/store/types";
-import type { State } from "@web/workspace/workspace";
 
 type Row = { id: string; order: number };
 
@@ -13,7 +12,7 @@ export function filesAndTimeFor(snapshot: Snapshot, tasks: Task[]) {
 }
 
 /** The stored part of the state: every collection, without undo and error. */
-export function pick(state: State): Snapshot {
+export function pick(state: Snapshot): Snapshot {
   return {
     projects: state.projects,
     sections: state.sections,
@@ -41,7 +40,7 @@ export function listData(
   };
 }
 
-export function matchesList(state: State, expected: ListData): boolean {
+export function matchesList(state: Snapshot, expected: ListData): boolean {
   const live = listData(state, expected.project.id);
   return (
     live?.project === expected.project &&
@@ -88,7 +87,7 @@ export function rollback(current: Snapshot, before: Snapshot, failed: Change): S
 
 /** Applies a change to in-memory lists, keeping them sorted by `order`. */
 export function apply(state: Snapshot, change: Change): Snapshot {
-  const next = pick({ ...state, undo: null, error: null });
+  const next = pick(state);
   for (const kind of KINDS) {
     const rows = change[kind] as Rows<Row> | undefined;
     (next[kind] as Row[]) = merge(state[kind] as Row[], rows?.put, rows?.delete);
