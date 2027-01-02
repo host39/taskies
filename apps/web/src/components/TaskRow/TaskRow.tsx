@@ -16,7 +16,7 @@ import { timerItems } from "@web/components/Time/timerItems";
 import { reducedMotion } from "@web/motion";
 import { useRole } from "@web/sync/hooks";
 import { colorHex } from "@web/views/colors";
-import { dueLabel, shortDate } from "@web/views/dates";
+import { dueDateTime, dueLabel, shortDate } from "@web/views/dates";
 import { dragId } from "@web/views/drag";
 import { pickLabels } from "@web/views/labels";
 import { indent, indentTargets, outdent } from "@web/views/order";
@@ -165,6 +165,38 @@ function rowPadding(compact: boolean): string {
   return compact ? "py-1.5 pointer-coarse:py-2" : "py-2 pointer-coarse:py-3";
 }
 
+function useCompletionTick(task: Task, completion: ReturnType<typeof useCompletion>) {
+  const workspace = useWorkspace();
+  const { run } = useUi();
+  const [ticking, setTicking] = useState(false);
+  const pending = useRef<(() => void) | null>(null);
+
+  useEffect(() => () => pending.current?.(), []);
+
+  const toggle = () => {
+    if (pending.current) return;
+    if (task.completedAt !== null || reducedMotion() || completion.blocked > 0) {
+      void completion.toggle();
+      return;
+    }
+
+    setTicking(true);
+    const complete = () => {
+      pending.current = null;
+      clearTimeout(timer);
+      const occurrence = task.recurrence && task.due ? dueDateTime(task.due) : undefined;
+      void run(() => workspace.completeOccurrence(task.id, occurrence));
+    };
+    const timer = setTimeout(() => {
+      setTicking(false);
+      complete();
+    }, TICK_MS);
+    pending.current = complete;
+  };
+
+  return { ticking, toggle };
+}
+
 function Row({
   task,
   depth = 0,
@@ -178,8 +210,6 @@ function Row({
   const workspace = useWorkspace();
   const { openTask, run, today, deleteRecords } = useUi();
   const compact = useCompact();
-  const [ticking, setTicking] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const done = task.completedAt !== null;
   const later = startsLater(task, today);
   const viewOnly = useRole(task.projectId) === "viewer";
@@ -187,29 +217,13 @@ function Row({
   const activeTimer = useWorkspaceValue(({ timeEntries }) => runningEntry(timeEntries, task.id));
   const canOutdent = sortable && task.parentId !== null;
   const completion = useCompletion(task);
+  const { ticking, toggle } = useCompletionTick(task, completion);
   const selected = useContext(OpenTaskContext) === task.id;
   const keys = useTaskKeys(task, () => toggle());
   const swipe = useSwipe(
     (action) => (action === "complete" ? toggle() : keys.pick("date")),
     !drag?.dragging && !viewOnly
   );
-
-  useEffect(() => () => clearTimeout(timer.current), []);
-
-  const toggle = () => {
-    if (ticking) return;
-    // A parent that open subtasks hold back cannot be completed: skip the tick so the reason and
-    // "Complete all" show at once.
-    if (done || reducedMotion() || completion.blocked > 0) {
-      completion.toggle();
-      return;
-    }
-    setTicking(true);
-    timer.current = setTimeout(() => {
-      setTicking(false);
-      completion.toggle();
-    }, TICK_MS);
-  };
 
   const nest = (inward: boolean) => {
     const { tasks } = workspace.getState();

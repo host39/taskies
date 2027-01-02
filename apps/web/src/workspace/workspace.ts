@@ -458,12 +458,12 @@ export class Workspace {
     await this.completeTask(id);
   }
 
-  /** A Complete button belongs to the task occurrence that raised the reminder. */
-  async completeReminder(id: string, occurrence?: string): Promise<boolean> {
+  /** A delayed completion belongs to the same task occurrence that started it. */
+  async completeOccurrence(id: string, occurrence?: string): Promise<boolean> {
     return this.completeTask(id, (task) => {
       if (!task || task.completedAt !== null) return false;
       if (!task.recurrence) return occurrence === undefined;
-      // An older recurring notification without an occurrence cannot be tied to the current date.
+      // A recurring completion without an occurrence cannot be tied to the current date.
       return !!task.due && occurrence === dueDateTime(task.due);
     });
   }
