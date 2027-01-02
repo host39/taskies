@@ -455,7 +455,7 @@ One device can connect multiple sources, including multiple Taskies accounts on 
 
 Status: **Supported**.
 
-The canonical Inbox and unassigned projects are local. Projects and their descendants follow the source selected for the project. The default source applies when creating a project and does not transfer existing projects. A designated Home Account can sync labels, saved filters, view options, and supported settings to another device. Only a Taskies or WebDAV account supports that role. Home Account and default source are independent, including when the choices have the same display name. Device-specific routing information stays on the device.
+The canonical Inbox and unassigned projects are local. Projects and their descendants follow the source selected for the project. The default source applies when creating a project and does not transfer existing projects. A designated Home Account can sync labels, saved filters, view options, and supported settings to another device. Only a Taskies or WebDAV account supports that role. When a device chooses its Home Account, the account's existing records take precedence. The device reads the account first, then initializes only records that are still missing. Home Account and default source are independent, including when the choices have the same display name. Device-specific routing information stays on the device.
 
 ### F-103 — Removing and Reconnecting a Source
 

@@ -337,6 +337,12 @@ type SavedRun = {
 
 const SETTLEMENT_ATTEMPTS = 5;
 
+const HOME_RECORDS = new Set<Kind>(["labels", "filters", "views", "settings"]);
+
+function homeReplayId(account: string): string {
+  return `${account}|readHome`;
+}
+
 function localSettings(snapshot: Snapshot): Settings {
   return (
     snapshot.settings.find((row) => row.id === SETTINGS) ?? {
@@ -345,6 +351,42 @@ function localSettings(snapshot: Snapshot): Settings {
       defaults: {},
     }
   );
+}
+
+function homeSelection(
+  before: Snapshot,
+  after: Snapshot,
+  entries: OutboxEntry[]
+): SyncMeta | undefined {
+  const home = localSettings(after).homeAccount;
+  if (!home || home === localSettings(before).homeAccount) return;
+  for (const entry of entries) {
+    if (entry.account === home && HOME_RECORDS.has(entry.kind)) entry.initializeHome = true;
+  }
+  return { id: homeReplayId(home), seq: 1 };
+}
+
+function receivedHomeEntries(
+  deferred: Outgoing[],
+  incoming: Change,
+  changed: (id: string) => boolean
+): string[] {
+  return deferred.flatMap(({ entry }) => {
+    const rows = incoming[entry.kind];
+    const received = rows?.put?.some(({ id }) => id === entry.record) ?? false;
+    return !changed(entry.id) && (received || rows?.delete?.includes(entry.record))
+      ? [entry.id]
+      : [];
+  });
+}
+
+function keepHomeRouting(rows: Rows<Row>, local: Settings, account: string): Rows<Row> {
+  if (!rows.delete?.includes(SETTINGS) || local.homeAccount !== account) return rows;
+  // A deleted server settings record resets shared preferences without unselecting Home.
+  return {
+    put: [...(rows.put ?? []), { id: SETTINGS, order: 0, defaults: {} }],
+    delete: rows.delete.filter((id) => id !== SETTINGS),
+  };
 }
 
 export class Sync {
@@ -585,8 +627,12 @@ export class Sync {
         if (edits.length) entry.reminderEdits = edits;
       }
     }
+    const meta: SyncMeta[] = [];
     const marker = move && pending && this.stage(move, { before, change, queued });
-    return { outbox: { put: entries }, ...(marker ? { meta: { put: [marker] } } : {}) };
+    if (marker) meta.push(marker);
+    const home = change.settings && homeSelection(before, after, entries);
+    if (home) meta.push(home);
+    return { outbox: { put: entries }, ...(meta.length ? { meta: { put: meta } } : {}) };
   }
 
   /** The change without what the roles in shared lists refuse. */
@@ -849,10 +895,9 @@ export class Sync {
     }
   }
 
-  /** Connecting an account pulls before it can be selected as Home. Replay skipped globals
-   * after selection, even across a restart, without sending the device's empty settings first. */
+  /** Re-read Home records before publishing local defaults, including after a restart. */
   private homeRead({ account, snapshot, metadata }: SavedRun, entries: OutboxEntry[]) {
-    const id = `${account.id}|readHome`;
+    const id = homeReplayId(account.id);
     const replay = metadata.has(id) && localSettings(snapshot).homeAccount === account.id;
     const reread =
       replay && account.kind === "taskies"
@@ -862,27 +907,22 @@ export class Sync {
       replay && account.kind === "webdav"
         ? new Map(
             [...metadata].filter(
-              ([key]) =>
-                !["labels", "filters", "views", "settings"].some((kind) =>
-                  key.startsWith(`${account.id}|${kind}|`)
-                )
+              ([key]) => ![...HOME_RECORDS].some((kind) => key.startsWith(`${account.id}|${kind}|`))
             )
           )
         : metadata;
     const changes = this.outgoing(account.id, entries, snapshot);
-    const empty =
-      replay &&
-      changes.find(
-        ({ entry, data }) =>
-          entry.kind === "settings" && same(data, { id: SETTINGS, order: 0, defaults: {} })
-      );
+    const deferred = replay
+      ? changes.filter(({ entry, data }) => data && HOME_RECORDS.has(entry.kind))
+      : [];
+    const held = new Set(deferred.map(({ entry }) => entry.id));
     return {
       id,
       replay,
       account: reread,
       meta,
-      changes: empty ? changes.filter((row) => row !== empty) : changes,
-      placeholder: empty ? empty.entry.id : undefined,
+      changes: changes.filter(({ entry }) => !held.has(entry.id)),
+      deferred,
     };
   }
 
@@ -1094,13 +1134,10 @@ export class Sync {
     if (output.accepted?.size) {
       again.push(...this.afterAccepted(changes, { accepted: output.accepted, pending }, joined));
     }
-    const pushed = output.done.filter((id) => versions.has(id) && !changed(id));
-    if (
-      home.placeholder &&
-      !changed(home.placeholder) &&
-      incoming.settings?.put?.some((row) => row.id === SETTINGS)
-    )
-      pushed.push(home.placeholder);
+    const pushed = [
+      ...output.done.filter((id) => versions.has(id) && !changed(id)),
+      ...receivedHomeEntries(home.deferred, incoming, changed),
+    ];
     const done = pushed.filter((id) => !again.some((entry) => entry.id === id));
     const next: Account = {
       ...account,
@@ -1152,7 +1189,7 @@ export class Sync {
     for (const id of done) pending.delete(id);
     for (const entry of again) pending.set(entry.id, entry);
     this.seeOutbox(saved, revision);
-    if (again.length || (replayed && home.placeholder && !pushed.includes(home.placeholder))) {
+    if (again.length || (replayed && home.deferred.some(({ entry }) => pending.has(entry.id)))) {
       this.again.add(account.id);
     }
     if (changes.some(({ entry }) => changed(entry.id))) this.schedulePending();
@@ -1378,8 +1415,9 @@ export class Sync {
     );
     let candidate = deleted.length ? apply(snapshot, { projects: { put: deleted } }) : snapshot;
     for (const kind of KINDS) {
-      const rows = remote[kind] as Rows<Row> | undefined;
-      if (!rows) continue;
+      const read = remote[kind] as Rows<Row> | undefined;
+      if (!read) continue;
+      const rows = kind === "settings" ? keepHomeRouting(read, local, account.id) : read;
       const incomingIds = new Set([
         ...(rows.put ?? []).map(({ id }) => id),
         ...(rows.delete ?? []),

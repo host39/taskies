@@ -1667,7 +1667,8 @@ export class TaskiesAdapter implements Adapter {
   private changes({ changes, meta }: RunInput, run: Run): PushChange[] {
     const push: PushChange[] = [];
     for (const { entry, data } of changes) {
-      const base = meta.get(entry.id) ?? null;
+      const createIfMissing = Boolean(entry.initializeHome && data);
+      const base = createIfMissing ? null : (meta.get(entry.id) ?? null);
       const sent = run.outgoing(entry.kind, entry.record, data, base === null);
       if (sent === undefined) {
         // Without encryption the account leaves the list, and this device loses it with this run.
@@ -1682,6 +1683,7 @@ export class TaskiesAdapter implements Adapter {
         data: sent,
         updatedAt,
         base,
+        ...(createIfMissing && { createIfMissing }),
         sourceList: entry.sourceList,
       });
     }

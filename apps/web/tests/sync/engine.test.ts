@@ -374,6 +374,33 @@ describe("sync engine", () => {
     expect(adapter.calls.at(-1)?.account.state).toMatchObject({ cursor: 3 });
   });
 
+  test("Home adopts a settings tombstone without losing device account choices", async () => {
+    const id = await account();
+    await workspace.setReminderTime("08:00:00");
+    await workspace.setDefaultAccount(id);
+    await workspace.setHomeAccount(id);
+    adapter.answer = ({ changes }) => {
+      expect(changes).toEqual([]);
+      return {
+        state: { cursor: 1 },
+        remote: { settings: { delete: ["settings"] } },
+        done: [],
+        meta: [{ id: syncKey(id, "settings", "settings"), seq: 1 }],
+        warnings: [],
+      };
+    };
+
+    await sync.run(id);
+    expect(workspace.settings()).toEqual({
+      id: "settings",
+      order: 0,
+      defaults: {},
+      homeAccount: id,
+      defaultAccount: id,
+    });
+    expect(sync.pending(id)).toBe(0);
+  });
+
   test("an edit that wins against this device's project deletion revives that project", async () => {
     const id = await account();
     const project = await workspace.addProject({ account: id, name: "Garden" });
@@ -398,11 +425,15 @@ describe("sync engine", () => {
   test("the home account gets labels and settings without device fields", async () => {
     const id = await account();
     await workspace.addLabel("errand");
+    await workspace.setReminderTime("08:00:00");
     await workspace.setHomeAccount(id);
     await sync.run(id);
-    const changes = adapter.calls[0]?.changes ?? [];
+    expect(adapter.calls[0]?.changes).toEqual([]);
+    const changes = adapter.calls[1]?.changes ?? [];
     expect(changes.map((change) => change.entry.kind).sort()).toEqual(["labels", "settings"]);
+    expect(changes.every(({ entry }) => entry.initializeHome)).toBe(true);
     const settings = changes.find((change) => change.entry.kind === "settings")?.data;
+    expect(settings).toMatchObject({ reminderTime: "08:00:00" });
     expect(settings && "homeAccount" in settings).toBe(false);
 
     adapter.answer = () => ({
