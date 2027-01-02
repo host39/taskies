@@ -34,58 +34,85 @@ struct FileConfig {
 
 pub(super) fn parse(parser: &mut EnvParser<'_>) -> Option<AssistantConfig> {
     let file = parser.optional("ASSISTANT_CONFIG_FILE")?;
-    let config = std::fs::read(file)
-        .ok()
-        .filter(|bytes| bytes.len() <= 64 * 1024)
-        .and_then(|bytes| serde_json::from_slice::<FileConfig>(&bytes).ok())
-        .and_then(validate);
-    if config.is_none() {
-        parser.reject("ASSISTANT_CONFIG_FILE");
+    match read(&file) {
+        Ok(config) => Some(config),
+        Err(problem) => {
+            parser.reject(problem);
+            None
+        }
     }
-    config
 }
 
-fn validate(file: FileConfig) -> Option<AssistantConfig> {
+fn read(file: &str) -> Result<AssistantConfig, &'static str> {
+    let bytes = std::fs::read(file).map_err(|error| match error.kind() {
+        std::io::ErrorKind::NotFound => "ASSISTANT_CONFIG_FILE: file does not exist",
+        std::io::ErrorKind::PermissionDenied => "ASSISTANT_CONFIG_FILE: permission denied",
+        _ => "ASSISTANT_CONFIG_FILE: could not read file",
+    })?;
+    if bytes.len() > 64 * 1024 {
+        return Err("ASSISTANT_CONFIG_FILE: file exceeds 64 KiB");
+    }
+    let file =
+        serde_json::from_slice::<FileConfig>(&bytes).map_err(|error| match error.classify() {
+            serde_json::error::Category::Data => {
+                "ASSISTANT_CONFIG_FILE: invalid JSON fields or types"
+            }
+            _ => "ASSISTANT_CONFIG_FILE: incomplete or malformed JSON",
+        })?;
+    validate(file)
+}
+
+const INVALID_URL: &str = "ASSISTANT_CONFIG_FILE: invalid baseUrl";
+const INVALID_KEY: &str = "ASSISTANT_CONFIG_FILE: invalid apiKey";
+
+fn validate(file: FileConfig) -> Result<AssistantConfig, &'static str> {
+    if file.version != 1 {
+        return Err("ASSISTANT_CONFIG_FILE: unsupported version");
+    }
+    if file.name.trim().is_empty() || file.name.len() > 120 {
+        return Err("ASSISTANT_CONFIG_FILE: invalid name");
+    }
+    if file.model.trim().is_empty() || file.model.len() > 160 {
+        return Err("ASSISTANT_CONFIG_FILE: invalid model");
+    }
     let base = file.base_url.as_deref().unwrap_or(match file.kind {
         AssistantKind::Anthropic => "https://api.anthropic.com/v1",
         AssistantKind::Compatible => "https://api.openai.com/v1",
     });
-    let mut endpoint = Url::parse(base).ok()?;
-    if file.version != 1
-        || file.name.trim().is_empty()
-        || file.name.len() > 120
-        || file.model.trim().is_empty()
-        || file.model.len() > 160
-        || !matches!(endpoint.scheme(), "https" | "http")
+    let mut endpoint = Url::parse(base).map_err(|_| INVALID_URL)?;
+    if !matches!(endpoint.scheme(), "https" | "http")
         || endpoint.host().is_none()
         || !endpoint.username().is_empty()
         || endpoint.password().is_some()
         || endpoint.query().is_some()
         || endpoint.fragment().is_some()
     {
-        return None;
+        return Err(INVALID_URL);
     }
-    let key = match file.api_key {
-        Some(value) if !value.trim().is_empty() => {
-            let mut key = HeaderValue::from_str(value.trim()).ok()?;
+    let key = file
+        .api_key
+        .map(|value| {
+            let value = value.trim();
+            if value.is_empty() {
+                return Err(INVALID_KEY);
+            }
+            let mut key = HeaderValue::from_str(value).map_err(|_| INVALID_KEY)?;
             key.set_sensitive(true);
-            Some(key)
-        }
-        Some(_) => return None,
-        None => None,
-    };
+            Ok(key)
+        })
+        .transpose()?;
     if key.is_none() && file.kind == AssistantKind::Anthropic {
-        return None;
+        return Err("ASSISTANT_CONFIG_FILE: apiKey required for Anthropic");
     }
     let loopback = matches!(
         endpoint.host_str(),
         Some("localhost" | "127.0.0.1" | "[::1]")
     );
     if key.is_some() && endpoint.scheme() != "https" && !loopback {
-        return None;
+        return Err("ASSISTANT_CONFIG_FILE: baseUrl must use HTTPS when apiKey is set");
     }
     {
-        let mut path = endpoint.path_segments_mut().ok()?;
+        let mut path = endpoint.path_segments_mut().map_err(|()| INVALID_URL)?;
         path.pop_if_empty();
         match file.kind {
             AssistantKind::Anthropic => {
@@ -96,7 +123,7 @@ fn validate(file: FileConfig) -> Option<AssistantConfig> {
             }
         }
     }
-    Some(AssistantConfig {
+    Ok(AssistantConfig {
         kind: file.kind,
         name: file.name,
         model: file.model,
