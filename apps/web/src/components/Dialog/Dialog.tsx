@@ -40,8 +40,8 @@ export function Dialog({ open, onClose, label, className, children }: DialogProp
         if (open) onClose();
       }}
       onClose={(event) => {
-        // React passes a nested dialog's close up the tree; only this dialog's own close counts.
-        if (open && event.target === event.currentTarget) onClose();
+        // A close event can arrive after this dialog was already opened again.
+        if (open && event.target === event.currentTarget && !event.currentTarget.open) onClose();
       }}
       onPointerDown={(event) => {
         pressed.current = event.target;
