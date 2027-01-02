@@ -4,7 +4,7 @@
 //! can pass fixed values. Every invalid or missing variable is collected before failing, and the
 //! error message is a dotted key followed by the variable names.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::str::FromStr;
 use std::time::Duration;
@@ -59,27 +59,29 @@ impl<const N: usize> From<[(&str, &str); N]> for Env {
 #[error("{key} {}", fields.join(", "))]
 pub struct EnvError {
     pub key: &'static str,
-    pub fields: Vec<&'static str>,
+    pub fields: Vec<String>,
 }
 
 /// Collects values and the names of variables that are missing or invalid.
 #[derive(Debug)]
 pub struct EnvParser<'a> {
     env: &'a Env,
-    invalid: Vec<&'static str>,
+    read: HashSet<&'static str>,
+    invalid: Vec<String>,
 }
 
 impl<'a> EnvParser<'a> {
     pub fn new(env: &'a Env) -> Self {
         Self {
             env,
+            read: HashSet::new(),
             invalid: Vec::new(),
         }
     }
 
     /// A required string. Records the variable as invalid when unset.
     pub fn required(&mut self, name: &'static str) -> String {
-        if let Some(value) = self.env.get(name) {
+        if let Some(value) = self.get(name) {
             value.to_owned()
         } else {
             self.reject(name);
@@ -87,13 +89,18 @@ impl<'a> EnvParser<'a> {
         }
     }
 
-    pub fn optional(&self, name: &'static str) -> Option<String> {
-        self.env.get(name).map(str::to_owned)
+    pub fn optional(&mut self, name: &'static str) -> Option<String> {
+        self.get(name).map(str::to_owned)
+    }
+
+    fn get(&mut self, name: &'static str) -> Option<&'a str> {
+        self.read.insert(name);
+        self.env.get(name)
     }
 
     /// A required value parsed with `FromStr`.
     pub fn parse<T: FromStr + Default>(&mut self, name: &'static str) -> T {
-        if let Some(Ok(value)) = self.env.get(name).map(str::parse) {
+        if let Some(Ok(value)) = self.get(name).map(str::parse) {
             value
         } else {
             self.reject(name);
@@ -103,7 +110,7 @@ impl<'a> EnvParser<'a> {
 
     /// An optional value parsed with `FromStr`, falling back to `default` when unset.
     pub fn parse_or<T: FromStr>(&mut self, name: &'static str, default: T) -> T {
-        match self.env.get(name).map(str::parse) {
+        match self.get(name).map(str::parse) {
             None => default,
             Some(Ok(value)) => value,
             Some(Err(_)) => {
@@ -115,7 +122,7 @@ impl<'a> EnvParser<'a> {
 
     /// An optional value parsed with `FromStr`. `None` when unset.
     pub fn optional_parse<T: FromStr>(&mut self, name: &'static str) -> Option<T> {
-        match self.env.get(name).map(str::parse) {
+        match self.get(name).map(str::parse) {
             None => None,
             Some(Ok(value)) => Some(value),
             Some(Err(_)) => {
@@ -127,9 +134,22 @@ impl<'a> EnvParser<'a> {
 
     /// Records a variable as invalid for a rule checked by the caller.
     pub fn reject(&mut self, name: &'static str) {
-        if !self.invalid.contains(&name) {
-            self.invalid.push(name);
+        if !self.invalid.iter().any(|field| field == name) {
+            self.invalid.push(name.to_owned());
         }
+    }
+
+    pub fn reject_unknown(&mut self, prefixes: &[&str]) {
+        let mut unknown: Vec<_> = self
+            .env
+            .vars()
+            .keys()
+            .filter(|name| prefixes.iter().any(|prefix| name.starts_with(prefix)))
+            .filter(|name| !self.read.contains(name.as_str()))
+            .map(|name| name.escape_debug().to_string())
+            .collect();
+        unknown.sort_unstable();
+        self.invalid.extend(unknown);
     }
 
     /// Fails with `key` and every invalid variable name, if any.

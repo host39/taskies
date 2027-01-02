@@ -13,6 +13,8 @@ Invalid or missing variables stop the process with a dotted key and every offend
 
 ## API (`apps/api/.env.local`)
 
+Startup rejects unknown names beginning with `ASSISTANT_`, `ATTACHMENTS_`, `BACKUP_`, `CORS_` or `RECORDS_`, even if they are blank. The error lists the names without their values. Other environment variables may belong to the host, upstream RSAuth or another program.
+
 | Variable | Required | Default | Description |
 | --- | --- | --- | --- |
 | `ENVIRONMENT` | Yes | none | `local`, `development`, `staging`, or `production` |
