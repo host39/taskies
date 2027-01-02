@@ -19,8 +19,6 @@ export type ToolSpec = {
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;
-  readOnly: boolean;
-  destructive: boolean;
 };
 
 /** A tool call the model asked for. */

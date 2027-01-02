@@ -4,9 +4,11 @@ import { beforeAll, describe, expect, rstest, test } from "@rstest/core";
 import { loadTestDomain } from "@test/domain";
 import { renderPage } from "@test/render";
 import { AssistantContext } from "@web/assistant/hooks";
+import type { RecordChange } from "@web/assistant/preview";
 import { Providers } from "@web/assistant/providers";
-import { Chat, ProposalText } from "@web/components/Assistant/Chat";
+import { Chat } from "@web/components/Assistant/Chat";
 import { askText, taskMessage, toItems } from "@web/components/Assistant/items";
+import { ProposalText } from "@web/components/Assistant/ProposalText";
 import { AppRouter } from "@web/routes";
 import { MemoryStore } from "@web/store/memory";
 import { Sync } from "@web/sync/engine";
@@ -91,16 +93,70 @@ describe("chat items", () => {
     expect(() => taskMessage(draft, task, [])).toThrow("selected task changed");
   });
 
-  test("the confirm dialog says what changes and warns about deletes", () => {
-    const html = renderToString(
-      <ProposalText
-        proposal={{ tool: "delete_task", summary: "Deleted 3 tasks", count: 3, destructive: true }}
-      />
+  const show = (...records: RecordChange[]) => {
+    const destinations = [...new Set(records.map(({ place }) => place))];
+    return renderToString(
+      <ProposalText proposal={{ tool: "update_tasks", destinations, records }} />
+    )
+      .replaceAll(/<!-- -->|<[^>]*>/g, " ")
+      .replaceAll(/\s+/g, " ");
+  };
+  const rent = { id: "t1", kind: "tasks", name: "Pay rent", place: "Studio · Home" } as const;
+
+  test("the confirm dialog shows old and new values", () => {
+    const text = show(
+      {
+        ...rent,
+        action: "change",
+        fields: [
+          { name: "Due Date", before: "Mon 4 Jan 2027", after: "Mon 11 Jan 2027" },
+          { name: "Description", before: "To DE02 1203\nEvery month" },
+        ],
+      },
+      {
+        ...rent,
+        id: "t2",
+        action: "add",
+        place: "Local · Inbox",
+        fields: [{ name: "Labels", after: "home" }],
+      },
+      { ...rent, id: "t3", action: "change", fields: [] }
     );
-    expect(html).toContain("Deleted 3 tasks");
-    expect(html).toContain("3 records change");
-    expect(html).toContain("This deletes data.");
-    expect(html).toContain("You can undo this.");
+    expect(text).toContain("Studio · Home Local · Inbox 3 records change ( update_tasks ).");
+    expect(text).toContain(
+      "Change task Pay rent Studio · Home Due Date : Mon 4 Jan 2027 → changes"
+    );
+    expect(text).toContain("Description Before To DE02 1203 Every month After None");
+    expect(text).toContain("Add task Pay rent Local · Inbox Labels : home");
+    expect(text).toContain("Change task Pay rent Studio · Home No changes");
+    expect(text).toContain("You can undo this.");
+    expect(text).not.toContain("This deletes data.");
+  });
+
+  test("the confirm dialog names a deleted record and warns", () => {
+    const text = show({ ...rent, action: "delete", fields: [] });
+    expect(text).toContain("1 record changes");
+    expect(text).toContain("Delete task Pay rent");
+    expect(text).toContain("This deletes data.");
+  });
+
+  test("the confirm dialog names its list of changes, and a keyboard can scroll it", () => {
+    const records: RecordChange[] = [{ ...rent, action: "delete", fields: [] }];
+    const proposal = { tool: "delete_task", destinations: [rent.place], records };
+    expect(renderToString(<ProposalText proposal={proposal} />)).toContain(
+      '<ul aria-label="Changes" tabindex="0"'
+    );
+  });
+
+  test("the confirm dialog shows a small change in a long text", () => {
+    const [start, end] = ["a".repeat(5_000), "z".repeat(5_000)];
+    const text = show({
+      ...rent,
+      action: "change",
+      fields: [{ name: "Description", before: `${start}1203${end}`, after: `${start}9999${end}` }],
+    });
+    const around = (value: string) => `…${"a".repeat(80)}${value}${"z".repeat(80)}…`;
+    expect(text).toContain(`Before ${around("1203")} After ${around("9999")}`);
   });
 });
 
