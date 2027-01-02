@@ -1,11 +1,4 @@
-import {
-  entryDuration,
-  type TimeGroup,
-  type TimePeriod,
-  timeCsv,
-  timePeriod,
-  timeSummary,
-} from "@taskies/wasm";
+import { entryDuration, timeCsv, timePeriod, timeSummary } from "@taskies/wasm";
 import { useViewDetails } from "@web/assistant/view";
 import { download } from "@web/components/Backup/backup";
 import { PageTitle } from "@web/components/Layout/PageTitle";
@@ -26,7 +19,7 @@ import {
   spentLabel,
 } from "@web/views/time";
 import { useWorkspace, useWorkspaceState } from "@web/workspace/hooks";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import {
   LuChevronLeft,
   LuChevronRight,
@@ -35,6 +28,7 @@ import {
   LuPlay,
   LuSquare,
 } from "react-icons/lu";
+import { useSearchParams } from "react-router-dom";
 
 const weekday = new Intl.DateTimeFormat(undefined, { weekday: "short", timeZone: "UTC" });
 
@@ -42,9 +36,19 @@ const weekday = new Intl.DateTimeFormat(undefined, { weekday: "short", timeZone:
 export default function TimePage() {
   const { tasks, projects, labels, timeEntries } = useWorkspaceState();
   const { today } = useUi();
-  const [period, setPeriod] = useState<TimePeriod>("week");
-  const [by, setBy] = useState<TimeGroup>("task");
-  const [anchor, setAnchor] = useState(today);
+  const [params, setParams] = useSearchParams();
+  const period = PERIODS.find(({ value }) => value === params.get("period"))?.value ?? "week";
+  const by = GROUPS.find(({ value }) => value === params.get("group"))?.value ?? "task";
+  const date = params.get("date");
+  const anchor =
+    date && /^\d{4}-\d{2}-\d{2}$/.test(date) && addDays(date, 0) === date ? date : today;
+  const select = (patch: Partial<{ period: typeof period; group: typeof by; date: string }>) => {
+    const next = new URLSearchParams(params);
+    next.set("period", patch.period ?? period);
+    next.set("group", patch.group ?? by);
+    next.set("date", patch.date ?? anchor);
+    setParams(next, { preventScrollReset: true });
+  };
   const timers = timeEntries.filter((entry) => entry.endedAt === null);
   const now = useNow(timers.some((entry) => entry.pausedAt === null));
   // Reports move on with running timers once a minute; the timers themselves tick each second.
@@ -111,14 +115,14 @@ export default function TimePage() {
             type="button"
             className="icon-button"
             aria-label={`Previous ${period}`}
-            onClick={() => setAnchor(shift(period, anchor, -1))}
+            onClick={() => select({ date: shift(period, anchor, -1) })}
           >
             <LuChevronLeft aria-hidden size={18} />
           </button>
           <button
             type="button"
             className="secondary-button py-1 text-xs pointer-coarse:text-sm"
-            onClick={() => setAnchor(today)}
+            onClick={() => select({ date: today })}
           >
             Today
           </button>
@@ -126,7 +130,7 @@ export default function TimePage() {
             type="button"
             className="icon-button"
             aria-label={`Next ${period}`}
-            onClick={() => setAnchor(shift(period, anchor, 1))}
+            onClick={() => select({ date: shift(period, anchor, 1) })}
           >
             <LuChevronRight aria-hidden size={18} />
           </button>
@@ -141,7 +145,7 @@ export default function TimePage() {
                   type="button"
                   className="segment max-md:flex-1"
                   aria-pressed={period === item.value}
-                  onClick={() => setPeriod(item.value)}
+                  onClick={() => select({ period: item.value })}
                 >
                   {item.label}
                 </button>
@@ -157,7 +161,7 @@ export default function TimePage() {
                   type="button"
                   className="segment max-md:flex-1"
                   aria-pressed={by === item.value}
-                  onClick={() => setBy(item.value)}
+                  onClick={() => select({ group: item.value })}
                 >
                   {item.label}
                 </button>

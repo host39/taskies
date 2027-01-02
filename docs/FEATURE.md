@@ -349,7 +349,7 @@ Add manual time entries to a task and edit or delete saved entries. A manual ent
 
 Status: **Supported**.
 
-Open Time to see running timers and recorded work. Select a day, week or month and navigate to prior, next or current periods. Reports chart time by day, group detail by task, project or label, and split a session crossing midnight at the local day boundary. Export the selected report as CSV. The report engine limits a single range to 400 days.
+Open Time to see running timers and recorded work. Select a day, week or month and navigate to prior, next or current periods. Reports chart time by day, group detail by task, project or label, and split a session crossing midnight at the local day boundary. The period, grouping, and selected date stay in the report address for reloads and shared links. Unrecognized values use the current week, task grouping, or today's date for their respective setting. Export the selected report as CSV. The report engine limits a single range to 400 days.
 
 ### F-031 Plan Reminders
 

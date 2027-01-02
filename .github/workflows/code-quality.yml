@@ -220,6 +220,11 @@ jobs:
           CHROME_BIN: google-chrome
         run: node apps/web/tests/routes/auth/captcha-browser.mjs
 
+      - name: Verify that report and approval choices persist in Chrome
+        env:
+          CHROME_BIN: google-chrome
+        run: node apps/web/tests/scripts/view-choices-browser.mjs
+
       - name: Verify open task edits and draft recovery in Chrome
         env:
           CHROME_BIN: google-chrome

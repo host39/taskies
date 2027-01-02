@@ -13,7 +13,7 @@ import {
 import { linkToken } from "@web/sync/email";
 import { useSync, useSyncState } from "@web/sync/hooks";
 import { host } from "@web/sync/signin";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
 /** The choice that names a server by its address, with no session. */
@@ -38,7 +38,7 @@ export type SignupState =
  */
 export default function SignupPage() {
   const sync = useSync();
-  const { accounts } = useSyncState();
+  const syncState = useSyncState();
   const token = useRef<string | null>(null);
   const [state, setState] = useState<SignupState>({ step: "loading" });
 
@@ -48,11 +48,15 @@ export default function SignupPage() {
     setState(token.current ? { step: "choose" } : { step: "failed", message: INCOMPLETE });
   }, []);
 
-  const choices = sync
-    ? accounts
-        .filter((account) => account.kind === "taskies" && sync.hasSecret(account.id))
-        .map((account) => ({ id: account.id, name: account.name, url: account.url }))
-    : [];
+  const choices = useMemo(
+    () =>
+      sync
+        ? syncState.accounts
+            .filter((account) => account.kind === "taskies" && sync.hasSecret(account.id))
+            .map((account) => ({ id: account.id, name: account.name, url: account.url }))
+        : [],
+    [sync, syncState]
+  );
 
   const look = async (server: string, session: string | undefined) => {
     if (!token.current) return;
@@ -184,19 +188,17 @@ function Pick({
   onLook: (choice: string, address: string) => void;
 }) {
   const id = useId();
-  const [choice, setChoice] = useState(preselect(choices));
+  const [selection, setSelection] = useState<string | null>(null);
   const [address, setAddress] = useState("");
-  // Accounts load after the first render; pick the only one once it shows up.
-  useEffect(() => {
-    setChoice((current) => (current === "" || current === OTHER ? preselect(choices) : current));
-  }, [choices]);
+  const choice = selection ?? preselect(choices);
+  const available = choice === OTHER || choices.some((item) => item.id === choice);
   return (
     <form
       className="space-y-3"
       aria-label="Choose the server"
       onSubmit={(event) => {
         event.preventDefault();
-        onLook(choice, address);
+        if (!busy && available) onLook(choice, address);
       }}
     >
       <p className="text-sm">
@@ -207,9 +209,10 @@ function Pick({
         <select
           id={`${id}-server`}
           className="text-field"
-          value={choice}
-          onChange={(event) => setChoice(event.target.value)}
+          value={available ? choice : ""}
+          onChange={(event) => setSelection(event.target.value)}
         >
+          {!available && <option value="">Choose a Server</option>}
           {choices.map((item) => (
             <option key={item.id} value={item.id}>
               {`${item.name} (${host(item.url)})`}
@@ -233,7 +236,7 @@ function Pick({
       )}
       <Failure error={error ? { message: error } : null} />
       <div className="pref-actions">
-        <button type="submit" className="primary-button" disabled={busy || choice === ""}>
+        <button type="submit" className="primary-button" disabled={busy || !available}>
           Show the request
         </button>
       </div>
