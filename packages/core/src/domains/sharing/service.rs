@@ -174,23 +174,27 @@ impl SharingService {
         )
     }
 
-    /// The caller's open invitations. The name of an encrypted list is readable once the owner's
-    /// device gave the caller its key.
-    pub async fn invitations(&self, caller: Uuid) -> DomainResult<Vec<Invitation>> {
-        let mut open = self.shares.invitations(caller).await?;
-        open.retain(|invitation| invitation.list != INBOX_ID);
-        Ok(open)
+    /// A page of the caller's open invitations, oldest first, without the first `offset`. The name
+    /// of an encrypted list is readable once the owner's device gave the caller its key.
+    pub async fn invitations(&self, caller: Uuid, offset: usize) -> DomainResult<Vec<Invitation>> {
+        self.shares.invitations(caller, offset).await
+    }
+
+    pub async fn invitation_count(&self, caller: Uuid) -> DomainResult<usize> {
+        self.shares.invitation_count(caller).await
+    }
+
+    pub async fn invitation(&self, caller: Uuid, id: Uuid) -> DomainResult<Invitation> {
+        self.shares
+            .invitation(caller, id)
+            .await?
+            .ok_or_else(|| no_invitation(id))
     }
 
     /// Joins the list. An encrypted one takes the caller's acceptance of its group first.
     pub async fn accept(&self, caller: Uuid, invitation: Uuid, keys: KeyStep) -> DomainResult<()> {
-        let open = self.invitations(caller).await?;
-        let project = open
-            .into_iter()
-            .find(|open| open.id == invitation)
-            .map(|open| open.project)
-            .ok_or_else(|| no_invitation(invitation))?;
-        match group_of(&project) {
+        let open = self.invitation(caller, invitation).await?;
+        match group_of(&open.project) {
             Some(_) if keys.is_empty() => {
                 return Err(refused(
                     "Accept the key of this list first.",

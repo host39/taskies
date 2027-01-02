@@ -125,6 +125,7 @@ export function personLabel(name: string | undefined, username?: string): string
 export type FoundPerson = z.infer<typeof foundPersonSchema>;
 export type ListMember = z.infer<typeof listMemberSchema>;
 export type ListInvitation = z.infer<typeof listInvitationSchema>;
+export type OpenInvitations = { items: ListInvitation[]; more: boolean };
 
 /** The people of an account's shared lists, and its invitations. */
 export class Sharing {
@@ -185,9 +186,17 @@ export class Sharing {
     return parsed(await this.request("POST", path, { keys }), removedMemberSchema);
   }
 
-  async invitations(): Promise<ListInvitation[]> {
+  /** The oldest open invitations, page by page until it has at least `count`. */
+  async invitations(count = 1): Promise<OpenInvitations> {
     const schema = listResponseSchema(listInvitationSchema);
-    return (await this.get(apiRoutes.invitations, schema)).items;
+    const items: ListInvitation[] = [];
+    let more = true;
+    while (more && items.length < count) {
+      const page = await this.get(`${apiRoutes.invitations}?offset=${items.length}`, schema);
+      items.push(...page.items);
+      more = page.items.length > 0 && items.length < page.total;
+    }
+    return { items, more };
   }
 
   accept(invitation: string): Promise<void> {

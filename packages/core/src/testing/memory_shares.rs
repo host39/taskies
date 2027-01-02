@@ -4,7 +4,8 @@ use async_trait::async_trait;
 use uuid::Uuid;
 
 use crate::domains::sharing::{
-    Access, Invitation, Joined, KeyStep, Member, NewMember, Role, ShareRepository, member_view,
+    Access, INVITATION_PAGE, Invitation, Joined, KeyStep, Member, NewMember, OpenInvitations, Role,
+    ShareRepository, member_view,
 };
 use crate::domains::sync::{Kind, Record};
 use crate::shared::errors::DomainResult;
@@ -22,6 +23,23 @@ impl State {
         self.members
             .iter_mut()
             .find(|member| member.owner == owner && member.list == list && member.user == user)
+    }
+
+    fn open(&self, user: Uuid) -> impl Iterator<Item = &MemberRow> {
+        self.members
+            .iter()
+            .filter(move |member| !member.joined && member.user == user)
+    }
+
+    fn invitation(&self, member: &MemberRow) -> Option<Invitation> {
+        let project = self.project(member.owner, &member.list)?;
+        Some(Invitation {
+            id: member.id,
+            owner: member.owner,
+            list: member.list.clone(),
+            project: member_view(Kind::Projects, project.data.as_ref()?)?,
+            role: member.role,
+        })
     }
 }
 
@@ -75,6 +93,14 @@ impl ShareRepository for MemoryRecords {
         _keys: KeyStep,
     ) -> DomainResult<bool> {
         let mut state = self.lock();
+        OpenInvitations {
+            sender: state
+                .open(member.user)
+                .filter(|open| open.owner == owner)
+                .count(),
+            total: state.open(member.user).count(),
+        }
+        .check()?;
         if state.project(owner, list).is_none() || state.member(owner, list, member.user).is_some()
         {
             return Ok(false);
@@ -116,23 +142,20 @@ impl ShareRepository for MemoryRecords {
         Ok(left > 0)
     }
 
-    async fn invitations(&self, user: Uuid) -> DomainResult<Vec<Invitation>> {
+    async fn invitations(&self, user: Uuid, offset: usize) -> DomainResult<Vec<Invitation>> {
         let state = self.lock();
-        Ok(state
-            .members
-            .iter()
-            .filter(|member| !member.joined && member.user == user)
-            .filter_map(|member| {
-                let project = state.project(member.owner, &member.list)?;
-                Some(Invitation {
-                    id: member.id,
-                    owner: member.owner,
-                    list: member.list.clone(),
-                    project: member_view(Kind::Projects, project.data.as_ref()?)?,
-                    role: member.role,
-                })
-            })
-            .collect())
+        let page = state.open(user).skip(offset).take(INVITATION_PAGE);
+        Ok(page.filter_map(|member| state.invitation(member)).collect())
+    }
+
+    async fn invitation(&self, user: Uuid, id: Uuid) -> DomainResult<Option<Invitation>> {
+        let state = self.lock();
+        let member = state.open(user).find(|member| member.id == id);
+        Ok(member.and_then(|member| state.invitation(member)))
+    }
+
+    async fn invitation_count(&self, user: Uuid) -> DomainResult<usize> {
+        Ok(self.lock().open(user).count())
     }
 
     async fn accept(&self, user: Uuid, invitation: Uuid, _keys: KeyStep) -> DomainResult<Joined> {

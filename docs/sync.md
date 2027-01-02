@@ -206,7 +206,7 @@ The owner of a list can share it with other accounts of the same server ([#237](
 | `editor` | Add, change, complete, move and delete the list's sections, tasks and subtasks |
 | `viewer` | See them |
 
-- **Invitations.** The owner finds an account by username or verified email address before inviting it. The server limits each owner to 20 lookups in 10 minutes (`429`, `INVITE_RATE_LIMITED`). When the device has a list key change to send, the invitation and key change commit together. The invited account sees the owner and role, and can read the list name once it can open the list key. Only the owner sees open invitations. Everyone in the list sees who joined and with which role. Editors and viewers can leave.
+- **Invitations.** The owner finds an account by username or verified email address before inviting it. The server limits each owner to 20 lookups in 10 minutes (`429`, `INVITE_RATE_LIMITED`). An account can have 1,000 open invitations, at most 100 of them from one owner (`429`, `TOO_MANY_INVITATIONS`). When the device has a list key change to send, the invitation and key change commit together. The invited account sees the owner and role, and can read the list name once it can open the list key. Only the owner sees open invitations. Everyone in the list sees who joined and with which role. Editors and viewers can leave.
 - **Storage.** The records stay in the owner's account. Table `list_members` holds who a list is shared with, and each request to `POST /api/v1/sync` checks the caller's role before it writes to the owner's records. A refused change is answered in `rejected` with a reason and the server's copy, like a conflict.
 - **Group keys.** Before a list first syncs, its owner creates its RSAuth group through `/api/v1/lists/keys`. The account ID and list ID give every device the same group ID. Taskies reserves the ID in the same transaction that creates the group and keeps the reservation after deletion. The first invitation uses the existing key. Backups can still need that key after the list is deleted. A successful sync stores the encrypted key ring and its record checkpoints along with the records.
 - **What syncs.** `pull` also carries records of the lists shared with the caller. `shares` describes only lists with another member or an open invitation, with a `group` and role for each list. Owners see `people`; joined members see `ownerName` when available. A device lets nobody make a change their role refuses.
@@ -226,7 +226,7 @@ The owner of a list can share it with other accounts of the same server ([#237](
 | `PATCH /api/v1/lists/{listId}/members/{accountId}` | Change a role |
 | `POST /api/v1/lists/{listId}/members/{accountId}/remove` | Remove someone with optional RSAuth `keys`, or leave |
 | `POST /api/v1/lists/cleanup-keys` | Commit a batch of RSAuth key changes while the removed accounts still have no membership or invitation for those lists |
-| `GET /api/v1/invitations` | The caller's open invitations |
+| `GET /api/v1/invitations` | The caller's open invitations, oldest first. A page has at most 20 of them, and at most 1 MiB of list records unless a single one is larger. `offset` leaves out those read before, and `total` counts all of them |
 | `DELETE /api/v1/invitations` | Decline every open list and key invitation in one transaction |
 | `POST /api/v1/invitations/{id}/accept` | Join |
 | `DELETE /api/v1/invitations/{id}` | Decline |

@@ -36,8 +36,10 @@ pub trait ShareRepository: Send + Sync {
     /// The accounts in a list without its owner, open invitations included, oldest first.
     async fn members(&self, owner: Uuid, list: &str) -> DomainResult<Vec<Member>>;
 
-    /// Stores an open invitation. `false` when the account is in the list already or the list is
-    /// gone.
+    /// Stores an open invitation while the account has room for it ([`OpenInvitations`]). `false`
+    /// when the account is in the list already or the list is gone.
+    ///
+    /// [`OpenInvitations`]: crate::domains::sharing::OpenInvitations
     async fn invite(
         &self,
         owner: Uuid,
@@ -60,8 +62,14 @@ pub trait ShareRepository: Send + Sync {
         keys: KeyStep,
     ) -> DomainResult<bool>;
 
-    /// The account's open invitations, oldest first.
-    async fn invitations(&self, user: Uuid) -> DomainResult<Vec<Invitation>>;
+    /// A page of the account's open invitations, oldest first, without the first `offset`. It has
+    /// at most `INVITATION_PAGE`, and no more than `PULL_BYTES` of projects unless one alone does.
+    async fn invitations(&self, user: Uuid, offset: usize) -> DomainResult<Vec<Invitation>>;
+
+    async fn invitation(&self, user: Uuid, id: Uuid) -> DomainResult<Option<Invitation>>;
+
+    /// How many open invitations the account has.
+    async fn invitation_count(&self, user: Uuid) -> DomainResult<usize>;
 
     /// Joins the list, whose records then reach the account's devices.
     async fn accept(&self, user: Uuid, invitation: Uuid, keys: KeyStep) -> DomainResult<Joined>;

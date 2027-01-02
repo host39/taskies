@@ -282,7 +282,9 @@ async function sharing(role: "editor" | "viewer", password?: string, additionalT
     id,
     async (keys) => (await people.invite(list.id, { id, account: name, role, keys })).keys
   );
-  const [invitation] = await own.invitations();
+  const {
+    items: [invitation],
+  } = await own.invitations();
   expect(invitation).toMatchObject({ list: list.id, role });
   const memberGroups = await member.sync.groups(member.account);
   expect(await memberGroups.invited(invitation)).toBe("Home");
@@ -329,7 +331,9 @@ async function sealed(
       async (change) =>
         (await people.invite(list, { id, account: name, role: "editor", keys: change })).keys
     );
-    const [invitation] = await own.invitations();
+    const {
+      items: [invitation],
+    } = await own.invitations();
     const reader = await member.sync.groups(member.account);
     const inviter = await reader.person(invitation.owner);
     if (inviter) await reader.accept(inviter, true);
@@ -530,7 +534,9 @@ async function serverTasks(token: string) {
       async (change) =>
         (await people.invite(copy.id, { id, account: name, role: "editor", keys: change })).keys
     );
-    const [invitation] = await recipient.invitations();
+    const {
+      items: [invitation],
+    } = await recipient.invitations();
     expect(invitation.list).toBe(copy.id);
     const reader = await member.sync.groups(member.account);
     expect(await reader.openInvitation(invitation)).toBe(copy.name);
@@ -630,7 +636,9 @@ async function serverTasks(token: string) {
     // The list already has its own key. The invitation says nothing until the member has it.
     const { id } = await people.find(list.id, name);
     const joining = await invite(id);
-    const [early] = await own.invitations();
+    const {
+      items: [early],
+    } = await own.invitations();
     expect(JSON.stringify(early)).not.toContain("Home");
     await expect(own.accept(early.id)).rejects.toThrow("Accept the key of this list first.");
     const group = (await groupOf(owner.row, list.id)) as string;
@@ -642,7 +650,9 @@ async function serverTasks(token: string) {
     expect((await keys.person(joining.id))?.familiarity).toBe("accepted");
     expect(await keys.lacking(group, [joining.id])).toEqual([]);
 
-    const [invitation] = await own.invitations();
+    const {
+      items: [invitation],
+    } = await own.invitations();
     expect(invitation.name).toBeUndefined();
     expect(JSON.stringify(invitation)).not.toContain("Home");
     const reader = await member.sync.groups(member.account);
@@ -916,7 +926,9 @@ async function serverTasks(token: string) {
 
     expect(response).toBe(409);
     expect((await owner.sync.groups(owner.account)).writing(group).kid).toBe(previousKey);
-    const [invitation] = await own.invitations();
+    const {
+      items: [invitation],
+    } = await own.invitations();
     expect(invitation).toMatchObject({ list: list.id, role: "editor" });
     const reader = await member.sync.groups(member.account);
     expect(await reader.invited(invitation)).toBe("Home");
@@ -1053,7 +1065,9 @@ async function serverTasks(token: string) {
     await keys.admit(group, joining.id);
 
     const reader = await member.sync.groups(member.account);
-    const [invitation] = await own.invitations();
+    const {
+      items: [invitation],
+    } = await own.invitations();
     const inviter = await reader.person(invitation.owner);
     if (inviter) await reader.accept(inviter, true);
     expect(await reader.invited(invitation)).toBe("Home");

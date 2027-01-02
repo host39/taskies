@@ -121,7 +121,7 @@ async fn the_fiftieth_invitation_fits_but_the_next_is_refused() {
     ));
     assert!(
         sharing
-            .invitations(overflow.user)
+            .invitations(overflow.user, 0)
             .await
             .expect("invitations")
             .is_empty()
