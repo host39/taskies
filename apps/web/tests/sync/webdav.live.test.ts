@@ -423,6 +423,55 @@ describe.skipIf(!base)("WebDAV with a real server", () => {
     });
   });
 
+  test.each(["replaced", "older"] as const)(
+    "pauses on a %s sync file without writing past it",
+    async (problem) =>
+      folder(async (url, request) => {
+        const first = await device(url);
+        const live = new URL("taskies-sync-v1.json", url).href;
+        const project = await first.workspace.addProject({
+          name: "Chores",
+          account: first.account.id,
+        });
+        await first.sync();
+        const previous = await (await request(live)).json();
+        const task = await first.workspace.addTask({
+          title: "Keep both copies",
+          projectId: project.id,
+        });
+        await first.sync();
+        const newest = await (await request(live)).json();
+        await first.workspace.updateTask(task.id, { notes: "Unsent edit" });
+
+        const document =
+          problem === "older" ? previous : { ...newest, dataset: crypto.randomUUID() };
+        expect((await request(live, { method: "PUT", body: JSON.stringify(document) })).ok).toBe(
+          true
+        );
+        await first.sync();
+        const status = first.engine.getState().status[first.account.id];
+        expect(status?.status).toBe("error");
+        expect(status?.message).toContain("older than this device");
+        expect(first.workspace.task(task.id)?.notes).toBe("Unsent edit");
+        expect((await first.store.loadDevice()).outbox).toHaveLength(1);
+        expect(await (await request(live)).json()).toEqual(document);
+      })
+  );
+
+  test("refuses a second connection to the same dataset", async () =>
+    folder(async (url) => {
+      const first = await device(url);
+      const state = await connectWebdav(url, username, password);
+      await expect(
+        first.engine.addAccount(
+          { kind: "webdav", name: "Second Name", url, username, order: 0 },
+          password,
+          state
+        )
+      ).rejects.toThrow("This WebDAV folder is already connected.");
+      expect(first.engine.getState().accounts).toHaveLength(1);
+    }));
+
   test("serializes concurrent writes and retains the local version of a conflicting record", async () => {
     await folder(async (url) => {
       const alice = await device(url);

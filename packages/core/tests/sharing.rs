@@ -3,8 +3,11 @@
 
 use std::sync::Arc;
 
-use taskies_core::domains::sharing::KeyStep;
+use serde_json::json;
+use taskies_core::domains::sharing::{KeyStep, NewMember, Role, SharingService};
+use taskies_core::domains::sync::{Change, SyncService};
 use taskies_core::testing::MemoryRecords;
+use taskies_core::testing::e2ee::FixedVault;
 use taskies_core::testing::sharing::{SomeVaults, World};
 use uuid::Uuid;
 
@@ -74,4 +77,57 @@ async fn encrypted_shared_writes_require_the_original_list() {
 #[tokio::test]
 async fn a_private_group_keeps_its_records_and_requires_an_accepted_role() {
     world().await.checks_private_group().await;
+}
+
+#[tokio::test]
+async fn the_fiftieth_invitation_fits_but_the_next_is_refused() {
+    let records = Arc::new(MemoryRecords::default());
+    let owner = Uuid::new_v4();
+    let sync = SyncService::new(records.clone());
+    sync.sync(
+        owner,
+        0,
+        vec![Change {
+            kind: "projects".into(),
+            id: "home".into(),
+            data: Some(json!({ "id": "home", "name": "Home", "createdAt": 1, "updatedAt": 1 })),
+            updated_at: 1,
+            base: None,
+            source_list: None,
+        }],
+    )
+    .await
+    .expect("project created");
+    let sharing = SharingService::new(records, Arc::new(FixedVault::default()));
+    let person = |n| NewMember {
+        user: Uuid::new_v4(),
+        role: Role::Viewer,
+        invited_as: format!("member-{n}"),
+    };
+    for n in 1..=50 {
+        sharing
+            .invite(owner, "home", person(n), KeyStep::none())
+            .await
+            .expect("invitation within limit");
+    }
+    let overflow = person(51);
+    let refused = sharing
+        .invite(owner, "home", overflow.clone(), KeyStep::none())
+        .await
+        .expect_err("the next invitation exceeds the limit");
+    assert!(matches!(
+        refused,
+        taskies_core::DomainError::BusinessRule { rule_code, .. } if rule_code == "TOO_MANY_MEMBERS"
+    ));
+    assert!(
+        sharing
+            .invitations(overflow.user)
+            .await
+            .expect("invitations")
+            .is_empty()
+    );
+    assert_eq!(
+        sharing.members(owner, "home").await.expect("members").len(),
+        51
+    );
 }

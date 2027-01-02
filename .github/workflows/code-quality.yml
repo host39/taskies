@@ -233,6 +233,13 @@ jobs:
         env:
           CHROME_BIN: google-chrome
         run: node apps/web/tests/scripts/task-edit-browser.mjs
+      - name: Verify desktop quick capture and assistant consent in Chrome
+        env:
+          CHROME_BIN: google-chrome
+        run: |
+          node apps/web/tests/scripts/capture-window-browser.mjs
+          node apps/web/tests/scripts/assistant-consent-browser.mjs
+
       - name: Verify completion across navigation in Chrome
         env:
           CHROME_BIN: google-chrome

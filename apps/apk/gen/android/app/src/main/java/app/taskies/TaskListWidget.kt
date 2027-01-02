@@ -80,10 +80,7 @@ private fun withQuery(route: String, query: String): String =
 
 @Composable
 private fun Content(context: Context, widgetId: Int) {
-  val lists = WidgetData.lists(context)
-  val wanted = WidgetData.listId(context, widgetId)
-  val list = lists?.firstOrNull { it.id == wanted }
-    ?: lists?.firstOrNull { it.id == WidgetData.DEFAULT_LIST }
+  val list = WidgetData.displayedList(context, widgetId)
   val dates = WidgetDates()
   val pending = WidgetData.pending(context)
   // Display only: Today drops tasks dated after the device's date, so the list stays right after

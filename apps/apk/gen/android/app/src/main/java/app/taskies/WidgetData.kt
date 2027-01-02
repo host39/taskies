@@ -117,6 +117,13 @@ object WidgetData {
     }
   }
 
+  internal fun displayedList(context: Context, widgetId: Int): WidgetList? {
+    val lists = lists(context) ?: return null
+    val selected = listId(context, widgetId)
+    return lists.firstOrNull { it.id == selected }
+      ?: lists.firstOrNull { it.id == DEFAULT_LIST }
+  }
+
   private fun text(item: JSONObject, key: String): String? =
     if (item.isNull(key)) null else item.getString(key)
 
