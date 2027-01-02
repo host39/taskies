@@ -30,6 +30,44 @@ fn applies_defaults() {
 }
 
 #[test]
+fn rejects_unknown_names_in_taskies_namespaces() {
+    let value = "secret-must-not-be-in-the-startup-error";
+    let config = env(&[
+        ("ENVIRONMENT", "local"),
+        ("BACKUP_DIRR", value),
+        ("RECORDS_QUOT_MB", ""),
+        ("ATTACHMENTS_GRAC_HOURS", "24"),
+        ("ASSISTANT_CONFG_FILE", "/mnt/settings.json"),
+    ]);
+    let error = AppConfig::parse(&config).expect_err("unknown Taskies variables");
+    assert_eq!(
+        error.fields,
+        [
+            "ASSISTANT_CONFG_FILE",
+            "ATTACHMENTS_GRAC_HOURS",
+            "BACKUP_DIRR",
+            "RECORDS_QUOT_MB",
+        ]
+    );
+    assert!(!error.to_string().contains(value));
+}
+
+#[test]
+fn accepts_documented_settings_and_the_host_environment() {
+    let config = AppConfig::parse(&env(&[
+        ("ENVIRONMENT", "local"),
+        ("BACKUP_DIR", "/data/backups"),
+        ("ATTACHMENTS_DIR", "/data/attachments"),
+        ("PATH", "/usr/bin"),
+        ("ANDROID_HOME", "/opt/android"),
+        ("AUTH_PUBLIC_URL", "http://localhost:3000"),
+        ("S3_REGION", "us-east-1"),
+    ]))
+    .expect("documented and unrelated environment keys");
+    assert_eq!(config.backups.dir, PathBuf::from("/data/backups"));
+}
+
+#[test]
 fn parses_auto_migrate() {
     let parse = |value| {
         AppConfig::parse(&env(&[
@@ -307,7 +345,10 @@ fn confines_the_development_sample_to_local_loopback() {
             "AUTH_OPAQUE_KEY",
             "AUTH_EMAIL_SECRET",
         ] {
-            assert!(error.fields.contains(&name), "missing {name}: {error}");
+            assert!(
+                error.fields.iter().any(|field| field == name),
+                "missing {name}: {error}"
+            );
         }
     }
 }

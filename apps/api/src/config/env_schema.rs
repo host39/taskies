@@ -245,6 +245,7 @@ impl AppConfig {
         if grace_hours == 0 || grace_hours > 24 * 365 {
             parser.reject("ATTACHMENTS_GRACE_HOURS");
         }
+        parser.reject_unknown(&["ASSISTANT_", "ATTACHMENTS_", "BACKUP_", "CORS_", "RECORDS_"]);
         parser.finish("api.config.env.invalid")?;
 
         Ok(Self {
@@ -272,10 +273,11 @@ impl AppConfig {
 /// variables; bucket and keys required, region `us-east-1` and the AWS endpoint of the region by
 /// default).
 fn storage(parser: &mut EnvParser<'_>, default: StorageConfig) -> StorageConfig {
+    let folder = parser.optional("ATTACHMENTS_DIR");
     match parser.optional("ATTACHMENTS_STORAGE").as_deref() {
-        None | Some("local") => parser
-            .optional("ATTACHMENTS_DIR")
-            .map_or(default, |dir| StorageConfig::Local(PathBuf::from(dir))),
+        None | Some("local") => {
+            folder.map_or(default, |dir| StorageConfig::Local(PathBuf::from(dir)))
+        }
         Some("s3") => {
             let region = parser
                 .optional("S3_REGION")
@@ -340,11 +342,12 @@ fn backups(parser: &mut EnvParser<'_>) -> BackupConfig {
         if taskies_backup::recipient(&key).is_some() {
             Some(BackupKey(key.trim().to_owned()))
         } else {
-            parser.reject(if parser.optional("BACKUP_KEY").is_some() {
+            let field = if parser.optional("BACKUP_KEY").is_some() {
                 "BACKUP_KEY"
             } else {
                 "BACKUP_KEY_FILE"
-            });
+            };
+            parser.reject(field);
             None
         }
     });
