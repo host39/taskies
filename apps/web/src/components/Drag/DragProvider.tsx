@@ -18,7 +18,7 @@ import { sortableKeyboardCoordinates } from "@dnd-kit/sortable";
 import { getEventCoordinates } from "@dnd-kit/utilities";
 import { ActiveTaskDrag } from "@web/components/Drag/TaskSort";
 import { useUi } from "@web/components/Shell/ui";
-import { accepts, type DragData, type Drop, drop } from "@web/views/drag";
+import { accepts, type DragData, type Drop, dragId, drop } from "@web/views/drag";
 import { filterInput } from "@web/views/filters";
 import { useWorkspace } from "@web/workspace/hooks";
 import { type ReactNode, useState } from "react";
@@ -164,7 +164,9 @@ export function DragProvider({ children }: { children: ReactNode }) {
       onDragEnd={end}
       onDragCancel={() => setActive(null)}
     >
-      <ActiveTaskDrag.Provider value={active?.type === "task"}>{children}</ActiveTaskDrag.Provider>
+      <ActiveTaskDrag.Provider value={active?.type === "task" ? dragId("task", active.id) : null}>
+        {children}
+      </ActiveTaskDrag.Provider>
       <DragOverlay dropAnimation={null} modifiers={[followPointer]}>
         {active && (
           <div className="drag-ghost">

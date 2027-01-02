@@ -1,3 +1,4 @@
+import type { UniqueIdentifier } from "@dnd-kit/core";
 import { type UseSortableArguments, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import {
@@ -55,7 +56,7 @@ export type TaskDrag = Omit<Binding, "ref" | "handle" | "attributes"> & {
   detailed: boolean;
 };
 
-export const ActiveTaskDrag = createContext(false);
+export const ActiveTaskDrag = createContext<UniqueIdentifier | null>(null);
 
 const handlers = new Map<Element, (visible: boolean) => void>();
 let observer: IntersectionObserver | undefined;
@@ -95,8 +96,8 @@ type TaskSortProps = {
   children: (drag: TaskDrag) => ReactNode;
 };
 
-/** A task stays focusable offscreen. Its sortable registration is needed near the viewport,
- * on focus, or while a drag can travel to it. */
+/** Keep the moving task registered as it scrolls out of view. Browsers without scroll margins
+ * need all targets during a drag so the keyboard can reach the next unseen task. */
 export function TaskSort({ options, windowed, animate, showLine, children }: TaskSortProps) {
   const active = useContext(ActiveTaskDrag);
   const observe = windowed && typeof IntersectionObserver !== "undefined";
@@ -107,7 +108,10 @@ export function TaskSort({ options, windowed, animate, showLine, children }: Tas
   const row = useRef<HTMLLIElement | null>(null);
   const grip = useRef<HTMLButtonElement | null>(null);
   const detailed = !observe || near || focused;
-  const enabled = detailed || active;
+  const enabled =
+    detailed ||
+    active === options.id ||
+    (active !== null && !("scrollMargin" in IntersectionObserver.prototype));
 
   const ref = useCallback(
     (node: HTMLLIElement | null) => {

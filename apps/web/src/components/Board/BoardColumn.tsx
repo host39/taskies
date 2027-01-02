@@ -3,7 +3,6 @@ import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable"
 import type { Column, Section, Task } from "@taskies/wasm";
 import { fieldLimits } from "@taskies/wasm";
 import { BoardCard } from "@web/components/Board/BoardCard";
-import { LARGE_TASK_LIST } from "@web/components/Drag/TaskSort";
 import { Menu, type MenuItem } from "@web/components/Menu/Menu";
 import { AddTask } from "@web/components/QuickAdd/AddTask";
 import { useRename } from "@web/components/Rename/useRename";
@@ -131,11 +130,7 @@ export function BoardColumn({
         items={items}
         strategy={verticalListSortingStrategy}
       >
-        <ul
-          id={listId}
-          aria-labelledby={headingId}
-          className={`flex min-h-12 flex-col gap-2 ${items.length > LARGE_TASK_LIST ? "task-rows-large" : ""}`}
-        >
+        <ul id={listId} aria-labelledby={headingId} className="flex min-h-12 flex-col gap-2">
           {column.ids.map((id) => {
             const task = tasks.get(id);
             return task ? (

@@ -229,6 +229,11 @@ jobs:
           CHROME_BIN: google-chrome
         run: node apps/web/tests/scripts/view-choices-browser.mjs
 
+      - name: Verify keyboard and pointer reordering in large task lists and boards
+        env:
+          CHROME_BIN: google-chrome
+        run: node apps/web/tests/scripts/task-list-performance.mjs
+
       - name: Verify open task edits and draft recovery in Chrome
         env:
           CHROME_BIN: google-chrome
