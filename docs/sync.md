@@ -366,6 +366,8 @@ CALDAV_TEST_URL=https://dav.example.com/dav/ CALDAV_TEST_USER=me CALDAV_TEST_PAS
 
 `apps/web/tests/support/caldav-servers.sh` starts Radicale and Xandikos on localhost with throwaway storage (no Docker; `python3 -m venv /tmp/rad && /tmp/rad/bin/pip install radicale xandikos`, or `RAD_BIN=<venv>/bin`) and prints the variables to use for each (`--background` leaves them running, as CI does). Both pass the suite, and CI runs it against both.
 
+After an expired CalDAV sync token, Taskies reads the full collection again. It waits for the final page and asks the server to confirm each missing resource before removing the device copy.
+
 ## EteSync
 
 An EteSync account signs in to an Etebase server (EteSync 2.0: the hosted service or a self-hosted [Etebase server](https://github.com/etesync/server)). Everything on it is end-to-end encrypted by the protocol itself: the server stores only ciphertext, so it works beside Taskies end-to-end encryption. Each task list (a collection of type `etebase.vtodo`, the kind EteSync's own apps and its DAV bridge use) is a project, and each task an item holding a `VTODO`, so tasks made in the EteSync apps show up in Taskies and back.

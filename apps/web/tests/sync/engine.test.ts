@@ -1,9 +1,10 @@
 import { beforeAll, beforeEach, describe, expect, test } from "@rstest/core";
+import { createProject } from "@taskies/wasm";
 import type { Collection } from "@taskies/wasm/caldav";
 import { loadTestCaldav, loadTestCrypto, loadTestDomain } from "@test/domain";
 import { MemoryStore } from "@web/store/memory";
 import { syncKey } from "@web/store/types";
-import { readState as readCalendars } from "@web/sync/caldav";
+import { readState as readCalendars, startState } from "@web/sync/caldav";
 import { Sync, UnsentAccountChanges } from "@web/sync/engine";
 import { type Adapter, type RunInput, type RunOutput, SyncError } from "@web/sync/types";
 import { Workspace } from "@web/workspace/workspace";
@@ -67,6 +68,49 @@ beforeEach(async () => {
 });
 
 describe("sync engine", () => {
+  test("two simultaneous adds connect a CalDAV calendar once", async () => {
+    caldav.answer = ({ account }) => ({
+      state: account.state,
+      remote: {},
+      meta: [],
+      done: [],
+      warnings: [],
+    });
+    const add = (id: string, href: string) => {
+      const calendar: Collection = {
+        href,
+        name: "Chores",
+        readOnly: false,
+      };
+      const project = createProject({ name: "Chores", order: 0 }, id, clock);
+      return sync.addAccount(
+        {
+          kind: "caldav",
+          name: "Calendar",
+          url: "https://calendar.example.com",
+          username: "sam",
+          order: 0,
+        },
+        "password",
+        startState([{ calendar, projectId: id }], "/cal/"),
+        { projects: { put: [project] } }
+      );
+    };
+    const results = await Promise.allSettled([
+      add("one", "/cal/tasks/"),
+      add("two", "https://calendar.example.com/cal/tasks"),
+    ]);
+    const rejected = results.find((result) => result.status === "rejected");
+    expect(rejected?.reason).toMatchObject({
+      message: "One or more selected calendars are already connected.",
+    });
+    expect((await store.loadDevice()).accounts).toHaveLength(1);
+    expect(workspace.snapshot().projects.filter((project) => !project.inbox)).toHaveLength(1);
+    expect(caldav.calls).toHaveLength(1);
+    await add("three", "/cal/elsewhere/");
+    expect((await store.loadDevice()).accounts).toHaveLength(2);
+  });
+
   test("startup quarantine leaves pending edits intact and syncs healthy rows", async () => {
     const id = await account();
     const project = await workspace.addProject({ name: "Work", account: id });

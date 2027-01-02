@@ -13,7 +13,7 @@ import { autoUnlock } from "@web/sync/signin";
 import { SyncError } from "@web/sync/types";
 import { connectWebdav, WEBDAV_HELP } from "@web/sync/webdav";
 import { useWorkspaceState } from "@web/workspace/hooks";
-import { type FormEvent, useId, useState } from "react";
+import { type FormEvent, useId, useRef, useState } from "react";
 
 type ServerKind = Exclude<AccountKind, "davx">;
 
@@ -91,6 +91,7 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<{ message: string; help?: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const addingCalendars = useRef(false);
   const [setup, setSetup] = useState<Setup | null>(null);
   const [step, setStep] = useState<"server" | "calendars">("server");
   const [calendars, setCalendars] = useState<Collection[]>([]);
@@ -156,23 +157,30 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
 
   const addCaldav = async (event: FormEvent) => {
     event.preventDefault();
-    if (!sync) return;
-    const chosen = calendarProjects(
-      calendars.filter((calendar) => picked.has(calendar.href)),
-      projects,
-      Date.now(),
-      newId
-    );
-    const state = startState(
-      chosen.map(({ calendar, project }) => ({ calendar, projectId: project.id })),
-      home
-    );
-    const saved = await run(() =>
-      sync.addAccount(input(), password, state, {
-        projects: { put: chosen.map(({ project }) => project) },
-      })
-    );
-    if (saved) onDone(input().name);
+    if (!sync || addingCalendars.current || !picked.size) return;
+    addingCalendars.current = true;
+    setBusy(true);
+    try {
+      const chosen = calendarProjects(
+        calendars.filter((calendar) => picked.has(calendar.href)),
+        projects,
+        Date.now(),
+        newId
+      );
+      const state = startState(
+        chosen.map(({ calendar, project }) => ({ calendar, projectId: project.id })),
+        home
+      );
+      const saved = await run(() =>
+        sync.addAccount(input(), password, state, {
+          projects: { put: chosen.map(({ project }) => project) },
+        })
+      );
+      if (saved) onDone(input().name);
+    } finally {
+      addingCalendars.current = false;
+      setBusy(false);
+    }
   };
 
   const blocked = kind === "taskies" ? undefined : sync?.plainBlocked(kind);
@@ -263,8 +271,8 @@ export function AddAccount({ kind, onDone }: AddAccountProps) {
           <button type="button" className="secondary-button" onClick={() => onDone()}>
             Cancel
           </button>
-          <button type="submit" className="primary-button">
-            Add Account
+          <button type="submit" className="primary-button" disabled={busy || !picked.size}>
+            {busy ? "Adding Account…" : "Add Account"}
           </button>
         </div>
       </form>
