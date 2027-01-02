@@ -151,6 +151,81 @@ describe("AI helper", () => {
     expect(assistant.current().actions[0]?.applied).toBe(false);
   });
 
+  test("a reload during approval can continue with complete tool history", async () => {
+    const keep = await workspace.addTask({ title: "Keep me" });
+    const script = new Script([
+      {
+        text: "I'll update the list.",
+        calls: [
+          { id: "added", name: "add_task", input: { text: "Water plants" } },
+          { id: "waiting", name: "delete_task", input: { id: keep.id } },
+        ],
+        stop: "tools",
+      },
+    ]);
+    const controller = new AbortController();
+    let waiting = () => {};
+    const approvalShown = new Promise<void>((resolve) => {
+      waiting = resolve;
+    });
+    let answer = (_: boolean) => {};
+    const approval = new Promise<boolean>((resolve) => {
+      answer = resolve;
+    });
+    const sending = open().send(script, "Update the list", {
+      confirm: (proposal) => {
+        if (proposal.tool === "add_task") return yes();
+        waiting();
+        return approval;
+      },
+      signal: controller.signal,
+    });
+    await approvalShown;
+    controller.abort();
+    const reopened = open();
+    answer(false);
+    await sending;
+
+    const next = new Script([]);
+    await reopened.send(next, "What changed?", { confirm: yes });
+    expect(next.sent[0]?.turns[2]).toMatchObject({
+      role: "tools",
+      results: [
+        { id: "added", isError: false },
+        { id: "waiting", isError: true, text: expect.stringContaining("result was confirmed") },
+      ],
+    });
+    expect(next.sent[0]?.turns[3]).toEqual({ role: "user", text: "What changed?" });
+    expect(reopened.current().actions).toMatchObject([{ tool: "add_task", applied: true }]);
+    expect(workspace.task(keep.id)).toBeDefined();
+  });
+
+  test("repairs an older saved conversation with an unanswered tool call", async () => {
+    storage.setItem(
+      conversationKey(helper()),
+      JSON.stringify({
+        version: scopeVersion(local()),
+        turns: [
+          { role: "user", text: "Add milk" },
+          {
+            role: "assistant",
+            text: "",
+            calls: [{ id: "unanswered", name: "add_task", input: { text: "Milk" } }],
+          },
+          { role: "user", text: "Are you still there?" },
+        ],
+        actions: [],
+      })
+    );
+    const script = new Script([]);
+    await open().send(script, "Hello", { confirm: yes });
+    expect(script.sent[0]?.turns[2]).toMatchObject({
+      role: "tools",
+      results: [{ id: "unanswered", isError: true }],
+    });
+    expect(workspace.getState().tasks).toHaveLength(0);
+  });
+
   test("hidden projects stay out of what the tools read", async () => {
     const project = await workspace.addProject({ name: "Private" });
     await workspace.addTask({ title: "Secret", projectId: project.id });

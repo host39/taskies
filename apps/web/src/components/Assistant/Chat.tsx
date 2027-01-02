@@ -26,9 +26,6 @@ import {
 import { LuSend, LuSparkles, LuSquare, LuWrench } from "react-icons/lu";
 import { useLocation } from "react-router-dom";
 
-/** A change waiting in the confirm dialog, with the answer the helper waits for. */
-type Pending = { proposal: Proposal; resolve: (apply: boolean) => void };
-
 /** A line under the conversation: why the last message failed or stopped. */
 type Notice = { text: string; failed: boolean };
 
@@ -70,7 +67,8 @@ function AccountChat({
   const [streaming, setStreaming] = useState("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
-  const [pending, setPending] = useState<Pending | null>(null);
+  const [pending, setPending] = useState<Proposal | null>(null);
+  const confirmation = useRef<((apply: boolean) => void) | null>(null);
   const abort = useRef<AbortController | null>(null);
   const list = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -94,6 +92,8 @@ function AccountChat({
     return () => {
       live = false;
       abort.current?.abort();
+      confirmation.current?.(false);
+      confirmation.current = null;
     };
   }, [workspace, session]);
 
@@ -126,10 +126,14 @@ function AccountChat({
   if (!providers || !provider) return null;
 
   const confirm = (proposal: Proposal) =>
-    new Promise<boolean>((resolve) => setPending({ proposal, resolve }));
+    new Promise<boolean>((resolve) => {
+      confirmation.current = resolve;
+      setPending(proposal);
+    });
 
   const answer = (apply: boolean) => {
-    pending?.resolve(apply);
+    confirmation.current?.(apply);
+    confirmation.current = null;
     setPending(null);
   };
 
@@ -336,7 +340,7 @@ function AccountChat({
         onConfirm={() => answer(true)}
         onCancel={() => answer(false)}
       >
-        {pending && <ProposalText proposal={pending.proposal} />}
+        {pending && <ProposalText proposal={pending} />}
       </ConfirmDialog>
     </div>
   );
