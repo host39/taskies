@@ -61,9 +61,9 @@ test("idle sync reads no workspace rows without overlooking a write from another
     const reader = await Workspace.open(second);
     const readerSync = await Sync.open(reader, second, {
       taskies: {
-        async run(input) {
+        async run(input, current) {
           calls.push(...input.changes.map(({ data }) => String(data?.title ?? "")));
-          return acknowledge.run(input);
+          return acknowledge.run(input, current);
         },
       },
     });
