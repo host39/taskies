@@ -106,10 +106,10 @@ async function device(server: Accounts, prefix: string, store = new MemoryStore(
   return { sync, workspace, store, source, destination };
 }
 
-async function setup() {
+async function sourceProject() {
   const server = new Accounts();
   const one = await device(server, "one");
-  const { workspace, source, destination } = one;
+  const { workspace, source } = one;
   const root = await workspace.addProject({ name: "Office", account: source });
   const child = await workspace.addProject({ name: "Visits", parentId: root.id });
   const section = await workspace.addSection(child.id, "Visits");
@@ -136,10 +136,64 @@ async function setup() {
   view.board.collapsed = [section.id];
   await workspace.setViewOptions(`project:${child.id}`, view);
   await one.sync.runAll();
+  return { server, one, root, child, task, file };
+}
+
+async function setup() {
+  const { server, one, root, child, task, file } = await sourceProject();
   const two = await device(server, "two");
-  const moved = await workspace.moveToAccount(root.id, destination);
+  const moved = await one.workspace.moveToAccount(root.id, one.destination);
   return { server, one, two, root, child, task, file, moved };
 }
+
+async function uncachedProject() {
+  const source = await sourceProject();
+  const two = await device(source.server, "two");
+  await two.sync.run(two.source);
+  expect(two.workspace.attachment(source.file.id)).toBeDefined();
+  expect(await two.workspace.blob(source.file.id)).toBeUndefined();
+  return { ...source, two };
+}
+
+test("moving a project to this device keeps unopened files across restart", async () => {
+  const { server, two, root, file } = await uncachedProject();
+  await two.workspace.moveToAccount(root.id, null);
+  await two.sync.run(two.source);
+  expect(server.rows.get("first")?.get(`attachments:${file.id}`)?.data).toBeNull();
+  const reopened = await Workspace.open(two.store);
+  expect(reopened.project(root.id)?.account).toBeUndefined();
+  expect(await (await reopened.blob(file.id))?.text()).toBe("visit");
+});
+
+test.each(["unavailable", "corrupt"])(
+  "moving a project to this device leaves the original alone when a file is %s",
+  async (problem) => {
+    const { server, two, root, file } = await uncachedProject();
+    if (problem === "unavailable") server.unreadable = true;
+    else server.stored.set(`first:${file.id}`, new Blob(["wrong"]));
+    const pending = (await two.store.loadDevice()).outbox;
+    await expect(two.workspace.moveToAccount(root.id, null)).rejects.toThrow("attachment");
+    expect((await Workspace.open(two.store)).project(root.id)?.account).toBe(two.source);
+    expect((await two.store.loadDevice()).outbox).toEqual(pending);
+    await two.sync.run(two.source);
+    expect(server.rows.get("first")?.get(`attachments:${file.id}`)?.data).toBeTruthy();
+    expect(await two.workspace.blob(file.id)).toBeUndefined();
+  }
+);
+
+test("a project with an attachment added in another tab cannot be moved from a stale view", async () => {
+  const { two, root, task } = await uncachedProject();
+  const other = await Workspace.open(two.store, Date.now, () => "new-file");
+  await other.addAttachment(task.id, {
+    name: "new.txt",
+    type: "text/plain",
+    bytes: new TextEncoder().encode("new").buffer,
+  });
+  await expect(two.workspace.moveToAccount(root.id, null)).rejects.toThrow("changed");
+  const reopened = await Workspace.open(two.store);
+  expect(reopened.project(root.id)?.account).toBe(two.source);
+  expect(await (await reopened.blob("new-file"))?.text()).toBe("new");
+});
 
 async function queueOtherAccount({ sync, workspace }: Awaited<ReturnType<typeof device>>) {
   const account = await sync.addAccount(
