@@ -103,25 +103,30 @@ class Device {
       data: data as Outgoing["data"],
     }));
     for (const [kind, id, data] of changes) this.store(kind, id, data);
-    const output = await this.adapter.run({
-      account: this.account(),
-      secret: this.secret,
-      changes: outgoing,
-      meta: new Map(),
-      snapshot: this.snapshot,
-      now: tick(),
-    });
-    this.state = output.state;
-    if (output.secret) this.secret = output.secret;
-    for (const [kind, rows] of Object.entries(output.remote)) {
-      for (const id of rows?.delete ?? []) this.store(kind as Kind, id, null);
-      for (const row of (rows?.put ?? []) as { id: string }[]) {
-        const stored = kind === "projects" ? { ...row, account: "live" } : row;
-        this.store(kind as Kind, row.id, stored);
+    const pending = new Map(outgoing.map((row) => [row.entry.id, row]));
+    let output: RunOutput;
+    do {
+      output = await this.adapter.run({
+        account: this.account(),
+        secret: this.secret,
+        changes: [...pending.values()],
+        meta: new Map(),
+        snapshot: this.snapshot,
+        now: tick(),
+      });
+      this.state = output.state;
+      if (output.secret) this.secret = output.secret;
+      for (const [kind, rows] of Object.entries(output.remote)) {
+        for (const id of rows?.delete ?? []) this.store(kind as Kind, id, null);
+        for (const row of (rows?.put ?? []) as { id: string }[]) {
+          const stored = kind === "projects" ? { ...row, account: "live" } : row;
+          this.store(kind as Kind, row.id, stored);
+        }
       }
-    }
-    expect(output.warnings).toEqual([]);
-    expect(output.done.length).toBe(outgoing.length);
+      expect(output.warnings).toEqual([]);
+      for (const id of output.done) pending.delete(id);
+    } while (output.followUp);
+    expect(pending.size).toBe(0);
     return output;
   }
 

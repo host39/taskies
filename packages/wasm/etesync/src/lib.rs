@@ -201,11 +201,11 @@ pub fn create_list(
 pub fn update_list(
     account_key: &str,
     list_key: &str,
-    uid: &str,
-    etag: &str,
+    sealed_item: &str,
     name: &str,
     color: Option<String>,
     mtime: f64,
+    recolor: bool,
 ) -> Result<JsValue, JsError> {
     let details = Details {
         name,
@@ -215,9 +215,9 @@ pub fn update_list(
     collection::update_body(
         &key(account_key)?,
         list_key,
-        uid,
-        etag,
+        sealed_item,
         details,
+        recolor,
         &mut system,
     )
     .map(upload)
