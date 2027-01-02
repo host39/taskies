@@ -1,6 +1,7 @@
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import type { Section } from "@taskies/wasm";
+import { fieldLimits } from "@taskies/wasm";
 import { Menu } from "@web/components/Menu/Menu";
 import { useRename } from "@web/components/Rename/useRename";
 import { toggleCollapsed } from "@web/components/Shell/collapsed";
@@ -89,7 +90,7 @@ export function SectionHeader({
             autoFocus
             aria-label="Section name"
             className="text-field py-1 font-bold"
-            maxLength={120}
+            maxLength={fieldLimits().title}
             {...rename.input}
           />
         </form>

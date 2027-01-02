@@ -1,6 +1,7 @@
 import {
   type EntryPatch,
   entryDuration,
+  fieldLimits,
   type NewEntry,
   parseDuration,
   type Task,
@@ -395,7 +396,7 @@ function EntryForm({
           <input
             id={`${id}-note`}
             className="text-field min-w-0"
-            maxLength={1000}
+            maxLength={fieldLimits().timeEntryNote}
             value={fields.note}
             onChange={set("note")}
           />

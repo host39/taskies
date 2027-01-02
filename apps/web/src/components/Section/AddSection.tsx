@@ -1,5 +1,5 @@
 import type { Section } from "@taskies/wasm";
-import { orderBetween } from "@taskies/wasm";
+import { fieldLimits, orderBetween } from "@taskies/wasm";
 import { useUi } from "@web/components/Shell/ui";
 import { useRole } from "@web/sync/hooks";
 import { useWorkspace } from "@web/workspace/hooks";
@@ -54,7 +54,7 @@ export function AddSection({ projectId, before, after, subtle = false }: AddSect
           placeholder="Name this section"
           className="text-field min-w-0 flex-1 font-semibold max-md:basis-full"
           value={name}
-          maxLength={120}
+          maxLength={fieldLimits().title}
           onChange={(event) => setName(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === "Escape") {

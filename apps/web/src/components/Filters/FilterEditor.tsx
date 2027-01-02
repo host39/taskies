@@ -2,6 +2,7 @@ import {
   checkFilter,
   type Filter,
   FilterSyntaxError,
+  fieldLimits,
   parseFilter,
   printFilter,
   type SavedFilter,
@@ -288,7 +289,7 @@ function NameField({
           data-autofocus
           className="text-field"
           value={name}
-          maxLength={120}
+          maxLength={fieldLimits().title}
           placeholder="Urgent work"
           aria-invalid={missing}
           onChange={(event) => onName(event.target.value)}

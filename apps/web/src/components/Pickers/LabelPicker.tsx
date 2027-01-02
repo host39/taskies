@@ -1,3 +1,4 @@
+import { fieldLimits } from "@taskies/wasm";
 import { Dialog } from "@web/components/Dialog/Dialog";
 import { Popover, type TriggerProps } from "@web/components/Popover/Popover";
 import { useUi } from "@web/components/Shell/ui";
@@ -76,7 +77,7 @@ function Choices({ selected, onChange }: LabelPickerProps) {
           placeholder="Type a label"
           className="text-field py-1.5"
           value={query}
-          maxLength={60}
+          maxLength={fieldLimits().title}
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => {
             if (event.key !== "Enter") return;

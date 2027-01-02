@@ -1,3 +1,4 @@
+import { fieldLimits } from "@taskies/wasm";
 import { useUi } from "@web/components/Shell/ui";
 import { labelPath } from "@web/routes/path";
 import { useWorkspace } from "@web/workspace/hooks";
@@ -40,7 +41,7 @@ export function AddLabel({ onDone }: { onDone: () => void }) {
         placeholder="Label name"
         className="text-field py-1.5"
         value={name}
-        maxLength={60}
+        maxLength={fieldLimits().title}
         onChange={(event) => setName(event.target.value)}
         onBlur={() => save()}
         onKeyDown={(event) => {

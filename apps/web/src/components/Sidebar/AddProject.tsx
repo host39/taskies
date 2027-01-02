@@ -1,3 +1,4 @@
+import { fieldLimits } from "@taskies/wasm";
 import { useUi } from "@web/components/Shell/ui";
 import { projectPath } from "@web/routes/path";
 import { useProjectAccounts } from "@web/sync/hooks";
@@ -62,7 +63,7 @@ export function AddProject({ parentId, depth = 0, onDone }: AddProjectProps) {
         placeholder={parentId ? "Sub-project name" : "Project name"}
         className="text-field py-1.5"
         value={name}
-        maxLength={120}
+        maxLength={fieldLimits().title}
         onChange={(event) => setName(event.target.value)}
         onBlur={leave}
         onKeyDown={(event) => {

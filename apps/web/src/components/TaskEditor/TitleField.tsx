@@ -1,4 +1,5 @@
 import type { Token } from "@taskies/wasm";
+import { fieldLimits } from "@taskies/wasm";
 import { kindName, pieces } from "@web/views/quickadd";
 import { type Ref, type SyntheticEvent, useId, useState } from "react";
 
@@ -36,7 +37,7 @@ export function TitleField({ ref, text, tokens, onChange, onIgnore }: TitleField
         placeholder="Call mom tomorrow 6pm #Home p1"
         className={`w-full bg-transparent ${TEXT} text-transparent caret-[var(--fg)] placeholder:font-normal placeholder:text-faint focus-visible:outline-none`}
         value={text}
-        maxLength={500}
+        maxLength={fieldLimits().title}
         spellCheck={false}
         onChange={(event) => {
           onChange(event.target.value);
