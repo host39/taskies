@@ -171,8 +171,9 @@ try {
 
     await viewport(390, 844);
     await send("Page.navigate", { url: inbox });
-    await check("inbox", () => page('Boolean(document.querySelector("main#main button"))'));
-    await key("q", "q");
+    const quickAdd = `document.querySelector('button.fab[aria-label="Quick Add"]')`;
+    await check("the mobile Quick Add button", () => page(`Boolean(${quickAdd})`));
+    await page(`${quickAdd}.click()`);
     await check("quick add field", () => page('document.activeElement?.tagName === "INPUT"'));
     await send("Input.insertText", { text: task });
     await key("Enter", "\r");
