@@ -67,4 +67,28 @@ describe("server backups", () => {
     const client = new ServerBackups("https://tasks.example", "t", fetcher);
     await expect(client.backUp()).rejects.toThrow("Try again later.");
   });
+
+  it.each(["{}", "<html>Unexpected proxy page</html>"])(
+    "reports a readable error for an unexpected successful answer %s",
+    async (body) => {
+      const client = new ServerBackups(
+        "https://tasks.example",
+        "t",
+        async () => new Response(body)
+      );
+      await expect(client.overview()).rejects.toMatchObject({
+        name: "SyncError",
+        message: "The server sent an answer this app does not understand.",
+      });
+    }
+  );
+
+  it("reports an unconfirmed restore when the success receipt does not match the contract", async () => {
+    const client = new ServerBackups("https://tasks.example", "t", async () => Response.json({}));
+    await expect(client.restore("backup")).rejects.toMatchObject({
+      name: "SyncError",
+      message:
+        "The restore result could not be confirmed. Reopen Server Backups and sync the account before trying again.",
+    });
+  });
 });

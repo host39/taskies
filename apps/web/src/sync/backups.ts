@@ -17,7 +17,7 @@ import {
   restoreResultSchema,
 } from "@taskies/contracts";
 import { baseUrl } from "@web/sync/auth";
-import { accountRequest, TRANSFER_REQUEST_TIMEOUT_MS } from "@web/sync/request";
+import { accountRequest, responseData, TRANSFER_REQUEST_TIMEOUT_MS } from "@web/sync/request";
 import type { z } from "zod";
 
 export type { BackupInfo, BackupOverview, BackupPreview, BackupSettings, RestoreResult };
@@ -53,15 +53,15 @@ async function request<T>(
   } catch {
     throw new Error(init.unconfirmed ?? "The server cannot be reached.");
   }
-  const json: unknown = await response.json().catch(() => undefined);
-  if (init.unconfirmed && (response.status === 408 || (response.ok && json === undefined))) {
+  if (init.unconfirmed && response.status === 408) {
     throw new Error(init.unconfirmed);
   }
   if (!response.ok) {
+    const json: unknown = await response.json().catch(() => undefined);
     const body = errorResponseSchema.safeParse(json).data;
     throw new Error(body?.error ?? `The server answered ${response.status}.`);
   }
-  return detailsResponseSchema(schema).parse(json).data as T;
+  return (await responseData(response, detailsResponseSchema(schema), init.unconfirmed)).data as T;
 }
 
 /** The server's backup client for one account. */

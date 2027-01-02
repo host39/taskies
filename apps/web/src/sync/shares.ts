@@ -18,7 +18,7 @@ import type { Account, Project } from "@taskies/wasm";
 import { listGroup, loadCrypto } from "@taskies/wasm/crypto";
 import { type Change, INBOX, type Kind, type Rows, type Snapshot } from "@web/store/types";
 import { baseUrl } from "@web/sync/auth";
-import { accountRequest } from "@web/sync/request";
+import { accountRequest, responseData } from "@web/sync/request";
 import { readState } from "@web/sync/taskies";
 import type { Fetch } from "@web/sync/types";
 import { parsed, VaultFailure } from "@web/sync/vault";
@@ -184,7 +184,7 @@ export class Sharing {
   }
 
   private async get<T>(path: string, schema: z.ZodType<T>): Promise<T> {
-    return schema.parse(await (await this.request("GET", path)).json());
+    return responseData(await this.request("GET", path), schema);
   }
 
   private async send(method: string, path: string, body?: unknown): Promise<void> {
