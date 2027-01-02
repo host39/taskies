@@ -24,9 +24,10 @@ import {
 import { useUi } from "@web/components/Shell/ui";
 import { settingsPath } from "@web/routes/path";
 import { OriginalAccountRequired } from "@web/sync/account-identity";
-import { wipe } from "@web/sync/auth";
+import { signOut, wipe } from "@web/sync/auth";
 import { SYNC_HELP } from "@web/sync/caldav";
 import { hasDavx } from "@web/sync/davx";
+import { UnsentAccountChanges } from "@web/sync/engine";
 import { connect as connectEtesync } from "@web/sync/etesync";
 import { STATUS_LABEL, useProjectAccounts, useSync, useSyncState } from "@web/sync/hooks";
 import { autoUnlock } from "@web/sync/signin";
@@ -351,18 +352,7 @@ function AccountGroups({ account, status }: { account: Account; status?: Account
           onClick={() => setMode("remove")}
         />
         <RenameDialog open={mode === "rename"} account={account} onClose={() => setMode(null)} />
-        <RemoveDialog
-          open={mode === "remove"}
-          account={account}
-          onClose={() => setMode(null)}
-          onRemove={(keep) => {
-            setMode(null);
-            run(async () => {
-              if (account.kind === "taskies" && sync?.hasSecret(account.id)) await leave();
-              await sync?.removeAccount(account.id, keep);
-            });
-          }}
-        />
+        <RemoveDialog open={mode === "remove"} account={account} onClose={() => setMode(null)} />
       </PrefGroup>
       {account.kind === "taskies" && (
         <>
@@ -499,34 +489,99 @@ function RemoveDialog({
   open,
   account,
   onClose,
-  onRemove,
 }: {
   open: boolean;
   account: Account;
   onClose: () => void;
-  onRemove: (keep: boolean) => void;
 }) {
+  const sync = useSync();
+  const [review, setReview] = useState<UnsentAccountChanges>();
+  const [progress, setProgress] = useState<string>();
+  const [error, setError] = useState<string>();
+  const close = () => {
+    if (progress) return;
+    setReview(undefined);
+    setError(undefined);
+    onClose();
+  };
+  const removed = async (token: string | undefined) => {
+    setReview(undefined);
+    onClose();
+    if (token) await signOut(account.url, token);
+  };
+  const failed = (failure: unknown) => {
+    if (failure instanceof UnsentAccountChanges) setReview(failure);
+    else setError(failure instanceof Error ? failure.message : String(failure));
+  };
+  const remove = async (keep: boolean) => {
+    if (!sync) return;
+    const token = account.kind === "taskies" ? sync.secret(account.id) : undefined;
+    setError(undefined);
+    setProgress(keep || review ? "Removing account…" : "Checking for unsent changes…");
+    try {
+      await sync.removeAccount(account.id, keep, review);
+      await removed(token);
+    } catch (failure) {
+      failed(failure);
+    } finally {
+      setProgress(undefined);
+    }
+  };
+  const title = review ? "Delete Unsent Changes?" : `Remove ${account.name}?`;
   return (
     <Dialog
       open={open}
-      onClose={onClose}
-      label={`Remove ${account.name}`}
+      onClose={close}
+      label={title}
       className="md:w-[min(28rem,calc(100vw-2rem))]"
     >
       <div className="space-y-3 p-5">
-        <h2 className="text-base font-bold">Remove {account.name}?</h2>
-        <p className="text-sm text-muted">
-          This device stops syncing with it. Nothing changes on the server or in other accounts.
-          What should happen to its projects on this device?
-        </p>
+        <h2 className="text-base font-bold">{title}</h2>
+        {review ? (
+          <p className="text-sm text-muted" role="alert">
+            {review.count} {review.count === 1 ? "change is" : "changes are"} still waiting to sync.
+            Deleting these projects can discard your only copy.
+          </p>
+        ) : (
+          <p className="text-sm text-muted">
+            Removing this account keeps its server data. Taskies will try to sync once more before
+            deleting its local projects.
+          </p>
+        )}
+        {progress && (
+          <p role="status" className="text-sm text-muted">
+            {progress}
+          </p>
+        )}
+        {error && (
+          <p role="alert" className="text-sm text-overdue">
+            {error}
+          </p>
+        )}
         <div className="sheet-actions pt-2">
-          <button type="button" className="secondary-button" onClick={onClose} data-autofocus>
+          <button
+            type="button"
+            className="secondary-button"
+            disabled={Boolean(progress)}
+            onClick={close}
+            data-autofocus
+          >
             Cancel
           </button>
-          <button type="button" className="danger-button" onClick={() => onRemove(false)}>
-            Delete from This Device
+          <button
+            type="button"
+            className="danger-button"
+            disabled={Boolean(progress)}
+            onClick={() => void remove(false)}
+          >
+            {review ? "Delete Unsent Changes" : "Delete from This Device"}
           </button>
-          <button type="button" className="primary-button" onClick={() => onRemove(true)}>
+          <button
+            type="button"
+            className="primary-button"
+            disabled={Boolean(progress)}
+            onClick={() => void remove(true)}
+          >
             Keep as Local Projects
           </button>
         </div>

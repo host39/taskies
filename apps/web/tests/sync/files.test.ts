@@ -252,6 +252,18 @@ describe("sync engine and attachment files", () => {
     expect(status?.message).toContain("a.txt was not uploaded: Your storage is full.");
   });
 
+  test("a file whose record synced still counts as unsent when its upload fails", async () => {
+    const { account, attachment } = await attached();
+    adapter.files.known = false;
+    await sync.run(account);
+    expect(sync.pending(account)).toBe(0);
+    await expect(sync.removeAccount(account, false)).rejects.toMatchObject({ count: 1 });
+    expect(await (await workspace.blob(attachment.id))?.text()).toBe("hello");
+
+    await sync.removeAccount(account, true);
+    expect(await (await workspace.blob(attachment.id))?.text()).toBe("hello");
+  });
+
   test("downloads a missing file on demand and keeps it", async () => {
     const { account, attachment } = await attached();
     await sync.run(account);

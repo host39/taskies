@@ -4,7 +4,7 @@ import { loadTestCaldav, loadTestCrypto, loadTestDomain } from "@test/domain";
 import { MemoryStore } from "@web/store/memory";
 import { syncKey } from "@web/store/types";
 import { readState as readCalendars } from "@web/sync/caldav";
-import { Sync } from "@web/sync/engine";
+import { Sync, UnsentAccountChanges } from "@web/sync/engine";
 import { type Adapter, type RunInput, type RunOutput, SyncError } from "@web/sync/types";
 import { Workspace } from "@web/workspace/workspace";
 
@@ -441,6 +441,49 @@ describe("sync engine", () => {
     await sync.removeAccount(other, false);
     expect(workspace.project(gone.id)).toBeUndefined();
     expect(workspace.getState().tasks).toEqual([]);
+    expect(adapter.calls.some(({ changes }) => changes.length === 2)).toBe(true);
+  });
+
+  test("account removal reviews unsent edits again when another tab saves during deletion", async () => {
+    const id = await account();
+    const project = await workspace.addProject({ name: "Work", account: id });
+    const task = await workspace.addTask({ title: "Written on the train", projectId: project.id });
+    await sync.run(id);
+    adapter.answer = () => {
+      throw new SyncError("Offline", "offline");
+    };
+    await workspace.updateTask(task.id, { notes: "First offline edit" });
+    const review = async (previous?: UnsentAccountChanges) => {
+      const result = await sync.removeAccount(id, false, previous).catch((error: unknown) => error);
+      if (!(result instanceof UnsentAccountChanges))
+        throw new Error("Expected an unsent changes review");
+      expect(result.count).toBe(1);
+      expect((await store.loadDevice()).accounts.some((row) => row.id === id)).toBe(true);
+      expect(sync.hasSecret(id)).toBe(true);
+      return result;
+    };
+    const first = await review();
+    expect((await store.load()).tasks[0]?.notes).toBe("First offline edit");
+    expect(adapter.calls.at(-1)?.changes[0]?.entry.record).toBe(task.id);
+
+    const other = await Workspace.open(store);
+    const secondTab = await Sync.open(other, store, {});
+    try {
+      const write = store.write.bind(store);
+      store.write = async (...args) => {
+        store.write = write;
+        await other.updateTask(task.id, { notes: "A newer edit" });
+        return write(...args);
+      };
+      const renewed = await review(first);
+      expect((await store.load()).tasks[0]?.notes).toBe("A newer edit");
+      expect((await store.loadDevice()).outbox).toHaveLength(1);
+      await sync.removeAccount(id, false, renewed);
+      expect((await store.load()).tasks).toEqual([]);
+      expect((await store.loadDevice()).outbox).toEqual([]);
+    } finally {
+      secondTab.stop();
+    }
   });
 
   test("new projects go to the default account", async () => {
