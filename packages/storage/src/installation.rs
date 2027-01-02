@@ -40,7 +40,7 @@ async fn verify(marker: Blob, expected: &[u8]) -> DomainResult<()> {
     }
     let content = marker
         .body
-        .try_fold(Vec::new(), |mut content, chunk| async {
+        .try_fold(Vec::new(), |mut content, chunk| async move {
             if chunk.len() > expected.len() - content.len() {
                 return Err(io::Error::other("unexpected installation marker size"));
             }
