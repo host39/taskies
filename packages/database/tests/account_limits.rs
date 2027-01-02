@@ -19,6 +19,15 @@ fn view(id: &str, name: &str) -> Write {
     }
 }
 
+fn task(id: &str, list: &str) -> Write {
+    Write {
+        kind: Kind::Tasks,
+        id: id.to_owned(),
+        data: Some(json!({"id": id, "projectId": list, "title": id})),
+        updated_at: 1,
+    }
+}
+
 #[sqlx::test(migrations = false)]
 #[ignore = "requires disposable PostgreSQL"]
 async fn quota_refuses_only_growth_and_rolls_back_the_whole_batch(pool: PgPool) -> Result<()> {
@@ -89,6 +98,94 @@ async fn raw_pages_advance_at_the_byte_limit_without_losing_changes(pool: PgPool
     assert_eq!(rest.cursor, seqs[8]);
     assert_eq!(rest.pull[0].data, writes[7].data);
     assert_eq!(rest.pull[1].data, writes[8].data);
+    Ok(())
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires disposable PostgreSQL"]
+async fn mixed_pages_keep_order_visibility_and_skipped_revisions(pool: PgPool) -> Result<()> {
+    let [member, owner, other] = support::accounts(&pool).await;
+    let records = SqlxRecordRepository::new(pool.clone());
+    sqlx::query(
+        "INSERT INTO list_members (owner_id, user_id, list_id, role, invited_as, accepted_at)
+         VALUES ($1, $2, 'first', 'viewer', 'member', now() - interval '1 minute'),
+                ($3, $2, 'second', 'viewer', 'member', now()),
+                ($1, $2, 'pending', 'viewer', 'member', NULL)",
+    )
+    .bind(owner)
+    .bind(member)
+    .bind(other)
+    .execute(&pool)
+    .await?;
+
+    let mut tx = records.begin(owner).await?;
+    let first = tx.write(&[task("collision", "first")]).await?[0];
+    tx.commit().await?;
+    let mut tx = records.begin(other).await?;
+    tx.write(&[task("collision", "second")]).await?;
+    tx.commit().await?;
+    let mut tx = records.begin(owner).await?;
+    tx.write(&[task("invited-only", "pending")]).await?;
+    tx.commit().await?;
+
+    let mut expected = Vec::new();
+    for batch in 0..4 {
+        for (writer, list, shared) in [
+            (member, "inbox", false),
+            (owner, "first", true),
+            (other, "second", true),
+        ] {
+            let writes = (0..15)
+                .map(|index| task(&format!("{list}-{batch}-{index}"), list))
+                .collect::<Vec<_>>();
+            let mut tx = records.begin(writer).await?;
+            let seqs = tx.write(&writes).await?;
+            tx.commit().await?;
+            expected.extend(
+                writes
+                    .into_iter()
+                    .zip(seqs)
+                    .map(|(row, seq)| (shared, row.id, seq)),
+            );
+        }
+        let exits: Vec<(String, i64)> = sqlx::query_as(
+            "INSERT INTO record_exits (user_id, kind, id, seq)
+             SELECT $1, 'tasks', 'gone-' || $2 || '-' || item, nextval('records_seq')
+             FROM generate_series(1, 15) item RETURNING id, seq",
+        )
+        .bind(member)
+        .bind(batch.to_string())
+        .fetch_all(&pool)
+        .await?;
+        expected.extend(exits.into_iter().map(|(id, seq)| (false, id, seq)));
+    }
+
+    expected.sort_by_key(|(_, _, seq)| *seq);
+    let skip = expected
+        .iter()
+        .take(24)
+        .chain(expected.iter().skip(30).step_by(7))
+        .map(|(_, _, seq)| *seq)
+        .collect::<Vec<_>>();
+    expected.retain(|(_, _, seq)| !skip.contains(seq));
+    let (mut reader, _) = records.begin_shared(member, &[]).await?;
+    let mut cursor = first;
+    let mut actual = Vec::new();
+    loop {
+        let page = reader.pull_shared(cursor, &skip, 13).await?;
+        let Some((_, last)) = page.last() else {
+            break;
+        };
+        assert!(last.seq > cursor);
+        cursor = last.seq;
+        actual.extend(
+            page.into_iter()
+                .map(|(shared, row)| (shared, row.id, row.seq)),
+        );
+        assert!(actual.len() <= expected.len());
+    }
+    reader.commit().await?;
+    assert_eq!(actual, expected);
     Ok(())
 }
 

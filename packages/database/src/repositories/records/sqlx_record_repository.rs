@@ -748,13 +748,16 @@ impl RecordTransaction for SqlxRecordTransaction {
         // Return the row crossing the byte limit as lookahead. Always include a second
         // row when available, even if a historical first row exceeds the whole budget.
         let rows: Vec<PulledRow> = sqlx::query_as(
-            "WITH shared AS NOT MATERIALIZED (
-               SELECT record.kind, record.id, record.data, record.seq, record.updated_at
-               FROM list_members member
+            "WITH joined AS NOT MATERIALIZED (
+               SELECT owner_id, list_id, accepted_at, id FROM list_members
+               WHERE user_id = $1 AND accepted_at IS NOT NULL AND list_id <> 'inbox'
+             ), shared AS NOT MATERIALIZED (
+               SELECT record.kind, record.id, record.data, record.seq, record.updated_at,
+                      record.user_id, record.list_id
+               FROM joined member
                JOIN records record ON record.user_id = member.owner_id
                 AND record.list_id = member.list_id
-               WHERE member.user_id = $1 AND member.accepted_at IS NOT NULL AND member.list_id <> 'inbox'
-                 AND NOT EXISTS (SELECT 1 FROM records own
+               WHERE NOT EXISTS (SELECT 1 FROM records own
                                  WHERE own.user_id = $1 AND own.kind = record.kind
                                    AND own.id = record.id AND own.data IS NOT NULL)
                  AND NOT EXISTS (SELECT 1 FROM list_members earlier
@@ -765,22 +768,32 @@ impl RecordTransaction for SqlxRecordTransaction {
                                    AND (earlier.accepted_at, earlier.id)
                                      < (member.accepted_at, member.id))
              ), pulled AS (
-               SELECT false AS shared, kind, id, data, seq, updated_at FROM records own
-               WHERE user_id = $1 AND seq > $2
+               (SELECT false AS shared, kind, id, data, seq, updated_at FROM records own
+               WHERE user_id = $1 AND seq > $2 AND NOT (seq = ANY($3::bigint[]))
                  AND (data IS NOT NULL OR NOT EXISTS (
                    SELECT 1 FROM shared WHERE shared.kind = own.kind AND shared.id = own.id))
+               ORDER BY seq LIMIT $4)
                UNION ALL
-               SELECT true, kind, id, data, seq, updated_at FROM shared WHERE seq > $2
+               (SELECT true, rows.kind, rows.id, rows.data, rows.seq, rows.updated_at
+               FROM joined member
+               CROSS JOIN LATERAL (
+                 SELECT kind, id, data, seq, updated_at FROM shared
+                 WHERE user_id = member.owner_id AND list_id = member.list_id
+                   AND seq > $2 AND NOT (seq = ANY($3::bigint[]))
+                 ORDER BY seq LIMIT $4
+               ) rows
+               ORDER BY seq LIMIT $4)
                UNION ALL
-               SELECT false, kind, id, NULL, seq, 0 FROM record_exits gone
-               WHERE user_id = $1 AND seq > $2
+               (SELECT false, kind, id, NULL, seq, 0 FROM record_exits gone
+               WHERE user_id = $1 AND seq > $2 AND NOT (seq = ANY($3::bigint[]))
                  AND NOT EXISTS (SELECT 1 FROM shared
                                  WHERE shared.kind = gone.kind AND shared.id = gone.id)
                  AND NOT EXISTS (SELECT 1 FROM records own
                                  WHERE own.user_id = $1 AND own.kind = gone.kind
                                    AND own.id = gone.id AND own.data IS NOT NULL)
+               ORDER BY seq LIMIT $4)
              ), page AS (
-               SELECT * FROM pulled WHERE NOT (seq = ANY($3::bigint[])) ORDER BY seq LIMIT $4
+               SELECT * FROM pulled ORDER BY seq LIMIT $4
              ), sized AS (
                SELECT *, row_number() OVER (ORDER BY seq) AS position,
                  sum(coalesce(octet_length(data::text), 0)) OVER (
