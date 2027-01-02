@@ -70,17 +70,18 @@ try {
     await check("Quick Add while offline", () => page(`Boolean(${quickAdd})`));
     await page(`${quickAdd}.click()`);
     await check("the Quick Add field", () => page('document.activeElement?.tagName === "INPUT"'));
-    await send("Input.insertText", { text: "Offline after the first visit" });
+    const title = "Offline after the first visit";
+    const task = `document.querySelector('main input[aria-label="Complete ${title}"]')`;
+    const editor = `document.querySelector('dialog[open][aria-label="Quick Add"]')`;
+    await send("Input.insertText", { text: title });
     await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", text: "\r" });
     await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter" });
 
-    await check("the task in Inbox", () =>
-      page('document.body.textContent.includes("Offline after the first visit")')
+    await check("Quick Add closed after saving the Inbox task", () =>
+      page(`!${editor} && Boolean(${task})`)
     );
     await send("Page.reload");
-    await check("the saved task after a second offline reload", () =>
-      page('document.body.textContent.includes("Offline after the first visit")')
-    );
+    await check("the saved task after a second offline reload", () => page(`Boolean(${task})`));
 
     await send("Page.navigate", { url: `${origin}/settings` });
     await check("Settings without visiting it online first", () =>
