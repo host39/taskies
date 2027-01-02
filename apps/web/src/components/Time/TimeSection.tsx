@@ -8,6 +8,8 @@ import {
   timeTotals,
 } from "@taskies/wasm";
 import { message, useUi } from "@web/components/Shell/ui";
+import { DraftNotice } from "@web/components/TaskDetail/DraftNotice";
+import { useTaskDraft } from "@web/components/TaskDetail/draft";
 import { useNow } from "@web/components/Time/useNow";
 import { shortDate } from "@web/views/dates";
 import {
@@ -194,44 +196,9 @@ function TimerButtons({ task, running }: { task: Task; running: TimeEntry | unde
   );
 }
 
-/** Minutes in a typed duration, `null` for an empty field, or the domain's message. */
-function readEstimate(text: string): { minutes: number | null } | { error: string } {
-  const value = text.trim();
-  if (!value) return { minutes: null };
-  try {
-    return { minutes: parseDuration(value) };
-  } catch (failure) {
-    return { error: message(failure).replace(/^duration: /, "") };
-  }
-}
-
-/** The estimate as typed ("1h 30m", "45m", "1:30"); empty clears it. */
 function EstimateField({ task }: { task: Task }) {
-  const workspace = useWorkspace();
-  const { run } = useUi();
+  const draft = useTaskDraft(task, "estimateMinutes");
   const id = useId();
-  const stored = task.estimateMinutes === undefined ? "" : estimateLabel(task.estimateMinutes);
-  const [text, setText] = useState(stored);
-  const [error, setError] = useState<string | null>(null);
-
-  const save = async () => {
-    const read = readEstimate(text);
-    if ("error" in read) {
-      setError(read.error);
-      return;
-    }
-    setError(null);
-    const { minutes } = read;
-    const shown = minutes === null ? "" : estimateLabel(minutes);
-    if (minutes === (task.estimateMinutes ?? null)) {
-      setText(shown);
-      return;
-    }
-    if (await run(() => workspace.updateTask(task.id, { estimateMinutes: minutes }))) {
-      setText(shown);
-    }
-  };
-
   return (
     <div className="max-w-xs">
       <label htmlFor={id} className="field-label">
@@ -241,11 +208,12 @@ function EstimateField({ task }: { task: Task }) {
         id={id}
         className="text-field"
         placeholder="1h 30m"
-        value={text}
-        aria-invalid={error !== null}
-        aria-describedby={error ? `${id}-error` : undefined}
-        onChange={(event) => setText(event.target.value)}
-        onBlur={save}
+        value={draft.value}
+        readOnly={draft.readOnly}
+        aria-invalid={draft.error !== null}
+        aria-describedby={draft.error ? `${id}-error` : undefined}
+        onChange={(event) => draft.set(event.target.value)}
+        onBlur={draft.save}
         onKeyDown={(event) => {
           if (event.key === "Enter") {
             event.preventDefault();
@@ -253,11 +221,7 @@ function EstimateField({ task }: { task: Task }) {
           }
         }}
       />
-      {error && (
-        <span id={`${id}-error`} className="text-xs text-overdue">
-          {error}
-        </span>
-      )}
+      <DraftNotice draft={draft} id={`${id}-error`} />
     </div>
   );
 }

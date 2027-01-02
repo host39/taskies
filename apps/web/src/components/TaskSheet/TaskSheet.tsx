@@ -36,7 +36,6 @@ export function TaskSheet({ taskId, onClose, onAsk }: TaskSheetProps) {
   const { tasks } = useWorkspaceState();
   const task = taskId ? tasks.find((item) => item.id === taskId) : undefined;
   const close = () => {
-    // A field being typed in saves on blur.
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     onClose();
   };
@@ -84,14 +83,14 @@ function Editor({ task, onClose, onAsk }: Omit<TaskSheetProps, "taskId"> & { tas
         </div>
         <div className="flex items-start gap-3">
           <TaskToggle task={task} className="mt-1" />
-          <TitleRow task={task} edits={edits} />
+          <TitleRow task={task} />
           <Menu
             label="Task Options"
             items={taskActions({ task, edits, completion, role, onClose, onAsk })}
           />
         </div>
         <div className="py-2">
-          <NotesField task={task} edits={edits} />
+          <NotesField task={task} />
         </div>
         <div className="task-fields">
           <Fields task={task} edits={edits} />

@@ -429,7 +429,7 @@ The startup shell offers a centered loading indicator, and main routes provide f
 
 Status: **Supported**.
 
-Multiple tabs of the same browser can work with the same local workspace. Updates check the durable record and can reject a stale edit to protect fields saved elsewhere. Destructive operations can ask again if their affected records changed. Reload reads the last successfully committed state. When a local write fails, the app reports the failure instead of confirming the write. The remaining stale-child case is covered by F-009.
+Multiple tabs of the same browser can work with the same local workspace. Updates check the durable record and can reject a stale edit to protect fields saved elsewhere. Destructive operations can ask again if their affected records changed. Open title, description, and estimate fields follow changes from sync until the user types. Keeping a field open or leaving it untouched does not write an older value. Pending edits survive layout changes, reload, and closing the app when local browser storage is available. If the edited field changed elsewhere, users can save their edit or use the latest value. When a local write fails, the app reports the failure and keeps the draft. The remaining stale-child case is covered by F-009.
 
 ### F-044 Contextual Desktop Task Composer
 
