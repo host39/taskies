@@ -1,9 +1,10 @@
 //! Sharing a list on `PostgreSQL`: the checks of `taskies_core::testing::sharing`, and what only
 //! a database can get wrong.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use async_trait::async_trait;
 
@@ -15,7 +16,7 @@ use taskies_core::testing::e2ee;
 use taskies_core::testing::sharing::{SomeVaults, World, group_memberships};
 use taskies_core::{
     Change, DomainError, DomainResult, Kind, NewMember, RecordRepository, Role, ShareRepository,
-    SyncService, Write,
+    SyncService, Synced, Write,
 };
 use taskies_database::repositories::groups::{GroupKeys, GroupStep};
 use taskies_database::{SqlxRecordRepository, SqlxShareRepository};
@@ -291,6 +292,26 @@ async fn a_deleted_account_leaves_nothing_shared(pool: PgPool) {
 #[sqlx::test(migrations = false)]
 #[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn concurrent_pushes_into_each_others_lists_all_arrive(pool: PgPool) {
+    async fn sync_after_contention(
+        sync: &SyncService,
+        user: Uuid,
+        cursor: i64,
+        push: &[Change],
+    ) -> Synced {
+        tokio::time::timeout(Duration::from_secs(20), async {
+            loop {
+                match sync.sync(user, cursor, push.to_vec()).await {
+                    Err(error) if error.code() == "ACCOUNT_BUSY" => {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                    result => return result.expect("synced"),
+                }
+            }
+        })
+        .await
+        .expect("account becomes available")
+    }
+
     let [first, second, ..] = accounts(&pool).await;
     share(&pool, first, "one", second).await;
     share(&pool, second, "two", first).await;
@@ -302,7 +323,7 @@ async fn concurrent_pushes_into_each_others_lists_all_arrive(pool: PgPool) {
         tokio::spawn(async move {
             let (mut cursor, mut seen) = (0, Vec::new());
             while seen.len() < 82 {
-                let synced = sync.sync(first, cursor, Vec::new()).await.expect("synced");
+                let synced = sync_after_contention(&sync, first, cursor, &[]).await;
                 cursor = synced.cursor;
                 seen.extend(synced.pull.into_iter().map(|record| record.id));
                 tokio::time::sleep(std::time::Duration::from_millis(2)).await;
@@ -315,8 +336,8 @@ async fn concurrent_pushes_into_each_others_lists_all_arrive(pool: PgPool) {
         for (user, list) in [(first, "two"), (second, "one")] {
             let sync = Arc::clone(&sync);
             pushes.push(tokio::spawn(async move {
-                let push = vec![task(&format!("{list}-{round}"), list)];
-                sync.sync(user, i64::MAX, push).await.expect("synced")
+                let push = [task(&format!("{list}-{round}"), list)];
+                sync_after_contention(&sync, user, i64::MAX, &push).await
             }));
         }
     }
@@ -328,6 +349,14 @@ async fn concurrent_pushes_into_each_others_lists_all_arrive(pool: PgPool) {
         .expect("everything arrived")
         .expect("joined");
     assert_eq!(seen.len(), 82);
+    let expected: HashSet<_> = ["one", "two"]
+        .into_iter()
+        .flat_map(|list| {
+            std::iter::once(list.to_owned())
+                .chain((0..40).map(move |round| format!("{list}-{round}")))
+        })
+        .collect();
+    assert_eq!(seen.into_iter().collect::<HashSet<_>>(), expected);
 }
 
 #[sqlx::test(migrations = false)]
