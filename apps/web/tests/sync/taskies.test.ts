@@ -535,9 +535,15 @@ describe("Taskies adapter", () => {
 
   test("bounds encrypted pushes by encoded bytes as well as record count", async () => {
     const notes = "日".repeat(25_000);
-    const changes = Array.from({ length: 180 }, (_, index) =>
-      change("tasks", `large-${index}`, { projectId: LIST, title: "Large", notes })
-    );
+    const changes = Array.from({ length: 180 }, (_, index) => {
+      const id = `large-${index}`;
+      const task = createTask(
+        { projectId: LIST, title: "Large", notes, due: null, order: 0 },
+        id,
+        1
+      );
+      return change("tasks", id, task);
+    });
     const { raw, adapter } = server(sync(), sync(), sync());
     await adapter.run(input(changes));
     const sizes = raw.map((body) => Buffer.byteLength(JSON.stringify(body)));

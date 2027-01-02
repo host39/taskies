@@ -528,21 +528,17 @@ describe("end-to-end encryption", () => {
   test("retains a server refusal through restart and a later reply without acknowledgement", async () => {
     const server = new Server();
     const originalFetch = server.fetch;
-    const phone = await device(server);
-    const task = await phone.workspace.addTask({ title: "Article", projectId: "shared" });
-    await phone.sync.run(phone.id);
-    const saved = server.record("tasks", task.id);
-    if (!saved) throw new Error("Missing test task");
-    let refuse = true;
+    let refusedTask: string | undefined;
+    let saved: Stored | undefined;
     let includeRefusal = true;
     server.fetch = async (url, init) => {
-      if (!refuse || !new URL(url).pathname.endsWith("/api/v1/sync")) {
+      if (!refusedTask || !new URL(url).pathname.endsWith("/api/v1/sync")) {
         return originalFetch(url, init);
       }
       const body = JSON.parse(String(init?.body)) as { cursor: number; push?: Push[] };
-      if (!body.push?.some(({ id }) => id === task.id)) return originalFetch(url, init);
+      if (!body.push?.some(({ id }) => id === refusedTask)) return originalFetch(url, init);
       const rejected = includeRefusal
-        ? [{ kind: "tasks", id: task.id, reason: "invalid", message: "Invalid record" }]
+        ? [{ kind: "tasks", id: refusedTask, reason: "invalid", message: "Invalid record" }]
         : [];
       return Response.json({
         cursor: body.cursor,
@@ -552,6 +548,12 @@ describe("end-to-end encryption", () => {
         more: false,
       });
     };
+    const phone = await device(server);
+    const task = await phone.workspace.addTask({ title: "Article", projectId: "shared" });
+    await phone.sync.run(phone.id);
+    saved = server.record("tasks", task.id);
+    if (!saved) throw new Error("Missing test task");
+    refusedTask = task.id;
     await phone.workspace.updateTask(task.id, { notes: "Keep my unsent note" });
     await phone.sync.run(phone.id);
     expect(phone.sync.getState().status[phone.id]?.message).toContain("Invalid record");
@@ -561,7 +563,7 @@ describe("end-to-end encryption", () => {
     expect(reopened.workspace.task(task.id)?.notes).toBe("Keep my unsent note");
     expect(reopened.sync.getState().status[phone.id]?.message).toContain("Invalid record");
 
-    refuse = false;
+    refusedTask = undefined;
     await reopened.sync.run(phone.id);
     expect(reopened.sync.pending(phone.id)).toBe(0);
     expect(reopened.sync.getState().status[phone.id]?.message).toBeUndefined();
