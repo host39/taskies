@@ -130,9 +130,10 @@ async fn push(setup: &Setup, kind: &str, id: &str, data: Option<Value>, updated_
 async fn live(setup: &Setup) -> Vec<(Kind, String, Value)> {
     setup
         .records
-        .snapshot(user())
+        .snapshot(user(), u64::MAX)
         .await
         .expect("snapshot")
+        .expect("within the limit")
         .into_iter()
         .filter_map(|record| record.data.map(|data| (record.kind, record.id, data)))
         .collect()
@@ -487,3 +488,5 @@ async fn off_without_a_key() {
 
 #[path = "../../../tests/backups/restore.rs"]
 mod restore;
+#[path = "../../../tests/backups/turns.rs"]
+mod turns;

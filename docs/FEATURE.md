@@ -865,6 +865,8 @@ Status: **Supported**.
 
 Allow only one backup, restore, retention change or cleanup at a time per account per API process. A conflict returns `429 BACKUP_RATE_LIMITED`. Deployments with multiple API processes route an account’s backup work to one process for this guarantee. The hourly backup sweep uses a storage location marked with the same database installation ID and the backup purpose. It refuses to delete files if an apparent orphan count exceeds half of that location. Manual backups and restores have separate cooldowns, each 10 minutes by default. An immediate Undo is permitted once. The operator can set the cooldown to zero and concurrent incompatible work still conflicts.
 
+All accounts of an API process share one turn for backups and restores, so that one whole account at most is in memory. Another account gets the same `429` while the turn is taken. It keeps its place in line for two minutes after each request, and waiting accounts get their turn in order. A scheduled backup stays due and asks every minute. An account with more records or attachments than an archive can hold gets `422 BACKUP_TOO_LARGE` before they fill the memory. **Acceptance.** While the backup of one account runs, a backup and a restore of a second account get `429` and its scheduled backup stays due without a failure. Once the first one ends, the first account is refused until the second had its turn.
+
 ### F-162 — Server Backup Restore and Undo
 
 Status: **Supported**.

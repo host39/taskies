@@ -1,6 +1,6 @@
-//! Per-account exclusion and cooldowns for the shared backup service.
+//! Exclusion and cooldowns for the shared backup service.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Mutex, MutexGuard};
 
 use uuid::Uuid;
@@ -8,8 +8,11 @@ use uuid::Uuid;
 use crate::domains::backups::entities::{Snapshot, Trigger};
 use crate::shared::errors::{DomainError, DomainResult};
 
-/// Rule code for a busy account or a request within the cooldown (HTTP 429).
+/// Rule code for a busy account or server, or a request within the cooldown (HTTP 429).
 pub const RATE_LIMITED: &str = "BACKUP_RATE_LIMITED";
+
+/// Milliseconds a refused account keeps its place. Scheduled backups ask again every minute.
+const PLACE: i64 = 2 * 60 * 1000;
 
 #[derive(Default)]
 struct Account {
@@ -19,8 +22,19 @@ struct Account {
     recent: HashMap<Uuid, (Trigger, i64)>,
 }
 
+/// One backup or restore is in memory at a time. Refused accounts come next, in order, so that
+/// no account can keep the turn.
 #[derive(Default)]
-pub(super) struct Jobs(Mutex<HashMap<Uuid, Account>>);
+struct Line {
+    taken: bool,
+    waiting: VecDeque<(Uuid, i64)>,
+}
+
+#[derive(Default)]
+pub(super) struct Jobs {
+    accounts: Mutex<HashMap<Uuid, Account>>,
+    line: Mutex<Line>,
+}
 
 /// Only the map updates hold the mutex. Dropping a future releases its account.
 pub(super) struct Job<'a> {
@@ -28,9 +42,18 @@ pub(super) struct Job<'a> {
     user: Uuid,
 }
 
+/// Hold it while the records and files of an account are in memory.
+pub(super) struct Turn<'a>(&'a Jobs);
+
 impl Jobs {
     fn accounts(&self) -> MutexGuard<'_, HashMap<Uuid, Account>> {
-        self.0
+        self.accounts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn line(&self) -> MutexGuard<'_, Line> {
+        self.line
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
@@ -54,6 +77,29 @@ impl Jobs {
 }
 
 impl Job<'_> {
+    pub(super) fn turn(&self, now: i64) -> DomainResult<Turn<'_>> {
+        let mut line = self.jobs.line();
+        let until = now.saturating_add(PLACE);
+        line.waiting.retain(|(_, until)| *until > now);
+        match line.waiting.iter_mut().find(|(user, _)| *user == self.user) {
+            Some(place) => place.1 = until,
+            None => line.waiting.push_back((self.user, until)),
+        }
+        let first = line
+            .waiting
+            .front()
+            .is_some_and(|(user, _)| *user == self.user);
+        if line.taken || !first {
+            return Err(DomainError::business_rule(
+                "The server is busy with another backup or restore. Try again in a minute.",
+                RATE_LIMITED,
+            ));
+        }
+        line.waiting.pop_front();
+        line.taken = true;
+        Ok(Turn(self.jobs))
+    }
+
     /// Include persisted history after a restart, deduplicating by snapshot id.
     pub(super) fn recent(
         &self,
@@ -86,6 +132,12 @@ impl Job<'_> {
                 snapshot.created_at.saturating_add(interval),
             ),
         );
+    }
+}
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        self.0.line().taken = false;
     }
 }
 

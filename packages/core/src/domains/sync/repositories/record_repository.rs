@@ -76,8 +76,9 @@ pub trait RecordRepository: Send + Sync {
     async fn find(&self, user: Uuid, kind: Kind, id: &str) -> DomainResult<Option<Record>>;
 
     /// Every live record of the user (no deletions), read as one consistent snapshot without
-    /// waiting for sync requests (server backups).
-    async fn snapshot(&self, user: Uuid) -> DomainResult<Vec<Record>>;
+    /// waiting for sync requests (server backups). `None` when they pass `limit` bytes, where
+    /// each record counts its JSON text, its id and 128 bytes.
+    async fn snapshot(&self, user: Uuid, limit: u64) -> DomainResult<Option<Vec<Record>>>;
 
     /// The ids of the user's live records (not deletions) of one kind.
     async fn ids(&self, user: Uuid, kind: Kind) -> DomainResult<Vec<String>>;

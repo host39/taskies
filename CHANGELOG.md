@@ -38,6 +38,7 @@ All notable changes to Taskies are recorded here. Until `1.0.0`, versions change
 
 ### Security
 
+- **Server backups of all accounts take turns** ([#576](https://github.com/host39/taskies/issues/576), [backup.md](./docs/backup.md#server-backups)): one backup or restore is in memory at a time, and another account is asked to try again in a minute. Operators: with the default quota, the restore of a full account needs about 3.5 GiB of memory.
 - **Invitations to shared lists have a limit** ([#575](https://github.com/host39/taskies/issues/575), [sync.md](./docs/sync.md#shared-lists)): an account can have 1,000 open invitations, at most 100 of them from one owner. The app shows them 20 at a time.
 - **A new encryption key brings a new sharing key** ([#293](https://github.com/host39/taskies/issues/293), [e2ee.md](./docs/e2ee.md#replacing-the-key)): both change in one request. With two-factor authentication the app asks for a second step first. The apps, `taskies-mcp` and the plugin for Copilot open the sharing key with the current key only, and never an older one.
 - **A sign-in is made for one server** ([sync.md](./docs/sync.md#authentication)), so a dishonest server cannot pass it on to another one: password, OpenID Connect, passkeys and security keys.

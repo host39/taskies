@@ -10,9 +10,11 @@ use std::sync::Arc;
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use taskies_backup::Attachment;
 use taskies_backup::export::export_snapshot;
-use taskies_backup::import::{ARCHIVE_LIMIT, open_snapshot};
+use taskies_backup::import::{
+    ARCHIVE_LIMIT, Backup, COUNT_LIMIT, DATA_LIMIT, TOTAL_LIMIT, open_snapshot,
+};
+use taskies_backup::{Attachment, BackupError};
 use taskies_crypto::VaultStatus;
 use uuid::Uuid;
 
@@ -173,6 +175,7 @@ impl BackupService {
                 RATE_LIMITED,
             ));
         }
+        let _turn = job.turn(now)?;
         let state = self.repository.state(user).await?;
         let result = self.take(user, Trigger::Manual, now).await;
         if let Ok(snapshot) = &result {
@@ -194,7 +197,10 @@ impl BackupService {
         }
         let mut results = Vec::new();
         for (user, settings) in self.repository.due(now, TICK_LIMIT).await? {
-            let Ok(_job) = self.jobs.start(user, now) else {
+            let Ok(job) = self.jobs.start(user, now) else {
+                continue;
+            };
+            let Ok(_turn) = job.turn(now) else {
                 continue;
             };
             let result = self.take(user, Trigger::Scheduled, now).await;
@@ -211,7 +217,7 @@ impl BackupService {
     /// is never blocked, written to the backup storage, then pruned to the retention count.
     async fn take(&self, user: Uuid, trigger: Trigger, now: i64) -> DomainResult<Snapshot> {
         let vault = self.vault(user).await?;
-        let records = self.records.snapshot(user).await?;
+        let records = self.live_records(user).await?;
         let snapshot = self.store(user, trigger, now, records, &vault).await?;
         let keep = self.state(user).await?.settings.keep;
         self.prune(user, keep, &[]).await?;
@@ -233,18 +239,12 @@ impl BackupService {
         })?;
         let mut counts: BTreeMap<String, u64> = BTreeMap::new();
         let mut sealed = Vec::with_capacity(records.len());
-        let mut files = Vec::new();
         for record in records {
             let Some(data) = record.data else {
                 continue;
             };
             let data = checked(record.kind, &record.id, record.updated_at, data)?;
             *counts.entry(record.kind.as_str().to_owned()).or_default() += 1;
-            if record.kind == Kind::Attachments
-                && let Some(file) = self.file(user, &record.id).await?
-            {
-                files.push(file);
-            }
             sealed.push(ArchivedRecord {
                 id: format!("{}:{}", record.kind, record.id),
                 kind: record.kind,
@@ -253,12 +253,20 @@ impl BackupService {
                 data,
             });
         }
+        let files = self.attachments(user, &sealed).await?;
         let archive = serde_json::to_value(Archive { sealed })
             .map_err(|error| DomainError::internal("core.backups.encode.failed", error))?;
-        let zip = export_snapshot(archive, &files, env!("CARGO_PKG_VERSION"), now)
-            .map_err(|error| DomainError::internal("core.backups.export.failed", error))?;
+        let zip =
+            export_snapshot(archive, &files, env!("CARGO_PKG_VERSION"), now).map_err(|error| {
+                match error {
+                    BackupError::TooLarge => too_large(),
+                    error => DomainError::internal("core.backups.export.failed", error),
+                }
+            })?;
+        drop(files);
         let bytes = taskies_backup::seal(&zip, &public)
             .map_err(|error| DomainError::internal("core.backups.seal.failed", error))?;
+        drop(zip);
 
         let snapshot = Snapshot {
             id: Uuid::new_v4(),
@@ -303,6 +311,42 @@ impl BackupService {
         self.repository.remove(user, id).await?;
         self.files.delete(&file_key(user, id)).await?;
         Ok(())
+    }
+
+    /// An account that no archive can hold stops here, before it fills the memory.
+    async fn live_records(&self, user: Uuid) -> DomainResult<Vec<Record>> {
+        self.records
+            .snapshot(user, DATA_LIMIT)
+            .await?
+            .ok_or_else(too_large)
+    }
+
+    /// The same for its files.
+    async fn attachments(
+        &self,
+        user: Uuid,
+        rows: &[ArchivedRecord],
+    ) -> DomainResult<Vec<Attachment>> {
+        let rows: Vec<_> = rows
+            .iter()
+            .filter(|row| row.kind == Kind::Attachments)
+            .collect();
+        if rows.len() > COUNT_LIMIT {
+            return Err(too_large());
+        }
+        let mut size = 0_u64;
+        let mut files = Vec::new();
+        for row in rows {
+            let Some(file) = self.file(user, &row.record).await? else {
+                continue;
+            };
+            size = size.saturating_add(file.bytes.len() as u64);
+            if size > TOTAL_LIMIT {
+                return Err(too_large());
+            }
+            files.push(file);
+        }
+        Ok(files)
     }
 
     /// A device may have synced attachment metadata before uploading the file.
@@ -390,6 +434,7 @@ impl BackupService {
                 RATE_LIMITED,
             ));
         }
+        let _turn = job.turn(now)?;
         let keep = self.state(user).await?.settings.keep;
         let blob = self
             .files
@@ -402,12 +447,12 @@ impl BackupService {
         let zip = taskies_backup::unseal(&bytes, key)
             .map_err(|error| DomainError::internal("core.backups.unseal.failed", error))?;
         drop(bytes);
-        let (backup, raw) = open_snapshot(&zip)
+        let (Backup { attachments, .. }, raw) = open_snapshot(&zip)
             .map_err(|error| DomainError::internal("core.backups.open.failed", error))?;
         drop(zip);
-        let restore = Restore::parse(user, id, vault, raw, backup.attachments)?;
+        let restore = Restore::parse(user, id, vault, raw, attachments)?;
 
-        let records = self.records.snapshot(user).await?;
+        let records = self.live_records(user).await?;
         let revisions = records.iter().map(|record| record.seq).collect();
         let undo = self
             .store(user, Trigger::Restore, now, records, &restore.vault)
@@ -631,6 +676,13 @@ fn account_changed() -> DomainError {
     DomainError::business_rule(
         "The account changed during the backup or restore. Try again.",
         "BACKUP_ACCOUNT_CHANGED",
+    )
+}
+
+fn too_large() -> DomainError {
+    DomainError::business_rule(
+        "This account has more data than a backup can hold.",
+        "BACKUP_TOO_LARGE",
     )
 }
 

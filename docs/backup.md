@@ -199,6 +199,12 @@ A Taskies server can keep backups of each account (issue #54), on a schedule and
 
 Within one API process, only one backup, restore, cleanup or retention change runs per account at a time. Overlapping requests return `429 BACKUP_RATE_LIMITED`. A busy account stays due for the next scheduled check. Manual backups and restores have separate cooldowns of `BACKUP_NOW_MINUTES` each. A restore can be undone immediately once by restoring its undo copy. Deployments with multiple API processes need to route an account’s backup work to one process for this guarantee.
 
+All accounts of one API process share one turn for backups and restores, because each holds the whole account in memory. While the turn is taken, another account gets `429 BACKUP_RATE_LIMITED` and comes next when it asks again within two minutes. Several waiting accounts get their turn in order. A scheduled backup stays due and asks every minute.
+
+Plan memory for one job. In the container image a backup needs about twice the size of the account's files, and a restore about three times, because it also makes the undo copy. Records add up to 0.5 GiB. With the default `ATTACHMENTS_QUOTA_MB` the restore of a full account needs about 3.5 GiB. The server built for glibc returns freed memory later and needs about half more. Lower the quota on a smaller host.
+
+An account with more records or files than [an archive can hold](#memory-and-large-backups) gets `422 BACKUP_TOO_LARGE` for a backup and for a restore, before they fill the memory. The settings page shows the reason when a scheduled backup stops for it.
+
 Server backups capture each account's sealed records and files without opening them. They share the archive format and size checks with the app backups described above.
 
 - The server reads the account's live records in one statement. It stores each encrypted envelope in the `sealed` collection with its record kind, ID and timestamp. Encrypted attachment bytes use the storage file name, `attachments/<sha256 of the id>.bin`.
