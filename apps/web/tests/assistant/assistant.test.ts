@@ -19,6 +19,7 @@ import { Assistant, hiddenProjects, MAX_ROUNDS } from "@web/assistant/assistant"
 import { type Answer, HELPER_LABEL, type Proposal, Toolbox } from "@web/assistant/tools";
 import type { Provider, Reply, Request, Turn } from "@web/assistant/types";
 import { MemoryStore } from "@web/store/memory";
+import { defaultOptions } from "@web/views/options";
 import { Workspace } from "@web/workspace/workspace";
 
 beforeAll(async () => {
@@ -414,6 +415,58 @@ describe("provider access", () => {
     expect(titles()).toEqual(["Groceries", "Inbox item"]);
   });
 
+  test("adds to a permitted project when the Inbox is outside the default scope", async () => {
+    const project = await workspace.addProject({ name: "Team", account: work.id });
+    const toolbox = new Toolbox(workspace, answerMcp, () => ({
+      ...local(),
+      allowed: new Set(),
+    }));
+
+    const added = await toolbox.run(
+      { id: "add", name: "add_task", input: { text: "Write outline", projectId: project.id } },
+      yes
+    );
+    expect(added.result.applied).toBe(true);
+    expect(workspace.snapshot().tasks).toMatchObject([
+      { title: "Write outline", projectId: project.id },
+    ]);
+
+    const missingDestination = await toolbox.run(
+      { id: "no-project", name: "add_task", input: { text: "Draft notes" } },
+      () => Promise.reject(new Error("A missing project must not ask for approval"))
+    );
+    expect(missingDestination.result.isError).toBe(true);
+    expect(missingDestination.result.text).toContain("Choose a synced project");
+    expect(workspace.snapshot().tasks).toHaveLength(1);
+  });
+
+  test.each([false, true])(
+    "deletes a permitted saved filter with stored options = %s",
+    async (stored) => {
+      const filter = await workspace.addFilter({ name: "This Week", query: "today" });
+      const viewId = `filter:${filter.id}`;
+      const settings = { ...defaultOptions(viewId), compact: true };
+      if (stored) await workspace.setViewOptions(viewId, settings);
+      await workspace.setViewOptions("today", settings);
+      const toolbox = new Toolbox(workspace, answerMcp, local);
+
+      const deleted = await toolbox.run(
+        { id: "delete", name: "delete_filter", input: { id: filter.id } },
+        async (proposal) => {
+          expect(proposal.records.map(({ id }) => id)).toEqual(
+            stored ? [filter.id, viewId] : [filter.id]
+          );
+          expect(workspace.savedFilter(filter.id)).toBeDefined();
+          return true;
+        }
+      );
+
+      expect(deleted.result.applied).toBe(true);
+      expect(workspace.savedFilter(filter.id)).toBeUndefined();
+      expect(workspace.snapshot().views.map(({ id }) => id)).toEqual(["today"]);
+    }
+  );
+
   test("refuses a change outside scope before showing a preview", async () => {
     const personal = await workspace.addProject({ name: "Personal", account: other.id });
     const task = await workspace.addTask({ title: "Shopping", projectId: personal.id });
@@ -641,14 +694,15 @@ describe("the approval of a change", () => {
 
   test("names the account that a sub-project goes to", async () => {
     const team = await workspace.addProject({ name: "Team", account: work.id });
+    const office = await workspace.addProject({ name: "Office", account: work.id });
     const home = await workspace.addProject({ name: "Home", account: "" });
     expect(await ask("add_project", { name: "Garden", parentId: home.id })).toMatchObject({
       destinations: ["Local · Garden"],
       records: [{ name: "Garden", fields: [{ name: "Parent Project", after: "Local · Home" }] }],
     });
-    expect(await ask("update_project", { id: home.id, parentId: team.id })).toMatchObject({
-      destinations: ["Local · Home", "work · Home"],
-      records: [{ name: "Home", fields: [{ name: "Parent Project", after: "work · Team" }] }],
+    expect(await ask("update_project", { id: team.id, parentId: office.id })).toMatchObject({
+      destinations: ["work · Team"],
+      records: [{ name: "Team", fields: [{ name: "Parent Project", after: "work · Office" }] }],
     });
   });
 

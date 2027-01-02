@@ -1,3 +1,4 @@
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
@@ -244,5 +245,113 @@ async fn signing_out_ends_a_pending_assistant_stream_before_the_next_event() {
         .await
         .expect("stream ends after logout");
     assert!(next.is_none(), "no later event after logout");
+    peer.abort();
+}
+
+struct LogOutput(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for LogOutput {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().expect("log buffer").extend_from_slice(data);
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn capture_logs() -> (Arc<Mutex<Vec<u8>>>, tracing::subscriber::DefaultGuard) {
+    let output = Arc::new(Mutex::new(Vec::new()));
+    let writes = output.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .without_time()
+        .with_ansi(false)
+        .with_writer(move || LogOutput(writes.clone()))
+        .finish();
+    (output, tracing::subscriber::set_default(subscriber))
+}
+
+#[tokio::test]
+async fn logs_the_provider_status_without_credentials_or_chat_text() {
+    let provider = Router::new().route(
+        "/chat/completions",
+        routing::post(|| async { (StatusCode::UNAUTHORIZED, "private provider failure detail") }),
+    );
+    let (app, peer) = assistant_app(provider, 10).await;
+    let token = sign_up(&app, "assistant_log").await;
+    let (output, _logs) = capture_logs();
+    let response = call(
+        &app,
+        "POST",
+        "/api/v1/assistant",
+        Some(&token),
+        Some(json!({"messages": [{"role":"user", "content":"private chat text"}]})),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::BAD_GATEWAY);
+    assert_eq!(response.body["code"], "ASSISTANT_PROVIDER_UNAVAILABLE");
+
+    let log = String::from_utf8(output.lock().expect("log buffer").clone()).expect("UTF-8");
+    assert!(log.contains("api.assistant.provider.failed"), "{log}");
+    assert!(log.contains("cause=\"provider_status\""), "{log}");
+    assert!(log.contains("status=401"), "{log}");
+    for private in [
+        "provider-fixture",
+        "private chat text",
+        "private provider failure detail",
+        token.as_str(),
+    ] {
+        assert!(
+            !log.contains(private),
+            "the provider log contains private data"
+        );
+    }
+    peer.abort();
+}
+
+#[tokio::test]
+async fn logs_a_broken_provider_stream_without_copying_its_content() {
+    let release = Arc::new(Notify::new());
+    let provider = Router::new()
+        .route(
+            "/chat/completions",
+            routing::post(async |State(release): State<Arc<Notify>>| {
+                let first = stream::once(async {
+                    Ok::<_, std::io::Error>("data: private stream text\n\n")
+                });
+                let rest = stream::once(async move {
+                    release.notified().await;
+                    Err(std::io::Error::other("private upstream error"))
+                });
+                (
+                    [(header::CONTENT_TYPE, "text/event-stream")],
+                    Body::from_stream(first.chain(rest)),
+                )
+            }),
+        )
+        .with_state(release.clone());
+    let (app, peer) = assistant_app(provider, 10).await;
+    let token = sign_up(&app, "assistant_stream_log").await;
+    let (output, _logs) = capture_logs();
+    let request = Request::post("/api/v1/assistant")
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(r#"{"messages":[]}"#))
+        .expect("request");
+    let response = app.oneshot(request).await.expect("response");
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut body = response.into_body().into_data_stream();
+    let first = body.next().await.expect("first event").expect("event");
+    assert_eq!(first, "data: private stream text\n\n");
+    release.notify_one();
+    assert!(body.next().await.expect("stream failure").is_err());
+
+    let log = String::from_utf8(output.lock().expect("log buffer").clone()).expect("UTF-8");
+    assert!(log.contains("api.assistant.provider.failed"), "{log}");
+    assert!(log.contains("cause=\"stream_read_failed\""), "{log}");
+    assert!(log.contains("status=200"), "{log}");
+    assert!(!log.contains("private stream text"));
+    assert!(!log.contains("private upstream error"));
     peer.abort();
 }

@@ -184,7 +184,14 @@ function read(
   const side = was ? old : next;
   const record = { id: row.id, kind, name: nameOf(side, row), place: placeOf(side, kind, row) };
   if (!is) return { ...record, action: "delete", fields: [] };
-  return { ...record, action: was ? "change" : "add", fields: compare(kind, was, is, old, next) };
+  const fields = compare(kind, was, is, old, next);
+  if (was && (kind === "attachments" || kind === "timeEntries")) {
+    const destination = placeOf(next, kind, is);
+    if (record.place !== destination) {
+      fields.unshift({ name: "List", before: record.place, after: destination });
+    }
+  }
+  return { ...record, action: was ? "change" : "add", fields };
 }
 
 function compare(

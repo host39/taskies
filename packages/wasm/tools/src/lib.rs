@@ -24,11 +24,16 @@ fn write<T: Serialize>(value: &T) -> Result<JsValue, JsError> {
         .map_err(|error| JsError::new(&error.to_string()))
 }
 
+struct CallOptions {
+    now: i64,
+    local_inbox: bool,
+}
+
 /// Answers one message against `records`, so later calls in a batch see earlier writes.
 fn one(
     message: Value,
     records: &mut Vec<Record>,
-    now: i64,
+    options: &CallOptions,
     ids: &mut dyn FnMut() -> String,
     puts: &mut Vec<Put>,
 ) -> Option<Value> {
@@ -37,7 +42,12 @@ fn one(
         Step::Answer(answer) => Some(answer),
         Step::Call(mut call) => {
             let arguments = std::mem::take(&mut call.arguments);
-            let result = taskies_tools::call(records, &call.name, arguments, now, ids);
+            let run = if options.local_inbox {
+                taskies_tools::call
+            } else {
+                taskies_tools::call_synced
+            };
+            let result = run(records, &call.name, arguments, options.now, ids);
             let outcome = match result {
                 Ok(Some((output, written))) => {
                     for put in &written {
@@ -75,23 +85,27 @@ pub fn answer(
     records: JsValue,
     now: f64,
     ids: Vec<String>,
+    local_inbox: Option<bool>,
 ) -> Result<JsValue, JsError> {
     let mut records: Vec<Record> = serde_wasm_bindgen::from_value(records)
         .map_err(|error| JsError::new(&error.to_string()))?;
     let mut fresh = ids.into_iter();
     let mut next = || fresh.next().unwrap_or_default();
     let mut puts = Vec::new();
-    let now = now as i64;
+    let options = CallOptions {
+        now: now as i64,
+        local_inbox: local_inbox.unwrap_or(true),
+    };
     let reply = match serde_json::from_str::<Value>(body) {
         Err(_) => Some(rpc::unparsable()),
         Ok(Value::Array(batch)) => {
             let answers: Vec<Value> = batch
                 .into_iter()
-                .filter_map(|message| one(message, &mut records, now, &mut next, &mut puts))
+                .filter_map(|message| one(message, &mut records, &options, &mut next, &mut puts))
                 .collect();
             (!answers.is_empty()).then_some(Value::Array(answers))
         }
-        Ok(message) => one(message, &mut records, now, &mut next, &mut puts),
+        Ok(message) => one(message, &mut records, &options, &mut next, &mut puts),
     };
     write(&Reply { reply, puts })
 }

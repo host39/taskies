@@ -148,29 +148,58 @@ async function verifyMoves(page, send, row, count) {
     assert.equal(await page(`${query(grip(first))}.hasAttribute("aria-describedby")`), false);
   }
   await page(`${query(grip(first))}.focus()`);
-  await check("a far-off keyboard handle registers on focus", () =>
-    page(`${query(grip(first))}.hasAttribute("aria-describedby")`)
+  await check("the focused keyboard handle and its neighbor register", () =>
+    page(
+      `${query(grip(first))}.hasAttribute("aria-describedby") && ${query(grip(first + 1))}.hasAttribute("aria-describedby")`
+    )
   );
-  await keyboard(" ", "Space", 32);
-  await check("the keyboard picks up a task", () =>
-    page('!!document.querySelector(".drag-ghost")')
-  );
+  const { result } = await send("Runtime.evaluate", { expression: "document" });
+  try {
+    const keydownListeners = async () => {
+      const { listeners } = await send("DOMDebugger.getEventListeners", {
+        objectId: result.objectId,
+      });
+      return listeners.filter(({ type }) => type === "keydown").length;
+    };
+    const initialListeners = await keydownListeners();
+    await keyboard(" ", "Space", 32);
+    await check("the keyboard picks up a task", () =>
+      page('!!document.querySelector(".drag-ghost")')
+    );
+    // dnd-kit attaches its document key listener on a timer after showing the overlay.
+    await check(
+      "the keyboard sensor is listening for movement",
+      async () => (await keydownListeners()) > initialListeners
+    );
+  } finally {
+    await send("Runtime.releaseObject", { objectId: result.objectId });
+  }
   await keyboard("ArrowDown", "ArrowDown", 40);
   await check("the keyboard reaches the neighboring task", () => over(first + 1));
   await keyboard(" ", "Space", 32);
   await check("a keyboard move persists in the visible order", () => movedAfter(first));
+  await check("the keyboard drag ends", () => page('!document.querySelector(".drag-ghost")'));
 
   const second = count - 8;
-  await page(`${query(grip(second))}.scrollIntoView({ block: "center" })`);
-  await check("a row near the viewport registers as sortable", () =>
-    page(`${query(grip(second))}.hasAttribute("aria-describedby")`)
+  await page(`${query(grip(second))}.scrollIntoView({ block: "center", behavior: "instant" })`);
+  await check("the pointer handle and its neighbor register", () =>
+    page(
+      `${query(grip(second))}.hasAttribute("aria-describedby") && ${query(grip(second + 1))}.hasAttribute("aria-describedby")`
+    )
   );
-  const start = await center(grip(second));
-  const target = await center(open(second + 1));
+  let start;
+  await check("the pointer can hit the drag handle", async () => {
+    start = await center(grip(second));
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...start, buttons: 0 });
+    return page(
+      `${query(grip(second))}.contains(document.elementFromPoint(${start.x}, ${start.y}))`
+    );
+  });
   await send("Input.dispatchMouseEvent", {
     type: "mousePressed",
     ...start,
     button: "left",
+    buttons: 1,
     clickCount: 1,
   });
   await send("Input.dispatchMouseEvent", {
@@ -180,6 +209,7 @@ async function verifyMoves(page, send, row, count) {
     buttons: 1,
   });
   await check("the pointer picks up a task", () => page('!!document.querySelector(".drag-ghost")'));
+  const target = await center(open(second + 1));
   await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...target, buttons: 1 });
   await check("the pointer reaches the neighboring task", () => over(second + 1));
   await send("Input.dispatchMouseEvent", {
