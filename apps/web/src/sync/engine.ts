@@ -205,6 +205,20 @@ export type PreparedKey = {
   previous: Pick<VaultHeader, "kid" | "epoch">;
 };
 
+export class RecoveryKeyConflict extends Error {
+  constructor() {
+    super("The vault changed. Make a new recovery key and try again.");
+  }
+}
+
+export type PreparedRecoveryKey = {
+  account: string;
+  previous: Pick<VaultHeader, "kid" | "epoch">;
+  change: VaultChange;
+  header: VaultHeader;
+  recovery: string;
+};
+
 /**
  * What a sign-in's export key did with the vault's password slot (`docs/e2ee.md`, "Password
  * Slot"): unlocked this device, found the slot stale (the password changed or was reset since it
@@ -2983,22 +2997,55 @@ export class Sync {
     await this.saveKeys(account, this.changed(state, result.header), opened.keys);
   }
 
-  /**
-   * Adds a new recovery key and removes the slots in `replace`. Returns the recovery key, to show
-   * the user once.
-   */
-  async newRecoveryKey(id: string, replace: string[]): Promise<string> {
+  async prepareRecoveryKey(id: string, replace: string[]): Promise<PreparedRecoveryKey> {
     await this.idle(id);
-    const { account, state, key } = this.unlocked(id);
+    const { account, key } = this.unlocked(id);
     await loadCrypto();
     const header = await this.ownVault(account);
-    const result = await this.changeKeys(account, header, key, {
-      newRecovery: true,
-      remove: replace,
+    const prepared = await changeVault(
+      header,
+      key,
+      {
+        newRecovery: true,
+        remove: header.slots
+          .filter((slot) => slot.kind === "recovery_key" && replace.includes(slot.id))
+          .map(({ id: slot }) => slot),
+      },
+      this.seen(account)
+    );
+    if (!prepared.recovery) throw new Error("No recovery key was made. Try again.");
+    return {
+      account: id,
+      previous: { kid: header.kid, epoch: header.epoch },
+      ...prepared,
+      recovery: prepared.recovery,
+    };
+  }
+
+  async confirmRecoveryKey(id: string, prepared: PreparedRecoveryKey): Promise<void> {
+    await this.idle(id);
+    const { account, state, key } = this.unlocked(id);
+    if (prepared.account !== id || prepared.previous.kid !== key.kid)
+      throw new RecoveryKeyConflict();
+    const current = await this.ownVault(account);
+    if (current.kid !== prepared.previous.kid) throw new RecoveryKeyConflict();
+    // A prior confirmation can have committed even if the device lost its response.
+    if (current.epoch === prepared.header.epoch && current.seal === prepared.header.seal) {
+      await this.saveKeys(account, this.changed(state, current), undefined);
+      return;
+    }
+    if (current.epoch !== prepared.previous.epoch) throw new RecoveryKeyConflict();
+    const result = await this.sendChange(account, key, prepared).catch((error: unknown) => {
+      if (error instanceof Error && error.message === CONFLICT) throw new RecoveryKeyConflict();
+      throw error;
     });
-    if (!result.recovery) throw new Error("No recovery key was made. Try again.");
+    if (
+      result.header.epoch !== prepared.header.epoch ||
+      result.header.seal !== prepared.header.seal
+    ) {
+      throw new RecoveryKeyConflict();
+    }
     await this.saveKeys(account, this.changed(state, result.header), undefined);
-    return result.recovery;
   }
 
   /**

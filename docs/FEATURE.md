@@ -543,7 +543,7 @@ Installed clients use the system secret store for vault keys when available and 
 
 Status: **Supported**.
 
-Enabling device-only access offers a recovery key to save and confirm. An open account keeps at least one recovery key and can add supported vault unlock methods. A password-based account may use its verified sign-in password in a vault slot. The RSAuth OPAQUE export key is used locally for that slot and is neither transmitted nor persisted. Resetting the login password restores the ability to sign in. Recovering encrypted records still requires an available vault method. A password change or OPAQUE setup rotation on an open device can update the slot. Keep a separate recovery method in case the login password is reset.
+Enabling device-only access offers a recovery key to save and confirm. An open account keeps at least one recovery key and can add supported vault unlock methods. A password-based account may use its verified sign-in password in a vault slot. The RSAuth OPAQUE export key is used locally for that slot and is neither transmitted nor persisted. Resetting the login password restores the ability to sign in. Recovering encrypted records still requires an available vault method. A password change or OPAQUE setup rotation on an open device can update the slot. Keep a separate recovery method in case the login password is reset. A replacement recovery key is shown before any vault change. The old recovery keys remain usable until the person confirms the new one has been saved and activates it.
 
 ### F-116 — Approving Another Device
 

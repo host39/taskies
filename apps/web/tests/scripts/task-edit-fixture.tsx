@@ -1,8 +1,12 @@
-import { loadDomain } from "@taskies/wasm";
+import { type Account, loadDomain } from "@taskies/wasm";
+import type { VaultHeader } from "@taskies/wasm/crypto";
+import { Slots } from "@web/components/Accounts/Encryption";
 import { UiContext } from "@web/components/Shell/ui";
 import { NotesField, TitleRow } from "@web/components/TaskSheet/fields";
 import { TimeSection } from "@web/components/Time/TimeSection";
 import { IndexedDbStore } from "@web/store/indexeddb";
+import type { PreparedRecoveryKey, Sync } from "@web/sync/engine";
+import { SyncContext } from "@web/sync/hooks";
 import { useWorkspaceState, WorkspaceContext } from "@web/workspace/hooks";
 import { Workspace } from "@web/workspace/workspace";
 import { createRoot } from "react-dom/client";
@@ -14,6 +18,35 @@ const otherTab = await IndexedDbStore.open();
 await workspace.addTask({ title: "Original title", notes: "Original notes" });
 const ignore = () => {};
 let updates = 0;
+
+const account: Account = {
+  id: "fixture",
+  name: "Fixture",
+  kind: "taskies",
+  url: "https://tasks.example.com",
+  username: "",
+  order: 0,
+  state: null,
+  createdAt: 1,
+  updatedAt: 1,
+};
+const header: VaultHeader = {
+  scheme: "rsauth/v1",
+  kid: "fixture",
+  verifier: "fixture",
+  seal: "fixture",
+  epoch: 1,
+  slots: [],
+};
+let allowRecovery: (prepared: PreparedRecoveryKey) => void = () => undefined;
+const recovery = new Promise<PreparedRecoveryKey>((resolve) => {
+  allowRecovery = resolve;
+});
+const recoverySync = {
+  passwordStale: () => false,
+  prepareRecoveryKey: () => recovery,
+  confirmRecoveryKey: async () => {},
+} as unknown as Sync;
 
 function Fixture() {
   const { tasks, error } = useWorkspaceState();
@@ -68,6 +101,24 @@ function Fixture() {
       >
         Read from Storage
       </button>
+      <SyncContext.Provider value={recoverySync}>
+        <Slots account={account} header={header} offered={false} />
+        <button
+          type="button"
+          id="allow-recovery"
+          onClick={() =>
+            allowRecovery({
+              account: account.id,
+              previous: header,
+              header,
+              change: { epoch: 1, proof: "", seal: "", add: [], replace: [], remove: [] },
+              recovery: "fixture-recovery-key",
+            })
+          }
+        >
+          Allow Recovery
+        </button>
+      </SyncContext.Provider>
       <output id="saved">{JSON.stringify(task)}</output>
       <output id="error">{error}</output>
     </>
