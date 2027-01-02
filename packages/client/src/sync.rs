@@ -325,7 +325,14 @@ async fn push_batch(
 ) -> BridgeResult<Pushed> {
     let changes = body["push"].as_array().expect("outgoing changes");
     match exchange(server, token, body).await {
-        Ok(answer) if reports_each_change(changes, &answer) => cache.settle(puts, &answer),
+        Ok(answer)
+            if valid_pull_metadata(&answer, cache.cursor)
+                && reports_each_change(changes, &answer) =>
+        {
+            cache
+                .settle(puts, &answer)
+                .map_err(|_| BridgeError::WriteUnconfirmed)
+        }
         Ok(_)
         | Err(
             BridgeError::Network(_)
@@ -340,6 +347,25 @@ async fn push_batch(
         }
         Err(error) => Err(error),
     }
+}
+
+fn valid_pull_metadata(answer: &Value, before: i64) -> bool {
+    let Some(cursor) = answer["cursor"].as_i64() else {
+        return false;
+    };
+    cursor >= before
+        && answer
+            .get("more")
+            .is_none_or(|value| value.as_bool().is_some_and(|more| !more || cursor > before))
+        && answer.get("pull").is_none_or(|rows| {
+            rows.as_array().is_some_and(|rows| {
+                rows.iter().all(|row| {
+                    record_key(row).is_some()
+                        && row["seq"].as_i64().is_some()
+                        && row.get("data").is_some()
+                })
+            })
+        })
 }
 
 fn record_key(value: &Value) -> Option<(&str, &str)> {
@@ -375,7 +401,10 @@ async fn confirm_write(
                 .insert(id, &change["data"]);
         }
     }
-    pull_pages(server, token, cache, |page| {
+    pull_pages(server, token, cache, |page, before| {
+        if !valid_pull_metadata(page, before) {
+            return Err(BridgeError::WriteUnconfirmed);
+        }
         for row in page["pull"].as_array().into_iter().flatten() {
             if let Some((kind, id)) = record_key(row)
                 && let Some(sent) = unconfirmed.get_mut(kind)
@@ -389,6 +418,7 @@ async fn confirm_write(
                 sent.remove(id);
             }
         }
+        Ok(())
     })
     .await
     .map_err(|_| BridgeError::WriteUnconfirmed)?;
@@ -414,19 +444,19 @@ fn id(server: &impl Api) -> String {
 
 /// Pulls every record newer than the cache's cursor.
 async fn pull(server: &impl Api, token: &str, cache: &mut Cache) -> BridgeResult<()> {
-    pull_pages(server, token, cache, |_| {}).await
+    pull_pages(server, token, cache, |_, _| Ok(())).await
 }
 
 async fn pull_pages(
     server: &impl Api,
     token: &str,
     cache: &mut Cache,
-    mut observe: impl FnMut(&Value),
+    mut observe: impl FnMut(&Value, i64) -> BridgeResult<()>,
 ) -> BridgeResult<()> {
     for _ in 0..ROUNDS {
         let before = cache.cursor;
         let answer = exchange(server, token, &json!({ "cursor": before })).await?;
-        observe(&answer);
+        observe(&answer, before)?;
         if !cache.pull(&answer)? {
             cache.retry();
             return Ok(());

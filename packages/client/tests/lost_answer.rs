@@ -20,6 +20,9 @@ mod support;
 enum Fault {
     LostReply,
     MissingReceipt,
+    MalformedCursor,
+    MalformedPull,
+    MalformedReadback,
     GatewayError,
     HandlerTimeout,
     NoReadback,
@@ -67,9 +70,14 @@ impl Api for Server {
                 .iter()
                 .filter(|row| row["seq"].as_i64().is_some_and(|seq| seq > since))
                 .collect();
+            let cursor = if self.fault == Fault::MalformedReadback && since != 0 {
+                json!("invalid")
+            } else {
+                json!(rows.len())
+            };
             return Ok(Answer {
                 status: 200,
-                body: json!({"pull":pull,"shares":self.shares,"cursor":rows.len(),"more":false}),
+                body: json!({"pull":pull,"shares":self.shares,"cursor":cursor,"more":false}),
             });
         }
         let first = self.pushes.fetch_add(1, Ordering::Relaxed) == 0;
@@ -93,6 +101,14 @@ impl Api for Server {
             (true, Fault::MissingReceipt) => Ok(Answer {
                 status: 200,
                 body: json!({"cursor":rows.len()}),
+            }),
+            (true, Fault::MalformedCursor) => Ok(Answer {
+                status: 200,
+                body: json!({"accepted":accepted,"cursor":"invalid","pull":[],"more":false}),
+            }),
+            (true, Fault::MalformedPull) => Ok(Answer {
+                status: 200,
+                body: json!({"accepted":accepted,"cursor":rows.len(),"pull":"invalid","more":false}),
             }),
             (true, Fault::GatewayError | Fault::HandlerTimeout) => Ok(Answer {
                 status: if self.fault == Fault::GatewayError {
@@ -181,6 +197,8 @@ fn a_tool_call_whose_answer_was_lost_does_not_make_a_second_task() {
     for fault in [
         Fault::LostReply,
         Fault::MissingReceipt,
+        Fault::MalformedCursor,
+        Fault::MalformedPull,
         Fault::GatewayError,
         Fault::HandlerTimeout,
     ] {
@@ -201,6 +219,7 @@ fn a_tool_call_whose_answer_was_lost_does_not_make_a_second_task() {
 fn warns_when_readback_cannot_confirm_every_submitted_record() {
     for (fault, labels, recorded) in [
         (Fault::NoReadback, &[][..], 1),
+        (Fault::MalformedReadback, &[][..], 1),
         (Fault::NoWrite, &[][..], 0),
         (Fault::PartialWrite, &["Payment"][..], 1),
         (Fault::ReplacedByTombstone, &[][..], 1),
